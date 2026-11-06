@@ -268,6 +268,15 @@ def evaluate(run_dir: Path) -> Path:
     lines += ["", f"**Verdict E2 : {'100 % vert' if not failures else 'echecs a corriger'}.**", ""]
 
     lines += [
+        "## E1 - Comptage manuel",
+        "",
+        "Non executee : aucune annotation humaine n'est fournie. Le kit "
+        "`--sample-frames N` exporte les frames et `evaluation/e1_manual_counts.csv` "
+        "a remplir par l'auteur. E1 reste indicative (un seul annotateur).",
+        "",
+    ]
+
+    lines += [
         "## E4 - Cout CPU",
         "",
         "| Etape | Secondes |",
@@ -310,7 +319,7 @@ def compare(run_a: Path, run_b: Path) -> dict[str, object]:
 
     first, second = hashes(run_a), hashes(run_b)
     common = sorted(set(first) & set(second))
-    return {
+    result: dict[str, object] = {
         "run_a": str(run_a),
         "run_b": str(run_b),
         "identical": [name for name in common if first[name] == second[name]],
@@ -319,6 +328,49 @@ def compare(run_a: Path, run_b: Path) -> dict[str, object]:
         "only_in_b": sorted(set(second) - set(first)),
         "note": "manifest.json et run.log exclus (timestamps non deterministes).",
     }
+
+    rows = []
+    for name in sorted(set(first) | set(second)):
+        if name not in second:
+            status = "absent de B"
+        elif name not in first:
+            status = "absent de A"
+        else:
+            status = "identique" if first[name] == second[name] else "DIFFERENT"
+        rows.append(f"| `{name}` | {status} |")
+
+    ok = not result["different"] and not result["only_in_a"] and not result["only_in_b"]
+    verdict = (
+        f"{len(result['identical'])}/{len(common)} artefacts identiques, 0 ecart"
+        if ok
+        else "ecart detecte : verifier les artefacts listes"
+    )
+    out_dir = run_a / "evaluation"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report = out_dir / "reproducibility.md"
+    report.write_text(
+        "\n".join(
+            [
+                "# E3 - Reproductibilite des artefacts",
+                "",
+                f"- Run A : `{run_a.name}`",
+                f"- Run B : `{run_b.name}`",
+                "- Methode : SHA-256 du contenu (`.npz` hashe par tableau, pas par archive ZIP).",
+                "- Exclus : `manifest.json`, `run.log`, `overlay.mp4`, `evaluation.md`.",
+                "",
+                "| Artefact | Statut |",
+                "|---|---|",
+                *rows,
+                "",
+                f"**Verdict E3 : {verdict}.**",
+                "",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    result["report"] = str(report)
+    return result
 
 
 def sample_frames(run_dir: Path, count: int, seed: int = 42) -> Path:

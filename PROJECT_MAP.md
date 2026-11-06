@@ -59,7 +59,7 @@ Deux commandes, exécutées devant le jury, sur la machine de démonstration :
 |---|---|---:|---|---|---|
 | **S0** Environnement | mer. 04/11 12:00–14:00 | 2 h | Nettoyage C:, `.condarc` projet, env conda Python 3.13 sur D:, Git | `python -c "import sys;print(sys.version)"` → 3.13.x, `conda info` → pkgs/envs sur D: | **fait** (Python 3.13.18, env `-p` sur D:, C: intact ; **Git 2.56.0 installé le 06/11 sous `D:\Git`**, dépôt initialisé branche `development`) |
 | **S1** Baseline legacy | mer. 04/11 14:00–16:00 | 2 h | `legacy/cctv_heatmap/` intact + run sur `HD_CCTV.mp4` | `main.py` produit MP4 + heatmap + CSV sans intervention | **fait** : 85 min 05 s, 19 pistes, 3 artefacts dans `runs/legacy_baseline/` |
-| **S2** Squelette cible | mer. 04/11 16:00–20:00 | 4 h | `src/shopsight/`, `pyproject.toml`, env conda sur D:, `zones.json` dual validé Pydantic | `pytest` 0 échec, `ruff` 0 erreur, overlay zones OK | **fait** : `pytest` 82/82, `ruff` 0 erreur, `validate-zones` 6 zones sur 634×360 @ 13,09 fps |
+| **S2** Squelette cible | mer. 04/11 16:00–20:00 | 4 h | `src/shopsight/`, `pyproject.toml`, env conda sur D:, `zones.json` dual validé Pydantic | `pytest` 0 échec, `ruff` 0 erreur, overlay zones OK | **fait** : `pytest` 84/84, `ruff` 0 erreur, `validate-zones` 6 zones sur 634×360 @ 13,09 fps |
 | **S3** Détection + tracking offline | jeu. 05/11 09:00–15:00 | 6 h | `tracks.parquet` + `manifest.json` v1 | run complet < 15 min CPU, N tracks > 0, hash stable | **fait** : 1283 frames, **97 tracks**, 14 586 observations, **280,15 s** (4,58 fps), hash stable vérifié par E3 |
 | **S4** Zones + indicateurs spatiaux | jeu. 05/11 15:00–19:00 | 4 h | `observations/events/zone_metrics.parquet` + heatmap brute `.npz` | sommes dwell cohérentes (±1 frame), tests synthétiques verts | **fait** : 254 segments par couche, heatmap 14 586 points, E2 17/17, écart dwell **0,00 s** |
 | **S5** M3 engagement | ven. 06/11 09:00–13:00 | 4 h | `engagement.parquet` + `fusion.py` testé | `Bel ≤ Pl`, `Bel+Pl ≤ 1+U`, masses somment à 1, décision définie | **fait** : 220 visites, 68 `engaged` / 128 `not_engaged` / 24 `undecided`, taux **34,69 %**, masses et plausibilités vérifiées |
@@ -103,7 +103,7 @@ E1 est le seul point de contact avec une vérité terrain ; il est **expliciteme
 |---|---|
 | E1 | non exécutée : aucune annotation humaine fournie (§7.3 #2) ; kit `--sample-frames` disponible |
 | E2 | **17/17 contrôles verts** ; écart dwell agrégé 0,00 s ; masses normalisées à 2,2e-16 |
-| E3 | **9/9 artefacts identiques** (SHA-256) entre deux runs ; 0 écart, 0 fichier manquant (manifeste, log, overlay et timestamps exclus) |
+| E3 | **9/9 artefacts identiques** (SHA-256) entre deux runs ; 0 écart, 0 fichier manquant (manifeste, log, overlay et timestamps exclus) — rapport `evaluation/reproducibility.md` |
 | E4 | **280,15 s**, 4,58 fps, dont 263,9 s de détection/tracking ; `spatial` 2,0 s, `fusion` 0,14 s |
 | E5 | pondéré seul 50/136/34 (accord 0,891) ; DST seul 68/128/24 (accord 1,000) ; consensus 50/128/42 (accord 0,918) |
 
@@ -696,7 +696,7 @@ Livrables :
 
 Critères de sortie (binaires) :
 - `.venv\python.exe -c "import sys, torch, ultralytics, cv2; print(sys.version); print(torch.__version__, ultralytics.__version__, cv2.__version__)"` affiche Python 3.13.18, torch 2.15.0+cpu, Ultralytics 8.4.202, OpenCV 4.12.0.
-- `.venv\python.exe -m pytest -q` : 0 échec (**82 tests au 2026-11-06**).
+- `.venv\python.exe -m pytest -q` : 0 échec (**84 tests au 2026-11-06**).
 - `.venv\python.exe -m ruff check src tests scripts` : 0 erreur.
 - `conda list --explicit` + `pip freeze` archivés : installation reproductible sans uv.
 - Benchmark logging : `p95 enqueue < 1 ms`, `dropped = 0`.

@@ -45,12 +45,14 @@ Prototype de soutenance (Master 2). Il remplace le prototype legacy
 | Taux d'engagement | **34,69 %** global |
 | Par zone (commerciale) | `point_de_vente` **42,6 %**, `zone_produits` **28,6 %**, `sas_entree` **11,1 %** |
 | Coherence interne (E2) | **17/17** controles verts, ecart dwell agrege 0,00 s |
+| Reproductibilite (E3) | **9/9** artefacts identiques entre deux runs, 0 ecart |
 | Ablation M3 (E5) | accord pondere/DST 0,891 ; accord consensus/DST 0,918 ; indecis 15,5 % / 19,1 % |
 | Baseline legacy | 85 min 05 s pour le meme clip, soit **~18x plus lent** |
 
-Le detail des experiences E1-E5 et le manifeste sont dans `runs/<run_id>/`.
-E1 (comptage manuel) reste indicative et non executee : aucune annotation
-humaine n'est fournie.
+Le detail des experiences E1-E5 et le manifeste sont dans `runs/<run_id>/`
+(`evaluation/evaluation.md` pour E1/E2/E4/E5, `evaluation/reproducibility.md`
+pour E3). E1 (comptage manuel) reste indicative et non executee : aucune
+annotation humaine n'est fournie.
 
 ---
 
@@ -123,6 +125,8 @@ le run le plus recent ; pour en imposer un :
 & '.\.venv\python.exe' -m pytest -q
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
+
+Etat au 2026-11-06 : **84 tests, 0 echec**, Ruff 0 erreur.
 
 ### 3.5 Baseline legacy (comparaison)
 
