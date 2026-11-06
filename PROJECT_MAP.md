@@ -893,7 +893,7 @@ Critères de sortie :
 | D-10 | Dataset **mono-vidéo** (`HD_CCTV.mp4`), poids entraînés sur Colab. | Split temporel obligatoire ou résultats déclarés « en échantillon » (§0.7). |
 | D-11 | Dataset reçu = Roboflow `retail` **v1**, 620 images, 1 classe `Person`, **extrait du clip de démonstration** ; splits entrelacés. | Toute métrique est étiquetée `evaluation_scope = "same_clip"`. Aucune revendication de généralisation (§0.7). |
 | D-12 | **Anaconda conservé** (C:, 11,8 Go) ; aucun uv, aucun Python système installé. Environnement projet créé par préfixe sur D:, `pkgs_dirs`/`envs_dirs` redirigés, conda-forge, pip pour les binaires. | Remplace uv/`uv.lock` ; verrouillage par `conda list --explicit` + `pip freeze`. C: n'accueille aucun artefact (§0.6). |
-| D-13 | **Git 2.56.0 installé le 2026-11-06** sous `D:\Git` ; dépôt initialisé sur la branche `development`. Les gros actifs (archives brutes, vidéos, runs) restent hors dépôt via `.gitignore`. | Traçabilité par commits en plus des empreintes SHA-256 des artefacts ; aucune donnée binaire lourde versionnée. |
+| D-13 | **Git 2.56.0 installé le 2026-11-06** sous `D:\Git` ; dépôt initialisé sur la branche `development`, commit initial `5ae8c0a` (61 fichiers, 11,5 Mo). Les gros actifs (archives brutes, vidéos, runs) restent hors dépôt via `.gitignore`. | Traçabilité par commits en plus des empreintes SHA-256 des artefacts ; aucune donnée binaire lourde versionnée. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 

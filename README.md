@@ -247,10 +247,11 @@ si `models/best.pt` est absent.
 ## 8. Versionnement
 
 Le depot Git est initialise sur la branche `development` (Git 2.56.0, `D:\Git`).
-Les actifs volumineux ou non redistribuables restent hors depot : archives
-brutes (`.rar`, `.zip`), videos, poids COCO, runs. Le modele fine-tune
-`models/best.pt` est versionne ; son empreinte SHA-256 figure aussi dans chaque
-`manifest.json`, ce qui rend les artefacts verifiables independamment de Git.
+Le commit initial `5ae8c0a` contient 61 fichiers (code, tests, configuration, plan,
+notebook et `models/best.pt`). Les actifs volumineux ou non redistribuables restent
+hors depot : archives brutes (`.rar`, `.zip`), videos, poids COCO, runs. Le modele
+fine-tune `models/best.pt` est versionne ; son empreinte SHA-256 figure aussi dans
+chaque `manifest.json`, ce qui rend les artefacts verifiables independamment de Git.
 
 ```powershell
 & 'D:\Git\cmd\git.exe' status
