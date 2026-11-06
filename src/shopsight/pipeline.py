@@ -1,0 +1,547 @@
+"""Orchestration d'un run complet : video -> artefacts.
+
+Le pipeline est strictement offline et deterministe a parametres egaux :
+- aucun acces reseau (les poids sont resolus localement) ;
+- aucun usage de l'horloge murale dans les calculs de duree ;
+- ordre de traitement stable (frames croissantes, tracks tries).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import random
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+import pandas as pd
+
+from shopsight import __version__
+from shopsight.artifacts import (
+    ensure_dir,
+    environment_block,
+    hash_json,
+    package_versions,
+    write_json,
+    write_table,
+)
+from shopsight.config import PipelineConfig
+from shopsight.fusion import fuse
+from shopsight.heatmap import HeatmapAccumulator
+from shopsight.logging_setup import LogHandle, configure_logging
+from shopsight.perception import Detection, PersonDetector
+from shopsight.spatial import (
+    assign_zones,
+    build_segments,
+    segment_evidence,
+    total_tracks,
+    zone_metrics,
+    zone_transitions,
+)
+from shopsight.video import iter_frames, probe
+from shopsight.zones import LAYERS, Layer, ZoneSet, load_zone_set, sha256_zones
+
+LIMITATIONS = [
+    "Aucune Re-ID : le compteur est un nombre de tracks, pas de visiteurs uniques.",
+    "Une seule video source ; les resultats ne sont pas generalisables a un autre magasin.",
+    "Evaluation en distribution (meme clip) : voir evaluation_scope.",
+    "Aucune calibration metrique : toutes les distances sont en pixels.",
+    "Aucune annotation MOT : pas de MOTA/IDF1/HOTA.",
+    "Aucune analyse demographique ni reconnaissance faciale.",
+]
+
+TRACK_COLUMNS = [
+    "frame_idx", "ts", "track_id", "x", "y", "x1", "y1", "x2", "y2", "conf",
+    "functional_zone_id", "commercial_zone_id",
+]
+SEGMENT_COLUMNS = [
+    "layer", "zone_id", "track_id", "start_frame", "end_frame",
+    "start_ts", "end_ts", "n_frames", "dwell_s", "mean_dist_norm",
+]
+TRANSITION_COLUMNS = ["layer", "from_zone", "to_zone", "count"]
+ENGAGEMENT_COLUMNS = [
+    "layer", "zone_id", "zone_name", "track_id", "dwell_s", "n_visits", "revisits",
+    "mean_dist_norm", "v_T", "v_D", "v_V", "m_e", "m_n", "m_u", "belief_e",
+    "plausibility_e", "uncertainty", "conflict", "weighted_score", "decision",
+]
+
+
+def _frame_or_empty(rows: list[dict[str, Any]], columns: list[str]) -> pd.DataFrame:
+    """DataFrame avec un schema stable meme quand aucune ligne n'est produite."""
+    return pd.DataFrame(rows, columns=columns)
+
+
+def _seed_everything(seed: int = 0) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    try:
+        import torch
+
+        torch.manual_seed(seed)
+        torch.use_deterministic_algorithms(False)
+    except Exception:  # torch absent ou restriction plateforme : non bloquant
+        pass
+
+
+def _build_zone_overlay(
+    shape: tuple[int, int],
+    zone_set: ZoneSet,
+    layer: Layer,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Precalcule la couche de zones et son masque (une seule fois par run)."""
+    height, width = shape
+    canvas = np.zeros((height, width, 3), dtype=np.uint8)
+    mask = np.zeros((height, width), dtype=np.uint8)
+    for zone in zone_set.by_layer(layer):
+        pts = np.asarray(zone.polygon, dtype=np.int32).reshape(-1, 1, 2)
+        cv2.fillPoly(mask, [pts], 255)
+        cv2.fillPoly(canvas, [pts], zone.color_bgr)
+    return canvas, mask.astype(bool)
+
+
+def _draw_detections(frame: np.ndarray, detections: list[Detection]) -> None:
+    for det in detections:
+        x1, y1, x2, y2 = (int(round(v)) for v in det.bbox)
+        cv2.rectangle(frame, (x1, y1), (x2, y2), (255, 255, 255), 1)
+        label = f"#{det.track_id} {det.conf:.2f}"
+        cv2.putText(
+            frame,
+            label,
+            (x1, max(0, y1 - 4)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.38,
+            (255, 255, 255),
+            1,
+            cv2.LINE_AA,
+        )
+
+
+def _now_utc() -> str:
+    return dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _new_run_id() -> str:
+    return f"{dt.datetime.now(dt.UTC).strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:6]}"
+
+
+def run(
+    video_path: str | Path,
+    zones_path: str | Path,
+    out_root: str | Path,
+    config: PipelineConfig | None = None,
+    run_id: str | None = None,
+    model_path: str | None = None,
+    logger: logging.Logger | None = None,
+) -> dict[str, Any]:
+    """Execute le pipeline complet et retourne le manifeste ecrit."""
+    cfg = config or PipelineConfig()
+    if model_path is not None:
+        cfg = cfg.model_copy(
+            update={"detector": cfg.detector.model_copy(update={"model_path": model_path})}
+        )
+    started_at = _now_utc()
+    wall_start = time.perf_counter()
+
+    resolved_run_id = run_id or _new_run_id()
+    run_dir = ensure_dir(Path(out_root) / resolved_run_id)
+
+    log_handle: LogHandle | None = None
+    if logger is None:
+        log_handle = configure_logging(run_dir / "run.log", cfg.log_level, console=True)
+        log = log_handle.logger
+    else:
+        log = logger
+
+    try:
+        log.info("demarrage du run", extra={"event": "run_start", "run_id": resolved_run_id})
+        _seed_everything(0)
+
+        stage_start = time.perf_counter()
+        video = probe(video_path)
+        zone_set = load_zone_set(zones_path)
+        if (zone_set.video_width, zone_set.video_height) != (video.width, video.height):
+            raise ValueError(
+                "les zones ne correspondent pas a la video : "
+                f"zones={zone_set.video_width}x{zone_set.video_height}, "
+                f"video={video.width}x{video.height}"
+            )
+        log.info(
+            "video et zones validees",
+            extra={
+                "event": "inputs_validated",
+                "video": video.path,
+                "width": video.width,
+                "height": video.height,
+                "fps": round(video.fps, 3),
+                "frames": video.frame_count,
+                "zones": len(zone_set.zones),
+            },
+        )
+
+        detector = PersonDetector(cfg.detector, logger=log)
+        detector.load()
+        stage_inputs_s = time.perf_counter() - stage_start
+
+        fps_effective = video.fps / cfg.sample_stride
+        heatmap = HeatmapAccumulator(video.width, video.height)
+
+        zone_canvas: np.ndarray | None = None
+        zone_mask: np.ndarray | None = None
+        writer: cv2.VideoWriter | None = None
+        overlay_disabled = False
+
+        detection_rows: list[dict[str, Any]] = []
+        frames_payload: list[tuple[int, float, list[tuple[int, float, float]]]] = []
+        n_processed = 0
+
+        stage_start = time.perf_counter()
+        for frame_idx, ts, frame in iter_frames(
+            video.path,
+            video.fps,
+            stride=cfg.sample_stride,
+            max_frames=cfg.max_frames,
+        ):
+            if cfg.save_overlay and writer is None and not overlay_disabled:
+                zone_canvas, zone_mask = _build_zone_overlay(
+                    (video.height, video.width), zone_set, "functional"
+                )
+                writer = cv2.VideoWriter(
+                    str(run_dir / "overlay.mp4"),
+                    cv2.VideoWriter_fourcc(*"mp4v"),
+                    fps_effective,
+                    (video.width, video.height),
+                )
+                if not writer.isOpened():
+                    log.warning("VideoWriter indisponible : overlay desactive",
+                                extra={"event": "overlay_disabled"})
+                    writer = None
+                    overlay_disabled = True
+
+            detections = detector.track(frame, frame_idx, ts)
+            points: list[tuple[int, float, float]] = []
+            for det in detections:
+                x, y = det.foot
+                points.append((det.track_id, x, y))
+                heatmap.add(x, y)
+                x1, y1, x2, y2 = det.bbox
+                detection_rows.append(
+                    {
+                        "frame_idx": frame_idx,
+                        "ts": ts,
+                        "track_id": det.track_id,
+                        "x": x,
+                        "y": y,
+                        "x1": x1,
+                        "y1": y1,
+                        "x2": x2,
+                        "y2": y2,
+                        "conf": det.conf,
+                    }
+                )
+            frames_payload.append((frame_idx, ts, points))
+
+            if writer is not None:
+                canvas = frame.copy()
+                if zone_canvas is not None and zone_mask is not None:
+                    canvas[zone_mask] = (
+                        0.75 * canvas[zone_mask] + 0.25 * zone_canvas[zone_mask]
+                    ).astype(np.uint8)
+                _draw_detections(canvas, detections)
+                writer.write(canvas)
+
+            n_processed += 1
+            if n_processed % 100 == 0:
+                log.info(
+                    "progression",
+                    extra={
+                        "event": "progress",
+                        "frames": n_processed,
+                        "tracks": len({row["track_id"] for row in detection_rows}),
+                    },
+                )
+
+        if writer is not None:
+            writer.release()
+        stage_detect_s = time.perf_counter() - stage_start
+
+        if n_processed == 0:
+            raise RuntimeError("aucune frame traitee : verifier le codec ou max_frames")
+
+        log.info("detection terminee", extra={"event": "detection_done", "frames": n_processed})
+
+        stage_start = time.perf_counter()
+        observations = assign_zones(frames_payload, zone_set, hysteresis_px=cfg.zone_hysteresis_px)
+
+        tracks_df = _frame_or_empty(detection_rows, TRACK_COLUMNS[:10])
+        zone_df = _frame_or_empty(
+            [
+                {
+                    "frame_idx": obs.frame_idx,
+                    "track_id": obs.track_id,
+                    "functional_zone_id": obs.functional_zone_id,
+                    "commercial_zone_id": obs.commercial_zone_id,
+                }
+                for obs in observations
+            ],
+            ["frame_idx", "track_id", "functional_zone_id", "commercial_zone_id"],
+        )
+        tracks_df = tracks_df.merge(zone_df, on=["frame_idx", "track_id"], how="left")
+        tracks_df = tracks_df[TRACK_COLUMNS]
+
+        segments_by_layer = {
+            layer: build_segments(
+                observations,
+                zone_set,
+                layer,
+                fps_effective=fps_effective,
+                max_gap_frames=cfg.max_gap_frames,
+            )
+            for layer in LAYERS
+        }
+        segments_df = _frame_or_empty(
+            [segment.to_dict() for layer in LAYERS for segment in segments_by_layer[layer]],
+            SEGMENT_COLUMNS,
+        )
+
+        metrics_frames: list[pd.DataFrame] = []
+        transitions_frames: list[pd.DataFrame] = []
+        for layer in LAYERS:
+            metrics_frames.append(
+                pd.DataFrame(
+                    zone_metrics(
+                        observations,
+                        segments_by_layer[layer],
+                        zone_set,
+                        layer,
+                        n_frames_processed=n_processed,
+                    )
+                )
+            )
+            transitions_frames.append(
+                _frame_or_empty(
+                    zone_transitions(segments_by_layer[layer], layer),
+                    TRANSITION_COLUMNS,
+                )
+            )
+
+        zone_metrics_df = pd.concat(metrics_frames, ignore_index=True)
+        transitions_df = pd.concat(transitions_frames, ignore_index=True)
+        stage_spatial_s = time.perf_counter() - stage_start
+
+        stage_start = time.perf_counter()
+        engagement_rows: list[dict[str, Any]] = []
+        for layer in LAYERS:
+            for evidence_row in segment_evidence(
+                segments_by_layer[layer],
+                zone_set,
+                layer,
+                tau_dwell_s=cfg.fusion.tau_dwell_s,
+                reach_k=cfg.fusion.reach_k,
+            ):
+                reliability = dict(cfg.fusion.reliability)
+                # V est une source unilaterale : une revisite soutient E, mais son
+                # absence ne prouve pas N (un client peut s'arreter longuement une
+                # seule fois). Sans revisite, la masse de V est donc vide (m(Theta)=1).
+                if not evidence_row["revisits"]:
+                    reliability["V"] = 0.0
+                result = fuse(
+                    evidence={
+                        "T": float(evidence_row["v_T"]),
+                        "D": float(evidence_row["v_D"]),
+                        "V": float(evidence_row["v_V"]),
+                    },
+                    reliability=reliability,
+                    weights=cfg.fusion.weights,
+                    engaged_threshold=cfg.fusion.engaged_belief,
+                    margin=cfg.fusion.decision_margin,
+                )
+                engagement_rows.append({**evidence_row, **result.to_dict()})
+
+        engagement_df = _frame_or_empty(engagement_rows, ENGAGEMENT_COLUMNS)
+        zone_engagement_df = _aggregate_engagement(engagement_df, zone_metrics_df)
+        stage_fusion_s = time.perf_counter() - stage_start
+
+        stage_start = time.perf_counter()
+        background = None
+        if zone_canvas is not None:
+            background = zone_canvas.copy()
+        heatmap_paths = heatmap.save(
+            run_dir,
+            prefix="heatmap",
+            sigma_px=25.0,
+            background=background,
+        )
+
+        write_table(tracks_df, run_dir / "tracks.parquet")
+        write_table(segments_df, run_dir / "segments.parquet")
+        write_table(zone_metrics_df, run_dir / "zone_metrics.parquet")
+        write_table(zone_metrics_df, run_dir / "zone_metrics.csv")
+        write_table(transitions_df, run_dir / "transitions.csv")
+        write_table(engagement_df, run_dir / "engagement.parquet")
+        write_table(zone_engagement_df, run_dir / "zone_engagement.csv")
+        stage_write_s = time.perf_counter() - stage_start
+
+        if engagement_df.empty:
+            n_engaged_visits = 0
+            n_decided_visits = 0
+            mean_belief_e = 0.0
+            mean_conflict = 0.0
+        else:
+            n_engaged_visits = int((engagement_df["decision"] == "engaged").sum())
+            n_decided_visits = int(
+                engagement_df["decision"].isin(("engaged", "not_engaged")).sum()
+            )
+            mean_belief_e = float(engagement_df["belief_e"].mean())
+            mean_conflict = float(engagement_df["conflict"].mean())
+        engagement_rate = n_engaged_visits / n_decided_visits if n_decided_visits else 0.0
+
+        wall_time = time.perf_counter() - wall_start
+        manifest = {
+            "run_id": resolved_run_id,
+            "shopsight_version": __version__,
+            "created_at_utc": started_at,
+            "finished_at_utc": _now_utc(),
+            "video": video.to_dict(),
+            "zones": {
+                "path": str(zones_path),
+                "sha256": sha256_zones(zones_path),
+                "n_zones": len(zone_set.zones),
+                "layers": list(LAYERS),
+            },
+            "model": {"path": detector.model_path},
+            "config": cfg.model_dump(),
+            "config_sha256": hash_json(cfg.model_dump()),
+            "processing": {
+                "n_frames_processed": n_processed,
+                "sample_stride": cfg.sample_stride,
+                "fps_source": round(video.fps, 4),
+                "fps_effective": round(fps_effective, 4),
+                "duration_processed_s": round(n_processed / fps_effective, 3),
+                "wall_time_s": round(wall_time, 3),
+                "fps_throughput": round(n_processed / wall_time, 3) if wall_time > 0 else 0.0,
+                "stage_seconds": {
+                    "inputs_and_model": round(stage_inputs_s, 3),
+                    "detection_tracking": round(stage_detect_s, 3),
+                    "spatial": round(stage_spatial_s, 3),
+                    "fusion": round(stage_fusion_s, 3),
+                    "artifacts": round(stage_write_s, 3),
+                },
+            },
+            "summary": {
+                "n_tracks": total_tracks(observations),
+                "n_observations": len(observations),
+                "n_segments": {layer: len(segments_by_layer[layer]) for layer in LAYERS},
+                "n_engaged_visits": n_engaged_visits,
+                "n_decided_visits": n_decided_visits,
+                "engagement_rate": round(engagement_rate, 4),
+                "mean_belief_e": mean_belief_e,
+                "mean_conflict": mean_conflict,
+            },
+            "artifacts": {
+                "tracks": "tracks.parquet",
+                "segments": "segments.parquet",
+                "zone_metrics_parquet": "zone_metrics.parquet",
+                "zone_metrics_csv": "zone_metrics.csv",
+                "transitions": "transitions.csv",
+                "engagement": "engagement.parquet",
+                "zone_engagement": "zone_engagement.csv",
+                "heatmap_raw": Path(heatmap_paths["raw"]).name,
+                "heatmap_render": Path(heatmap_paths["render"]).name,
+                "overlay": "overlay.mp4" if (run_dir / "overlay.mp4").is_file() else None,
+                "log": "run.log",
+            },
+            "environment": environment_block(),
+            "versions": package_versions(),
+            "evaluation_scope": "same_clip",
+            "limitations": LIMITATIONS,
+        }
+        write_json(manifest, run_dir / "manifest.json")
+
+        log.info(
+            "run termine",
+            extra={
+                "event": "run_end",
+                "run_id": resolved_run_id,
+                "wall_time_s": round(wall_time, 3),
+                "n_tracks": manifest["summary"]["n_tracks"],
+            },
+        )
+        return manifest
+
+    finally:
+        if log_handle is not None:
+            log_handle.close()
+
+
+def _aggregate_engagement(
+    engagement_df: pd.DataFrame,
+    zone_metrics_df: pd.DataFrame,
+) -> pd.DataFrame:
+    """Agrege la fusion par (couche, zone) et rattache les volumes d'occupation."""
+    if engagement_df.empty:
+        return pd.DataFrame(
+            columns=[
+                "layer", "zone_id", "zone_name", "n_tracks", "mean_weighted_score",
+                "mean_belief_e", "mean_plausibility_e", "mean_uncertainty",
+                "mean_conflict", "n_engaged", "n_not_engaged", "n_undecided",
+                "engagement_rate", "decision",
+            ]
+        )
+
+    rows: list[dict[str, Any]] = []
+    for (layer, zone_id), group in engagement_df.groupby(["layer", "zone_id"], sort=True):
+        metrics = zone_metrics_df[
+            (zone_metrics_df["layer"] == layer) & (zone_metrics_df["zone_id"] == zone_id)
+        ]
+        zone_name = str(group["zone_name"].iloc[0])
+        n_engaged = int((group["decision"] == "engaged").sum())
+        n_not_engaged = int((group["decision"] == "not_engaged").sum())
+        n_undecided = int((group["decision"] == "undecided").sum())
+        decided = n_engaged + n_not_engaged
+        engagement_rate = n_engaged / decided if decided else 0.0
+        decision = "undecided"
+        if n_engaged > n_not_engaged:
+            decision = "engaged"
+        elif n_not_engaged > n_engaged:
+            decision = "not_engaged"
+
+        rows.append(
+            {
+                "layer": layer,
+                "zone_id": int(zone_id),
+                "zone_name": zone_name,
+                "category": str(metrics["category"].iloc[0]) if not metrics.empty else "",
+                "n_tracks": int(group["track_id"].nunique()),
+                "total_dwell_s": float(metrics["total_dwell_s"].iloc[0]) if not metrics.empty else 0.0,
+                "presence_rate": float(metrics["presence_rate"].iloc[0]) if not metrics.empty else 0.0,
+                "mean_weighted_score": float(group["weighted_score"].mean()),
+                "mean_belief_e": float(group["belief_e"].mean()),
+                "mean_plausibility_e": float(group["plausibility_e"].mean()),
+                "mean_uncertainty": float(group["uncertainty"].mean()),
+                "mean_conflict": float(group["conflict"].mean()),
+                "n_engaged": n_engaged,
+                "n_not_engaged": n_not_engaged,
+                "n_undecided": n_undecided,
+                "engagement_rate": float(engagement_rate),
+                "decision": decision,
+            }
+        )
+
+    result = pd.DataFrame(rows)
+    result = result.sort_values(["layer", "zone_id"]).reset_index(drop=True)
+    return result
+
+
+def summarize_manifest(manifest: dict[str, Any]) -> str:
+    """Resume lisible d'un manifeste, utilise par la CLI."""
+    processing = manifest["processing"]
+    summary = manifest["summary"]
+    return (
+        f"run {manifest['run_id']} | frames={processing['n_frames_processed']} "
+        f"| tracks={summary['n_tracks']} | {processing['fps_throughput']} fps "
+        f"| wall={processing['wall_time_s']} s"
+    )

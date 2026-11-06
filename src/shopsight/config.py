@@ -1,0 +1,89 @@
+"""Schemas de configuration valides (Pydantic v2).
+
+Aucune valeur par defaut ne depend de la machine : tout chemin relatif est
+resolu par l'appelant, ce qui rend les tests independants du disque.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
+
+#: Sources d'evidence disponibles sans annotation d'interaction.
+#: ``I`` (interaction produit) est volontairement absent : aucune donnee ne
+#: permet de l'observer, et l'inventer rendrait le score indefendable.
+EVIDENCE_KEYS: tuple[str, ...] = ("T", "D", "V")
+
+
+class DetectorConfig(BaseModel):
+    """Parametres de detection / tracking."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Modele fine-tune sur le clip (fallback automatique vers COCO si absent).
+    model_path: str = "models/best.pt"
+    conf: float = Field(default=0.35, ge=0.0, le=1.0)
+    iou: float = Field(default=0.45, ge=0.0, le=1.0)
+    imgsz: int = Field(default=640, ge=320, le=1280)
+    device: str = "cpu"
+    classes: list[int] = Field(default_factory=lambda: [0])
+    tracker: str = "config/bytetrack.yaml"
+    max_det: int = Field(default=100, ge=1, le=1000)
+
+
+class FusionConfig(BaseModel):
+    """Parametres du module M3 (score pondere + Dempster-Shafer)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Demi-saturation du sejour : ``v_T = 0,5`` a ``t = tau``. Calibre sur la
+    #: distribution observee du clip (mediane 3,9 s, p75 11,4 s) : 10 s separe
+    #: le passage du vrai arret, sans forcer artificiellement les decisions.
+    tau_dwell_s: float = Field(default=10.0, gt=0.0)
+    reach_k: float = Field(default=1.5, gt=0.0)
+    reliability: dict[str, float] = Field(
+        default_factory=lambda: {"T": 0.85, "D": 0.75, "V": 0.70}
+    )
+    weights: dict[str, float] = Field(
+        default_factory=lambda: {"T": 0.50, "D": 0.30, "V": 0.20}
+    )
+    engaged_belief: float = Field(default=0.50, ge=0.0, le=1.0)
+    decision_margin: float = Field(default=0.10, ge=0.0, le=1.0)
+
+    @model_validator(mode="after")
+    def _check_evidence(self) -> FusionConfig:
+        if set(self.reliability) != set(EVIDENCE_KEYS):
+            raise ValueError(f"reliability doit contenir exactement {EVIDENCE_KEYS}")
+        if set(self.weights) != set(EVIDENCE_KEYS):
+            raise ValueError(f"weights doit contenir exactement {EVIDENCE_KEYS}")
+        for key, value in self.reliability.items():
+            if not 0.0 <= value <= 1.0:
+                raise ValueError(f"reliability[{key}] hors de [0, 1] : {value}")
+        for key, value in self.weights.items():
+            if value < 0.0:
+                raise ValueError(f"weights[{key}] negatif : {value}")
+        if sum(self.weights.values()) <= 0.0:
+            raise ValueError("la somme des poids doit etre strictement positive")
+        return self
+
+    def normalized_weights(self) -> dict[str, float]:
+        total = sum(self.weights.values())
+        return {key: value / total for key, value in self.weights.items()}
+
+
+class PipelineConfig(BaseModel):
+    """Configuration complete d'un run."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    detector: DetectorConfig = Field(default_factory=DetectorConfig)
+    fusion: FusionConfig = Field(default_factory=FusionConfig)
+    zone_hysteresis_px: float = Field(default=6.0, ge=0.0)
+    sample_stride: int = Field(default=1, ge=1)
+    max_frames: int | None = Field(default=None, ge=1)
+    max_gap_frames: int = Field(default=2, ge=0)
+    save_overlay: bool = True
+    log_level: LogLevel = "INFO"

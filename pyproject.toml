@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shopsight"
+version = "0.1.0"
+description = "ShopSight AI - analyse offline d'engagement client par zone a partir de videos CCTV"
+requires-python = ">=3.13"
+dependencies = [
+  "torch==2.15.0",
+  "torchvision==0.29.2",
+  "ultralytics==8.4.202",
+  "opencv-python==4.12.0.88",
+  "numpy==2.2.6",
+  "pandas==3.1.0",
+  "pyarrow==26.0.1",
+  "pydantic==2.14.2",
+  "streamlit==1.66.1",
+  "plotly==7.1.0",
+  "scipy==1.18.1",
+  "matplotlib==3.11.2",
+  "tqdm==4.70.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0", "ruff==0.17.3"]
+
+[project.scripts]
+shopsight = "shopsight.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+shopsight = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["src", "tests"]
+extend-exclude = [".venv", ".tools", "legacy", "runs", "data", "models"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]

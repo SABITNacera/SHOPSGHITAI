@@ -1,0 +1,970 @@
+# PROJECT_MAP — ShopSight AI
+
+> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé).
+> **Date de référence système :** 2026-11-05 (Europe/Paris).
+> **Périmètre :** prototype de recherche mono-magasin, mono-caméra, traitement offline de vidéos CCTV.
+> **Règle :** toute déviation de ce document doit être approuvée explicitement (pas de feature creep).
+>
+> **Note « temps réel » :** la demande initiale mentionnait un suivi « en temps réel ». Les moyens livrés (un clip de 98 s, CPU 2 cœurs, pas de flux) ne le permettent pas : le run complet traite 98 s de vidéo en 280 s, soit **0,35× le temps réel**. Le produit assume donc un **traitement batch quasi interactif** (~4,7 min) avec dashboard de restitution. Aucune promesse de streaming n'est faite.
+
+---
+
+## 0. [SPRINT] — Soutenance du dimanche 2026-11-08
+
+> **Contrainte réelle :** 84 h calendaires à partir du 2026-11-04 11:45, soit **3 jours ouvrés utiles**. MS0–MS8 (§4) devient la **feuille de route post-soutenance**. Ce sprint ne livre pas le système complet : il livre un **MVP démontrable, mesuré et honnête sur ses limites**.
+
+### 0.1 Contrat de démonstration (ce qui doit marcher le 08/11)
+
+Deux commandes, exécutées devant le jury, sur la machine de démonstration :
+
+```powershell
+# 1) Production des artefacts (offline, reproductible)
+& '.\.venv\python.exe' -m shopsight run --video legacy\cctv_heatmap\HD_CCTV.mp4 --zones config\zones.json --out runs
+
+# 2) Dashboard analytique (lecture seule des artefacts)
+& '.\.venv\Scripts\streamlit.exe' run src\shopsight\dashboard\app.py -- --run runs\<run_id>
+```
+
+| # | Étape de démo | Preuve attendue à l'écran | Durée |
+|---|---|---|---:|
+| D1 | Ingestion vidéo + probe | résolution, fps, durée, hash SHA-256 du fichier | 30 s |
+| D2 | Détection + tracking | `tracks.parquet` : N tracks, N frames, FPS CPU mesuré | 1 min |
+| D3 | Zones duales | overlay signé des zones sur une frame de référence | 1 min |
+| D4 | Heatmap | matrice brute `.npz` + rendu PNG + note « densité non normalisée » | 1 min |
+| D5 | Indicateurs de zone | `zone_metrics.csv` : dwell moyen, présence, transitions, revisites | 1 min |
+| D6 | **M3 — engagement** | `engagement.parquet` : score pondéré, `Bel/Pl/U/K`, conflit, décision `E/¬E/indécise` | 3 min |
+| D7 | Ablation M3 | tableau comparatif : pondéré seul / DST seul / fusion, taux d'indécision | 2 min |
+| D8 | Dashboard | 5 vues (Synthèse, Zones, Trajectoires, Engagement, Qualité) | 3 min |
+| D9 | `manifest.json` | versions, hashes, paramètres, durée, limites | 1 min |
+| D10 | Limites assumées | Re-ID non évaluée, mono-vidéo, pas de mAP/IDF1 | 2 min |
+
+### 0.2 Non-objectifs explicites du sprint (à ne pas ajouter)
+
+| Élément | Statut | Motif |
+|---|---|---|
+| Re-ID par embeddings + linkage post-hoc | **Hors sprint** (stretch uniquement) | Coût > 2 j ; sans paires annotées, non évaluable. |
+| Cross-camera Re-ID | Hors périmètre | Aucun dataset inter-caméras (§3.5). |
+| mAP / IDF1 / HOTA | Hors sprint | **Zéro annotation** ; toute valeur serait inventée. |
+| LRP / saliency | Retiré du produit | Hors demande (§6). |
+| RTSP / webcam / temps réel | Retiré du produit | Prototype offline uniquement (§6). |
+| Calibration homographique (mètres) | Hors sprint | Pas de mires ni de mesure terrain. |
+| Auth, multi-tenant, export PDF | Hors périmètre | Prototype local mono-utilisateur. |
+| Entraînement local | Impossible | Pas de CUDA ; Colab uniquement. |
+
+**Conséquence assumée et à dire au jury :** sans Re-ID, le compteur s'appelle **`n_tracks`**, jamais « visiteurs uniques ». Le dashboard affiche cette nuance en permanence (§2.3, H-11).
+
+### 0.3 Séquence de sprint (S0 → S9)
+
+| Jalon | Quand | Effort | Livrable | Porte binaire | État |
+|---|---|---:|---|---|---|
+| **S0** Environnement | mer. 04/11 12:00–14:00 | 2 h | Nettoyage C:, `.condarc` projet, env conda Python 3.13 sur D:, Git | `python -c "import sys;print(sys.version)"` → 3.13.x, `conda info` → pkgs/envs sur D: | **fait** (Python 3.13.18, env `-p` sur D:, C: intact ; **Git 2.56.0 installé le 06/11 sous `D:\Git`**, dépôt initialisé branche `development`) |
+| **S1** Baseline legacy | mer. 04/11 14:00–16:00 | 2 h | `legacy/cctv_heatmap/` intact + run sur `HD_CCTV.mp4` | `main.py` produit MP4 + heatmap + CSV sans intervention | **fait** : 85 min 05 s, 19 pistes, 3 artefacts dans `runs/legacy_baseline/` |
+| **S2** Squelette cible | mer. 04/11 16:00–20:00 | 4 h | `src/shopsight/`, `pyproject.toml`, env conda sur D:, `zones.json` dual validé Pydantic | `pytest` 0 échec, `ruff` 0 erreur, overlay zones OK | **fait** : `pytest` 82/82, `ruff` 0 erreur, `validate-zones` 6 zones sur 634×360 @ 13,09 fps |
+| **S3** Détection + tracking offline | jeu. 05/11 09:00–15:00 | 6 h | `tracks.parquet` + `manifest.json` v1 | run complet < 15 min CPU, N tracks > 0, hash stable | **fait** : 1283 frames, **97 tracks**, 14 586 observations, **280,15 s** (4,58 fps), hash stable vérifié par E3 |
+| **S4** Zones + indicateurs spatiaux | jeu. 05/11 15:00–19:00 | 4 h | `observations/events/zone_metrics.parquet` + heatmap brute `.npz` | sommes dwell cohérentes (±1 frame), tests synthétiques verts | **fait** : 254 segments par couche, heatmap 14 586 points, E2 17/17, écart dwell **0,00 s** |
+| **S5** M3 engagement | ven. 06/11 09:00–13:00 | 4 h | `engagement.parquet` + `fusion.py` testé | `Bel ≤ Pl`, `Bel+Pl ≤ 1+U`, masses somment à 1, décision définie | **fait** : 220 visites, 68 `engaged` / 128 `not_engaged` / 24 `undecided`, taux **34,69 %**, masses et plausibilités vérifiées |
+| **S6** Dashboard | ven. 06/11 13:00–19:00 | 6 h | 5 vues Streamlit sur artefacts | démarrage < 3 s, états vides gérés, aucune valeur codée en dur | **fait** : 5 onglets vérifiés au navigateur, 0 erreur console, sélecteur `--run` respecté, états vides + repli ancien run |
+| **S7** Évaluation sans annotation | sam. 07/11 09:00–13:00 | 4 h | `evaluation.md` + 3 figures | E1–E5 (§0.5) exécutés, résultats consignés ou `PENDING` | **fait** : E2 17/17, E3 9/9 artefacts identiques, E4 mesuré, E5 ablation ; E1 reste indicative et non exécutée (externe §7.3) |
+| **S8** Livrables + répétition | sam. 07/11 13:00–18:00 | 5 h | README, `manifest.json`, slides, démo ×3 | 3 répétitions chronométrées ≤ 10 min, zéro commande manuelle | **fait (produit)** : README, manifeste, verrous et dépôt Git prêts ; slides et répétitions chronométrées restent à l'auteur |
+| **S9** Tampon | dim. 08/11 matin | — | — | Aucun développement ; uniquement correctifs bloquants | à venir |
+
+**Charge planifiée : ~37 h sur 84 h disponibles.** La marge est délibérée : elle absorbe les imprévus d'installation et l'entraînement Colab.
+
+### 0.4 Lignes de coupe (ordre de sacrifice, décidé à l'avance)
+
+| Si… | Alors on coupe | Impact démo |
+|---|---|---|
+| S0 dépasse 4 h | Fallback Python 3.12 (base conda) ; pas de Git | Traçabilité dégradée, démo intacte |
+| Poids fine-tunés absents/instables | `yolo11n.pt` COCO (classe `person`) | Détection moins précise, démo intacte |
+| S3 dépasse 9 h | Sous-échantillonnage à 5 fps pour la démo | FPS moins représentatif, démo intacte |
+| S4 dépasse 6 h | On abandonne les **transitions** ; on garde dwell + revisites | 1 indicateur en moins |
+| S5 dépasse 6 h | On garde le score pondéré + DST ; on retire la décision `indécise` | M3 appauvri, toujours défendable |
+| S6 dépasse 8 h | 3 vues au lieu de 5 ; figures Matplotlib en secours | Dashboard plus pauvre |
+| S7 dépasse 5 h | E1 + E4 seulement | Moins de preuves, pas de valeurs inventées |
+| Tout dérape après ven. 20:00 | **On gèle le code** ; on ne livre que ce qui tourne | Aucune régression possible |
+
+### 0.5 Évaluation défendable **sans annotation** (figée en S7)
+
+Le jury attend des preuves, pas des mAP inventés. Cinq expériences mesurables :
+
+| ID | Expérience | Protocole | Sortie |
+|---|---|---|---|
+| **E1** | Contrôle de détection | 40 frames tirées au hasard (graine fixée) ; comptage manuel des personnes vs détections | précision/rappel indicatifs + IC de Wilson |
+| **E2** | Cohérence interne | Σ dwell par zone ≤ durée × n_tracks ; aucun dwell négatif ; aucune frame hors zone | table de contrôle 100 % verte |
+| **E3** | Reproductibilité | 2 runs identiques ; comparaison SHA-256 des artefacts (hors timestamps) | identique ou écart justifié |
+| **E4** | Coût CPU | temps total, FPS moyen, temps par étape sur la machine de démo | tableau de performance |
+| **E5** | Ablation M3 | pondéré seul / DST seul / fusion sur les **mêmes** tracks | accord, taux d'indécision, conflit moyen |
+
+E1 est le seul point de contact avec une vérité terrain ; il est **explicitement indicatif** (échantillon non stratifié, un seul annotateur). E5 est l'expérience qui justifie le M3 : elle montre ce que la fusion apporte **et** ce qu'elle coûte en indécision.
+
+**Résultats mesurés du run de référence `20261105T090422Z_171ff1`** (détail : `runs/20261105T090422Z_171ff1/evaluation/evaluation.md`) :
+
+| Expérience | Résultat |
+|---|---|
+| E1 | non exécutée : aucune annotation humaine fournie (§7.3 #2) ; kit `--sample-frames` disponible |
+| E2 | **17/17 contrôles verts** ; écart dwell agrégé 0,00 s ; masses normalisées à 2,2e-16 |
+| E3 | **9/9 artefacts identiques** (SHA-256) entre deux runs ; 0 écart, 0 fichier manquant (manifeste, log, overlay et timestamps exclus) |
+| E4 | **280,15 s**, 4,58 fps, dont 263,9 s de détection/tracking ; `spatial` 2,0 s, `fusion` 0,14 s |
+| E5 | pondéré seul 50/136/34 (accord 0,891) ; DST seul 68/128/24 (accord 1,000) ; consensus 50/128/42 (accord 0,918) |
+
+### 0.6 Environnement et disque (révisé le 2026-11-04 13:35)
+
+**Faits mesurés, pas des estimations :**
+
+| Constat | Valeur | Conséquence |
+|---|---:|---|
+| **C: libre** | **0,25 Go** | **Situation critique.** Windows n'a plus de marge ; aucune écriture projet possible. |
+| `C:\pagefile.sys` | 10,99 Go | Non déplaçable sans redémarrage ; on n'y touche pas. |
+| Anaconda | `C:\ProgramData\anaconda3`, **11,84 Go**, conda 24.11.3, base Python **3.12.7** | Déjà installé, mais **absent du PATH** et **toutes ses caches sur C:**. |
+| Cache conda `C:\Users\win\.conda` | **4,96 Go** | Récupérable immédiatement (`conda clean --all`) : c'est un cache, pas des environnements. |
+| `TEMP` utilisateur | **1,07 Go** | Récupérable. |
+| Modèles Ollama `~\.ollama` | 7,65 Go | Déplaçable vers D: via `OLLAMA_MODELS`, **pas supprimable** sans accord. |
+| D: libre | 17,93 Go | Cible unique d'installation. |
+
+**Décision D-12 : on garde Anaconda, on n'installe ni uv ni Python système.**
+
+Raison : uv aurait coûté 1 min d'installation mais Anaconda est déjà là et représente 11,8 Go déjà investis. En revanche, **conda ne doit jamais écrire sur C:** — par défaut il créerait l'environnement dans `~\.conda\envs` et les paquets dans `~\.conda\pkgs`, ce qui est impossible avec 0,25 Go libres.
+
+**Configuration obligatoire (fichier `.condarc` du projet, pas global) :**
+
+```yaml
+# D:\Master2\PFE_STRARTUP_RETAIL2027\.condarc
+pkgs_dirs:
+  - D:\Master2\PFE_STRARTUP_RETAIL2027\.tools\conda-pkgs
+envs_dirs:
+  - D:\Master2\PFE_STRARTUP_RETAIL2027\.tools\conda-envs
+channels:
+  - conda-forge
+channel_priority: strict
+```
+
+Puis, avec `CONDARC` pointant sur ce fichier :
+
+```powershell
+conda create -p D:\Master2\PFE_STRARTUP_RETAIL2027\.venv -c conda-forge python=3.13 pip -y
+```
+
+**Pourquoi un préfixe `-p` et pas un nom d'environnement :** le préfixe fixe physiquement l'emplacement sur D:, indépendamment de toute configuration globale. Aucun risque de retomber sur C:.
+
+**Pourquoi conda-forge et pas `defaults` :** évite l'ambiguïté des conditions d'utilisation d'Anaconda et fournit Python 3.13 à jour.
+
+**Répartition des rôles :** conda ne fournit **que l'interpréteur Python 3.13 et pip**. Tout le reste (`torch`, `ultralytics`, `opencv`, `streamlit`, `plotly`…) est installé par **pip** dans cet interpréteur, avec `PIP_CACHE_DIR` sur D:. Cette séparation évite les conflits de DLL entre les paquets binaires conda-forge et les wheels PyPI.
+
+**Verrouillage des versions (remplace `uv.lock`) :** `conda list --explicit > conda-explicit.txt` + `pip freeze > requirements.lock.txt`, tous deux versionnés. Reproductibilité équivalente, outillage déjà présent.
+
+**Nettoyage préalable de C: (à exécuter avant toute installation) :**
+
+```powershell
+& 'C:\ProgramData\anaconda3\Scripts\conda.exe' clean --all -y   # ≈ +4,9 Go
+Remove-Item "$env:TEMP\*" -Recurse -Force -ErrorAction SilentlyContinue  # ≈ +1 Go
+```
+
+Sans ce nettoyage, 0,25 Go de marge font courir un risque d'échec de Windows et de saturation pendant l'installation.
+
+**Ce qui reste sur C: après l'opération :** Anaconda (11,8 Go, inchangé) et le profil Windows. **Aucun artefact projet, aucun environnement, aucun cache.**
+
+### 0.7 Risque académique mesuré : fuite de clip entre entraînement et démonstration
+
+**Constat du 2026-11-04, établi par inspection du dataset reçu (pas une hypothèse) :**
+
+| Fait vérifié | Valeur |
+|---|---|
+| Images d'entraînement | 549 train / 47 valid / 24 test = **620 images**, 1 classe `Person` |
+| Frames sources distinctes | **254** (indices `frame_000` → `frame_256`) |
+| Augmentation | ×3 uniquement sur `train` (183 frames × 3 = 549) |
+| Résolution | **640×640 letterboxé**, contenu utile 640×365, barres noires 138 px haut/bas |
+| Rapport d'aspect du contenu | **1,753** — compatible avec `HD_CCTV.mp4` (634×360 → 1,761) |
+| Chevauchement d'indices entre splits | **0** (train/valid/test ne partagent aucune frame) |
+| Provenance déclarée | Roboflow `naciras-workspace/retail` **v1**, licence CC BY 4.0, export du 2026-05-12 |
+| Dataset utilisé dans le notebook | **version 2** (`project.version(2)`) → **le zip fourni n'est pas celui qui a servi à l'entraînement** |
+
+**Diagnostic.** Les indices `frame_000…frame_256` correspondent à un échantillonnage régulier de `HD_CCTV.mp4` (1282 frames à 13,09 fps ÷ 5 ≈ 257). Le rapport d'aspect du contenu letterboxé est celui de la vidéo de démonstration. **Conclusion : le jeu d'entraînement est extrait du clip qui sert à la démonstration.**
+
+Même sans chevauchement d'indices, les splits sont **temporalement entrelacés** : `frame_005` (valid) est encadrée par `frame_004` et `frame_006` (train). Les mêmes personnes, le même éclairage et le même fond apparaissent de part et d'autre. Un score élevé sur `valid`/`test` mesure donc la **mémorisation du clip**, pas la généralisation.
+
+**Métriques réellement présentes dans le notebook (extraites des sorties le 2026-11-04) :**
+
+| Élément | Valeur constatée |
+|---|---|
+| Environnement d'entraînement | Ultralytics **8.4.50**, torch **2.10.0+cu128**, Tesla T4 |
+| Modèle de départ | `yolo11n.pt`, 100 époques, `imgsz=640` |
+| Modèle obtenu | YOLO11n, 101 couches, **2 582 347 paramètres**, 6,3 GFLOPs |
+| Validation (47 images, 634 instances) | P **0,900** / R **0,838** / **mAP50 0,905** / mAP50-95 0,672 |
+| Test qualitatif hors clip | `E43A inside the Retail store.mp4` (1 810 frames) : 7–8 personnes détectées par frame, **sans vérité terrain** |
+
+Les chiffres de validation sont donc **en distribution (même clip)** et ne doivent jamais être présentés comme une généralisation. Le test hors clip existe mais reste **qualitatif** : aucune annotation ne permet d'en tirer un mAP. `best.pt` est présent à la racine du dépôt (5,48 Mo, SHA-256 `A097EC74…`) et correspond bien au YOLO11n décrit ci-dessus.
+
+**Décision imposée (D-11) :**
+1. Les métriques du notebook (`mAP50`, etc.) ne sont **jamais** présentées comme une performance de généralisation. Elles sont étiquetées « **en distribution, même clip** ».
+2. Pour la soutenance, on ajoute une **mesure honnête** : split temporel strict 0–70 s (train) / 70–98 s (test), ou, à défaut de temps de réentraînement, comparaison `best.pt` vs `yolo11n` COCO sur les frames de la dernière tranche.
+3. Le `manifest.json` et le dashboard portent la mention : `evaluation_scope = "same_clip"`.
+
+**Ce qu'il faut pour aller plus loin :** le `data.yaml` du **v2** réellement utilisé (les poids `best.pt` sont désormais disponibles). Le dataset livré reste le **v1** ; les métriques du notebook ne sont donc pas reproductibles à partir du zip fourni.
+
+---
+
+## 1. [TECH_STACK]
+
+### 1.1 Environnement constaté
+
+| Élément | Constat | Conséquence |
+|---|---|---|
+| OS | Windows 10 Pro 22H2, build 19045 | Fin de support Microsoft le 2025-10-14 ; acceptable en dev isolé, non recommandé en production. |
+| CPU | Intel Core i7-7500U, 2 cœurs / 4 threads | Inférence CPU possible en offline, pas de temps réel. |
+| GPU | Intel HD Graphics 620, 1 Go partagé ; aucun CUDA | **Aucun entraînement local réaliste** ; entraînement YOLO sur GPU cloud obligatoire ou fallback pré-entraîné. |
+| RAM | 16 Go | Suffisant pour l'inférence CPU et les artefacts Parquet. |
+| Disque C: | **3,1 Go libres** | **Interdit pour le projet** : aucun environnement, aucun cache. `TEMP`/`TMP` doivent être redirigés vers D:. |
+| Disque D: | **17,9 Go libres** (jusqu'à 88 Go libérables) | Cible d'installation ; pic estimé ≈ 10 Go ; libérer ≥ 25 Go recommandé (§0.6). |
+| Python | 3.10.11 (Windows Store) | **INTERDIT** : Python 3.10 est EOL depuis le 2026-10-01. |
+| Git | **installé le 2026-11-06** : Git for Windows 2.56.0 sous `D:\Git` | Traçabilité par commits **et** par empreintes SHA-256 du manifeste ; aucune écriture sur C:. |
+| Python | 3.10.11 (Windows Store) | **INTERDIT** : Python 3.10 est EOL depuis le 2026-10-01. |
+| FFmpeg | absent | Non bloquant : OpenCV embarque son décodeur ; FFmpeg restera optionnel pour inspection/transcodage. |
+| Node/npm | absents | Non nécessaires : dashboard Streamlit, pas de frontend React. |
+| Base de code | `cctv_heatmap.rar` (14 Mo) déposé le 2026-11-04 | Prototype existant audité en §1.5 ; décision d'évolution à approuver. |
+| Dataset | `retail.v1i.yolov11.zip` (40,8 Mo), 620 images, 1 classe `Person` | Audité en §1.6 ; extrait du clip de démonstration (§0.7). |
+| Poids fine-tunés | **`best.pt` présent** (5,48 Mo, SHA-256 `A097EC74…`) | Modèle principal (`models/best.pt`) ; fallback `yolo11n.pt` COCO si le fichier manque. |
+
+### 1.2 Versions épinglées (vérifiées sur PyPI/GitHub le 2026-11-04)
+
+| Composant | Version retenue | Date de publication | Justification / note |
+|---|---:|---|---|
+| Python | **3.13.18** | branche 3.13 | Dernière 3.13 ; support jusqu'au 2029-10-31 ; wheels cp313 disponibles pour tout le stack. |
+| Git for Windows | **2.56.0.windows.4** | 2026-10-26 | Installé le 2026-11-06 sous `D:\Git` ; utilisé pour les commits, les empreintes SHA-256 restant la référence d'exécution. |
+| PyTorch | **2.15.0** | 2026-10-28 | Wheel CPU `cp313-win_amd64` (121 Mo) pour l'inférence locale ; build CUDA séparé pour l'entraînement cloud. |
+| torchvision | **0.29.2** | 2026-10-28 | Requiert `torch>=2.14` ; cohérent avec 2.15.0. |
+| Ultralytics | **8.4.202** | 2026-11-03 | Dernière stable PyPI vérifiée ; YOLO11 + ByteTrack ; poids `yolo11n.pt` / `yolo11s.pt`. Licence **AGPL-3.0** à traiter. |
+| OpenCV | **4.12.0.88** | 2025-07-07 | Dernière 4.x stable avec wheel Windows abi3 ; 4.13.0.90 est explicitement exclue par Ultralytics ; 5.0.0.93 est trop récente pour être retenue sans validation. |
+| NumPy | **2.2.6** | 2026-01-15 | **Plafond amont** : `opencv-python 4.12.0.88` exige `numpy<2.3` ; `2.5.4` provoque `ResolutionImpossible` (vérifié le 2026-11-04). 2.2.6 est la dernière 2.2.x. |
+| pandas | **3.1.0** | 2026-10-22 | Tables d'artefacts ; supporté par Streamlit 1.66 (`pandas<4`). |
+| pyarrow | **26.0.1** | 2026-11-03 | Backend Parquet ; Streamlit accepte `<27`. |
+| Pydantic | **2.14.2** | 2026-10-29 | Validation stricte de `zones.json` et de la configuration. |
+| Streamlit | **1.66.1** | 2026-10-21 | Dashboard local, zéro frontend Node. |
+| Plotly | **7.1.0** | 2026-09-15 | Trajectoires, heatmaps, distributions. |
+| lap | **0.5.14** | 2026-11-03 | Affectation linéaire pour ByteTrack. |
+| pytest | **9.2.0** | 2026-10-27 | Tests unitaires et smoke tests. |
+| ruff | **0.17.3** | 2026-10-27 | Lint/format, zéro configuration superflue. |
+
+**Vérification du 2026-11-04 (PyPI JSON API + GitHub Releases) :** toutes les versions ci-dessus sauf Ultralytics ont été confirmées comme dernières stables à cette date. Ultralytics a publié `8.4.202` le 2026-11-03 à 23:32 UTC (après la rédaction initiale) ; c'est désormais la version retenue. Roues Windows confirmées : `torch-2.15.0-cp313-cp313-win_amd64.whl` (121 Mo), `torchvision-0.29.2-py3-none-win_amd64.whl`, `opencv_python-4.12.0.88-cp37-abi3-win_amd64.whl` (compatible 3.13 via abi3). Contraintes amont vérifiées : Ultralytics exige `numpy>=1.23` et `opencv-python>=4.7.0,!=4.13.0.90` ; Streamlit 1.66.1 exige `pandas<4`, `pyarrow<27`, `numpy<3` ; **opencv-python 4.12.0.88 exige `numpy<2.3`**, ce qui fixe NumPy à 2.2.6 (arbitrage du 2026-11-04). Git for Windows : `v2.56.0.windows.4` (2026-10-26). Python 3.13.18 est la dernière patch 3.13 (EOL 2029-10-31).
+
+### 1.3 Dépendances volontairement rejetées
+
+| Dépendance | Raison du rejet |
+|---|---|
+| Python 3.10 / 3.11 | 3.10 EOL ; 3.11 EOL 2027-10-31, fenêtre trop courte. |
+| `torchreid` 0.2.5 (2022) | Non maintenu, incompatible avec les versions récentes de PyTorch. |
+| `py-motmetrics` 1.4.0 (2022) | Stale ; remplacé par TrackEval 1.3.0. |
+| Dépôt original `ifzhang/ByteTrack` | Pas de release maintenue ; l'implémentation ByteTrack d'Ultralytics 8.4.201 est utilisée. |
+| `boxmot` 26.0.0 | Maintenu, mais épingle OpenCV 4.11, pandas <3, pyarrow <24 ; conflits inutiles pour notre usage. |
+| React / Node / FastAPI | Aucun besoin d'API ou de frontend séparé ; Streamlit lit directement les artefacts. |
+| Base de données, Docker, Kubernetes, file de messages | Hors périmètre d'un prototype offline mono-processus. |
+
+### 1.4 Contraintes légales à tracer
+
+- **Ultralytics AGPL-3.0** : usage recherche/prototype acceptable ; toute distribution commerciale propriétaire exige une licence Ultralytics Enterprise ou un remplacement de modèle. Décision à acter avant industrialisation.
+- **CCTV / données personnelles** : pas de reconnaissance faciale, pas de démographie, pas d'identification nominale. Les `track_id` sont pseudonymes. Les crops ne sont pas conservés par défaut. Une DPIA et une base légale (intérêt légitime / consentement selon le contexte) sont hors périmètre technique mais doivent être documentées avant tout déploiement réel.
+
+### 1.5 Audit du prototype existant (`cctv_heatmap`, 2026-11-04)
+
+**Nature :** pipeline mono-caméra **temps réel frame-par-frame**, prototype de démonstration fonctionnel, et non le système d'artefacts offline décrit en §2. Il constitue une base de réutilisation partielle, pas une implémentation conforme.
+
+**Inventaire :**
+
+| Fichier | LOC | Rôle réel | Verdict |
+|---|---:|---|---|
+| `main.py` | 429 | Boucle unique : YOLO11n → ByteTrack → ReID online → linkage online → metrics → heatmap → overlay/MP4/CSV/PNG | **Refondre** en orchestration offline |
+| `core/detector.py` | 177 | Wrapper Ultralytics `model.track()` + dataclass `Detection` | **Réutiliser** (quasi tel quel) |
+| `core/heatmap.py` | 205 | Accumulateur gaussien, overlay, export PNG | **Réutiliser** en ajoutant l'export de la matrice brute |
+| `core/zone_manager.py` | 258 | `Zone` + annotateur interactif OpenCV + `draw_zones` | **Réutiliser l'annotateur**, **refondre le schéma** |
+| `core/metrics_DST.py` | 599 | BPA, Dempster, `MetricsEngine`, export CSV | **Extraire le noyau DST**, refondre le moteur |
+| `core/reid.py` | 262 | Re-ID online par histogramme HSV + position, fenêtre 3 s | **Remplacer** par Re-ID post-hoc |
+| `core/tracklet_linking.py` | 571 | Linkage online par coût position/apparence/temps, Hongrois toutes les 60 frames | **Refondre** en linkage offline auditable |
+| `core/kalman_filter.py` | 179 | Filtre Kalman 2D | **Retirer** : non importé ; ByteTrack embarque déjà un Kalman |
+| `core/lrp_explainability.py` | 210 | LRP / saliency sur les détections | **Retirer du périmètre** : non demandé, `zennit` absent des dépendances |
+| `utils/dashboard.py` | 373 | Overlay OpenCV temps réel | **Rétrograder** en outil de debug |
+| `utils/dashboard_streamlit.py` | 453 | Dashboard Streamlit **live**, non connecté aux artefacts | **Remplacer** par le dashboard post-hoc |
+| `app.py` | 112 | Démo Streamlit avec valeurs codées en dur (`zones=[]`, 12/27 clients) | **Retirer** : ce n'est pas un dashboard fonctionnel |
+| `zone_performance_figure.py` | 435 | Rapport statique Matplotlib depuis `metrics_summary.csv` | **Conserver comme diagnostic**, hors produit |
+| `requirements.txt` | 11 | Contraintes `>=` non épinglées ; Streamlit absent | **Remplacer** par `pyproject.toml` + `requirements.txt` épinglé (D-12) |
+
+**Données fournies :**
+
+| Élément | Constat |
+|---|---|
+| `HD_CCTV.mp4` | 634×360 px, 13,09 fps, 98 s, 8,4 Mo, H.264 |
+| `yolo11n.pt` | 5,6 Mo, poids COCO pré-entraîné |
+| `zones.json` | 3 zones mono-couche : `caisse`, `centre`, `entree` (coordonnées cohérentes avec 634×360) |
+| Annotations | **Aucune** (détection, MOT, paires Re-ID) |
+| Autres vidéos | **Absentes** : 1 seule des 3 vidéos annoncées est dans l'archive |
+| Tests / logs / manifeste | **Aucun** |
+| Git | **Aucun** |
+
+**Défauts critiques identifiés (à corriger avant toute réutilisation) :**
+
+1. `core/metrics_DST.py:353-359` : `t.bboxes.append(t.bboxes)` et `t.appearances.append(t.appearances)` créent des listes auto-référentes. Doit être `det.bbox` et un crop/appearance réel ; sinon croissance mémoire et données corrompues.
+2. `core/reid.py` et `core/tracklet_linking.py` utilisent `time.time()` : la Re-ID dépend de l'horloge murale, donc **non reproductible** en traitement offline.
+3. `core/tracker_config.yaml` : `track_buffer: 90` commenté « 3 s à 30 fps » ; à 13,09 fps réel, cela vaut **6,9 s**.
+4. Zones : mono-couche, sans taxonomie fonctionnelle/commerciale, sans priorité ni résolution de chevauchement, sans hystérésis ; la première zone correspondante gagne.
+5. M3 : DST seul, sans score pondéré de référence, sans `Bel/Pl/U/K`, sans conflit ni décision `E/¬E/undecided`. `D_norm` mesure l'inverse du **chemin cumulé**, pas la proximité au centre de zone ; les revisites sont globales, pas par zone.
+6. Heatmap : normalisée par le maximum et pondérée par le dwell, donc **ce n'est pas une densité de points de pied** ; la matrice brute n'est pas persistée.
+7. Aucun artefact `tracks/events/visits/observations`, aucun `manifest.json`, aucun test, aucune journalisation, aucun verrou de versions.
+8. `app.py` est une maquette ; `dashboard_streamlit.py` attend un flux live, pas des artefacts.
+9. README obsolète (`metrics.py`, YOLOv8, DeepSORT) par rapport au code (`metrics_DST.py`, YOLO11, ByteTrack).
+10. Double résolution d'identité (ReID puis linker) dans `main.py`, sans preuve ni score de liaison auditable.
+11. `core/tracker_config.yaml` est **incompatible avec Ultralytics ≥ 8.4** : il ne contient pas la clé `fuse_score` que ByteTrack lit désormais (`AttributeError: 'IterableSimpleNamespace' object has no attribute 'fuse_score'`, constaté le 2026-11-04 avec 8.4.202). Le legacy n'épingle pas sa version (`ultralytics>=8.2.0`) : il n'est donc plus reproductible tel quel.
+
+**Conséquence sur le plan :** le prototype ne remplace pas MS0–MS8 ; il fournit un noyau réutilisable et une **baseline de référence**. MS0 doit exécuter ce prototype sur `HD_CCTV.mp4` avant toute refonte ; MS1 doit migrer `zones.json` vers le schéma dual ; MS5 doit remplacer Re-ID/linkage ; MS6 doit compléter le DST par le score pondéré et les sorties de croyance.
+
+**Baseline effectivement exécutée (2026-11-04, headless) :**
+
+| Élément | Valeur constatée |
+|---|---|
+| Code exécuté | `legacy/cctv_heatmap/main.py` **non modifié** |
+| Contournement nécessaire | `PYTHONIOENCODING=utf-8` (sinon `UnicodeEncodeError` cp1252) + `tracker_config.yaml` externe avec `fuse_score: true` (défaut #11) |
+| Début → fin | 16:27:39 → 17:52:44, soit **85 min 05 s** |
+| Débit | ≈ **0,25 frame/s** (1 283 frames) sur 2 cœurs CPU |
+| Pistes brutes | **19** |
+| Sorties | `output_tracked.mp4` (29,7 Mo), `heatmap_final.png` (0,28 Mo), `metrics_summary.csv` (19 lignes) |
+| Zone de sortie | `runs/legacy_baseline/` |
+
+Ce débit — 85 minutes pour 98 s de vidéo — est la justification chiffrée de la refonte : la cible doit tenir le run complet en moins de 15 min (§0.3, S3).
+
+### 1.6 Audit du dataset et du notebook d'entraînement (reçus le 2026-11-04)
+
+**Fichiers déposés :**
+
+| Fichier | Taille | Nature |
+|---|---:|---|
+| `retail.v1i.yolov11.zip` | 40,8 Mo | Dataset Roboflow `retail` **v1**, 620 images, 1 classe `Person` |
+| `PFe_Detection_Yolo11(2).ipynb` | 9,6 Mo | Notebook Colab d'entraînement, 28 cellules (images de résultats incluses) |
+| `best.pt` | 5,48 Mo (déplacé vers `models/best.pt`) | Poids fine-tunés YOLO11n, `names {0: 'Person'}`, 2 582 347 paramètres |
+
+**Contenu du dataset (vérifié) :**
+
+| Split | Images | Boîtes | Frames sources distinctes |
+|---|---:|---:|---:|
+| train | 549 | 5 640 | 183 (×3 augmentations) |
+| valid | 47 | 634 | 47 |
+| test | 24 | 351 | 24 |
+| **Total** | **620** | **6 625** | **254** |
+
+- Aucune image sans annotation ; 10,3 boîtes/image en moyenne sur train (13,5 sur valid, 14,6 sur test).
+- Préprocessing Roboflow : auto-orientation + **resize 640×640 « Fit (black edges) »**.
+- Augmentation : flip horizontal 50 %, rotation ±10°, luminosité ±15 %, flou gaussien 0–1,7 px, bruit sel-et-poivre 0,1 %.
+- Classes : `nc: 1`, `names: ['Person']`. Licence CC BY 4.0.
+
+**Contenu du notebook (vérifié) :**
+
+| Cellule | Contenu | Remarque |
+|---|---|---|
+| 4 | `Roboflow(...).project("retail-3sqon").version(2)` | **v2**, pas la v1 fournie |
+| 5 | `yolo task=detect mode=train data=... model="yolo11n.pt" epochs=100 imgsz=640` | entraînement de base, **sans early stopping ni patience déclarée** |
+| 13 | `yolo mode=val model=.../weights/best.pt` | validation sur le `valid` du v2 |
+| 15, 19, 21 | prédictions sur `test/images`, une image externe, une vidéo externe | démonstration qualitative |
+| 25, 26 | `zip -r retail_dataset.zip`, `zip -r runs.zip` | archives Colab non rapatriées |
+| — | aucune graine (`seed`) fixée, aucun split temporel, aucun export de métriques JSON | **non reproductible en l'état** |
+
+**Écarts à corriger avant la soutenance :**
+1. Le zip est **v1**, le notebook entraîne sur **v2** → les 47 images de `valid` du zip ne sont pas celles qui ont produit les courbes de la cellule 10.
+2. `best.pt` absent : ni inférence possible avec le modèle fine-tuné, ni comparaison avec COCO.
+3. Aucune graine ni journal d'entraînement : les chiffres du notebook ne sont pas reproductibles.
+4. Split **entrelacé temporellement** : voir §0.7 — les métriques sont « même clip », pas une généralisation.
+
+---
+
+## 2. [SYSTEM_FLOW]
+
+### 2.1 Flux de données (cible vérifiable)
+
+```text
+CCTV MP4
+  │
+  ├─[1] ingest/probe ──> métadonnées vidéo + hash SHA-256 + manifeste
+  │
+  ├─[2] YOLO11 (person class) ──> détections par frame
+  │
+  ├─[3] ByteTrack (Ultralytics) ──> tracks.parquet
+  │                                   │
+  │                                   ├─ crops temporaires (non persistés)
+  │                                   ├─ embeddings ResNet50 (optionnel M5)
+  │                                   ▼
+  │                              reid.py + linkage.py
+  │                                   │
+  │                                   ▼
+  │                              visits.parquet
+  │
+  ├─[4] zones.json ──> jointure spatiale (functional + commercial)
+  │                       │
+  │                       ▼
+  │                  events.parquet (dwell, entrées/sorties, revisites)
+  │
+  ├─[5] indicators.py ──> zone_metrics.parquet, flow_matrix.parquet, heatmap.npz
+  │
+  ├─[6] m3.py ──> observations.parquet (score pondéré vs DST)
+  │
+  └─[7] dashboard.py (Streamlit, lecture seule) ──> GUI
+```
+
+Invariants :
+- Aucun artefact n'est écrit hors de `runs/{run_id}/`.
+- Chaque artefact est accompagné d'un `manifest.json` (versions, hashes, paramètres).
+- Le pipeline est **idempotent** : même entrée + même config ⇒ mêmes artefacts (overlay et journal exclus du hash, timestamps non déterministes).
+- Le dashboard ne déclenche jamais le pipeline ; il lit uniquement des artefacts validés.
+
+### 2.2 Parcours utilisateur GUI (cible vérifiable)
+
+1. L'analyste lance `& '.\.venv\Scripts\streamlit.exe' run src\shopsight\dashboard\app.py` ; l'interface s'ouvre sur `127.0.0.1:8501`.
+2. Il sélectionne un `video_id` (une caméra, une session).
+3. **Vue Synthèse** : fréquentation reconstruite, durée moyenne, taux de revisite, taux de liaison, avertissements de qualité.
+4. **Vue Zones** : tableau par zone (fonctionnelle et commerciale), distributions de dwell, taux d'engagement, matrice de transitions.
+5. **Vue Heatmap** : heatmap des points de pied superposée à une frame de référence, avec normalisation et rayon ajustables.
+6. **Vue Trajectoires** : sélection d'une visite, lecture temporelle, séquence de zones, lien vers les tracklets sources.
+7. **Vue Preuves M3** : scores pondérés vs croyance/plausibilité/incertitude DST, conflit, désaccords, observations non décidées.
+8. Toute vue affiche un état vide explicite si l'artefact est absent ; aucune vue ne crashe.
+
+### 2.3 Sémantique des indicateurs (à figer avant MS4)
+
+| Indicateur | Définition | Limite explicite |
+|---|---|---|
+| `footfall` | Nombre de visites reconstruites contenant au moins une entrée dans la zone fonctionnelle `entrance`. | Ne mesure pas des personnes uniques au sens biométrique. |
+| `visit` | Séquence de tracklets reliés par Re-ID + contraintes temporelles/spatiales ; à défaut, un track brut = une visite. | La liaison peut être incomplète ; le taux de liaison est affiché. |
+| `dwell` | Durée entre entrée et sortie confirmées d'une zone, avec hystérésis. | Pas de conversion en mètres ; coordonnées image. |
+| `revisit` | Nombre de segments distincts d'une même visite dans une même zone, moins 1. | Dépend de la qualité du tracking/linkage. |
+| `engagement` | Preuve observée de présence soutenue dans une zone commerciale (M3). | **Pas une intention d'achat.** |
+| `interaction potentielle` | Engagement au-dessus du seuil, dans une zone commerciale. | Pas de détection de produit saisi, pas de panier. |
+| `heatmap` | Histogramme 2D des points de pied, normalisé par durée et surface de zone. | Espace image, pas plan métrique. |
+
+---
+
+## 3. [ARCHITECTURE]
+
+### 3.1 Principe directeur
+
+**Simplicity First.** Un seul processus batch, des artefacts fichiers, un dashboard lecture seule. Pas de couche d'abstraction générique, pas de repository pattern, pas de plugin system, pas d'interface anticipée. Le noyau partagé est limité à trois responsabilités réellement récurrentes : configuration/validation, journalisation asynchrone, I/O d'artefacts.
+
+### 3.2 Arborescence cible
+
+```text
+PFE_STRARTUP_RETAIL2027/
+├─ pyproject.toml                 # paquet + config ruff/pytest
+├─ requirements.txt               # versions epinglees (D-12)
+├─ requirements.lock.txt          # pip freeze du venv livre
+├─ conda-explicit.txt             # conda list --explicit du venv livre
+├─ .condarc                       # pkgs/envs sur D:
+├─ PROJECT_MAP.md
+├─ README.md
+├─ .gitignore
+├─ cctv_heatmap.rar               # archive d'origine (intacte)
+├─ config/
+│  ├─ zones.json                  # 3 zones fonctionnelles + 3 commerciales, 634x360
+│  └─ bytetrack.yaml              # track_buffer 26 frames (2 s a 13,09 fps)
+├─ models/
+│  ├─ best.pt                     # modele fine-tune (principal)
+│  └─ yolo11n.pt                  # poids COCO (repli)
+├─ legacy/cctv_heatmap/           # prototype d'origine, NON modifie
+├─ runs/<run_id>/                 # artefacts generes (non versionnes)
+├─ scripts/
+│  └─ evaluate.py                 # E1-E5 (coherence, ablation, comparaison)
+├─ src/shopsight/
+│  ├─ __init__.py                 # version du paquet
+│  ├─ __main__.py                 # python -m shopsight
+│  ├─ config.py                   # Pydantic : DetectorConfig, FusionConfig, PipelineConfig
+│  ├─ zones.py                    # Zone/ZoneSet, double couche, hysteresis, sha256
+│  ├─ video.py                    # probe, iter_frames, sha256
+│  ├─ logging_setup.py            # JSONL asynchrone (QueueHandler + QueueListener)
+│  ├─ artifacts.py                # JSON/Parquet/CSV, hashes, versions
+│  ├─ spatial.py                  # observations, segments, metriques, transitions, evidences
+│  ├─ heatmap.py                  # accumulateur de points de pied + rendu
+│  ├─ fusion.py                   # M3 : score pondere + Dempster-Shafer
+│  ├─ perception.py               # YOLO11 + ByteTrack, Detection, resolution des poids
+│  ├─ pipeline.py                 # orchestration bout en bout + manifeste
+│  ├─ cli.py                      # run, validate-zones, bench-logging
+│  └─ dashboard/app.py            # Streamlit, 5 onglets, lecture seule
+└─ tests/
+   ├─ conftest.py
+   ├─ test_config.py
+   ├─ test_zones.py
+   ├─ test_video.py
+   ├─ test_spatial.py
+   ├─ test_heatmap.py
+   ├─ test_fusion.py
+   ├─ test_artifacts.py
+   ├─ test_logging_setup.py
+   ├─ test_perception.py
+   └─ test_pipeline.py            # integration avec detecteur simule
+```
+
+Règles anti-fragmentation :
+- Un fichier = une capacité métier cohérente ; pas de fichier de 20 lignes par fonction.
+- Pas de `utils.py` fourre-tout, pas de couche d'abstraction sans seconde implémentation.
+- Le legacy n'est jamais importé par le produit : il sert de baseline et de référence de comparaison.
+
+### 3.3 Contrats de données
+
+#### `zones.json`
+
+```json
+{
+  "schema_version": "1.0",
+  "store_id": "store_001",
+  "camera_id": "cam_01",
+  "image_width": 1920,
+  "image_height": 1080,
+  "reference_frame": "data/raw/cam_01_frame_000000.jpg",
+  "zones": [
+    {
+      "id": "entrance_main",
+      "name": "Entrée principale",
+      "layer": "functional",
+      "category": "entrance",
+      "polygon": [[120, 800], [420, 800], [420, 1040], [120, 1040]],
+      "priority": 10
+    },
+    {
+      "id": "aisle_beverages",
+      "name": "Rayon boissons",
+      "layer": "commercial",
+      "category": "aisle",
+      "polygon": [[800, 300], [1200, 300], [1200, 700], [800, 700]],
+      "priority": 5
+    }
+  ]
+}
+```
+
+Contraintes validées par Pydantic :
+- `schema_version == "1.0"`, IDs uniques, noms non vides.
+- `layer ∈ {functional, commercial}` ; taxonomies fermées :
+  - fonctionnelle : `entrance`, `circulation`, `checkout`, `exit`, `other` ;
+  - commerciale : `aisle`, `promotion`, `product`, `display`, `other`.
+- Polygone : 3 à 32 sommets, coordonnées dans `[0, width] × [0, height]`, aire > 0.
+- Une couche est **non chevauchante** ; en cas de chevauchement résiduel, la zone de plus forte `priority` gagne, puis la plus petite aire (déterminisme).
+- Un point de pied peut appartenir à exactement une zone fonctionnelle et une zone commerciale.
+
+#### `tracks.parquet`
+
+| Colonne | Type | Sens |
+|---|---|---|
+| `video_id` | string | Identifiant de session. |
+| `track_uid` | string | `{video_id}:{track_id}`. |
+| `frame_id` | int32 | Index de frame. |
+| `ts_ms` | int64 | Timestamp vidéo. |
+| `x1,y1,x2,y2` | float32 | BBox image. |
+| `conf` | float32 | Confiance détection. |
+| `foot_x,foot_y` | float32 | Point de pied `(cx, y2)`. |
+| `class_id` | int16 | 0 = person. |
+
+#### `events.parquet`
+
+`event_id`, `track_uid`, `zone_id`, `layer`, `category`, `enter_ts_ms`, `exit_ts_ms`, `dwell_ms`, `exit_reason ∈ {left, video_end, lost}`, `detection_coverage`, `mean_conf`.
+
+#### `visits.parquet`
+
+`visit_id`, `track_uids` (liste), `start_ts_ms`, `end_ts_ms`, `zone_sequence`, `revisit_count`, `link_confidence`, `link_method ∈ {raw, reid_gates}`.
+
+#### `observations.parquet` (M3)
+
+`observation_id`, `visit_id`, `track_uid`, `zone_id`, `cues` (struct), `weighted_score`, `dst_belief`, `dst_plausibility`, `dst_uncertainty`, `dst_conflict`, `decision ∈ {E, not_E, undecided}`, `agreement`.
+
+#### Artefacts agrégés
+
+- `zone_metrics.parquet` : par zone et par couche.
+- `flow_matrix.parquet` : transitions `from_zone → to_zone`.
+- `heatmap.npz` : matrice, extent, frame de référence.
+- `metrics.json` : footfall, visites, fragmentation, taux de liaison, taux d'indécision M3.
+- `manifest.json` : versions, hashes, config, hôte, compteurs, warnings.
+
+### 3.4 M3 — spécification implémentée (D-07)
+
+**Cible :** pour chaque couple `(track_id, zone_id)`, estimer la croyance que l'observation soutient un **engagement réel dans la zone** (`E`) plutôt qu'une simple traversée ou une observation erronée (`N = ¬E`). Ce n'est pas une intention d'achat.
+
+**Trois évidences seulement**, car ce sont les seules observables sans annotation d'interaction produit (la source `I` du legacy est abandonnée) :
+
+| Évidence | Définition | Paramètre |
+|---|---|---|
+| `v_T` | `t / (t + τ)` (saturation du temps de séjour) | `τ = 10 s` |
+| `v_D` | `exp(-k · d_norm)`, `d_norm` = distance au centre / rayon de zone | `k = 1,5` |
+| `v_V` | `1 - exp(-revisites)` (visites répétées dans la même zone) | — |
+
+**Calibration de `τ` (mesurée, pas arbitraire) :** sur le run complet, les séjours par segment ont une médiane de 3,9 s, un p75 de 11,4 s et un p90 de 23,7 s. `τ` est la demi-saturation (`v_T = 0,5` à `t = τ`) : `τ = 10 s` place le point neutre entre le passage (médiane) et l'arrêt (p75). L'ancienne valeur `τ = 30 s`, héritée d'une hypothèse de visite longue, rendait `v_T < 0,5` pour plus de 95 % des visites et neutralisait la source `T` sur un clip de 98 s.
+
+**`V` est une source unilatérale :** une revisite soutient `E`, mais l'absence de revisite ne prouve pas `N` (un client peut s'arrêter longuement une seule fois). Quand `revisites = 0`, la source `V` reçoit une masse vide `m(Θ) = 1` (`r_V = 0`) au lieu d'une masse `m(N)`. C'est le traitement standard de l'évidence manquante en DST.
+
+**Score pondéré** (référence linéaire, sert de ranking) :
+
+```text
+S = (0,50·v_T + 0,30·v_D + 0,20·v_V) / (0,50 + 0,30 + 0,20)
+```
+
+**DST :** cadre `Θ = {E, N}`, masses `m(E)=r·v`, `m(N)=r·(1-v)`, `m(Θ)=1-r`, avec `r = {T: 0,85, D: 0,75, V: 0,70}`. Combinaison de Dempster sur les trois sources :
+
+```text
+K     = Σ_{B∩C=∅} m_1(B)·m_2(C)
+m(A)  = (1 / (1 - K)) · Σ_{B∩C=A} m_1(B)·m_2(C)
+```
+
+Sorties : `Bel(E) = m(E)`, `Pl(E) = Bel(E) + m(Θ)`, `U = m(Θ)`, `K`. Si `K = 1`, la combinaison est indéterminée : on retourne l'ignorance totale et le run continue (pas de crash).
+
+**Décision tri-état** : `engaged` si `Bel(E) ≥ 0,50` **et** `Bel(E) - Bel(N) ≥ 0,10` ; `not_engaged` si le symétrique est vrai ; sinon `undecided`. L'incertitude est exposée, pas masquée.
+
+**Agrégation de zone :** le produit expose `engagement_rate = n_engaged / (n_engaged + n_not_engaged)` (visites indécises exclues du dénominateur). Une étiquette binaire majoritaire est conservée à titre indicatif, mais le taux est le KPI : sur le run complet, `caisse` = 42,6 %, `centre` = 28,6 %, `entrée` = 11,1 %, ce qui discrimine correctement les zones. Le score pondéré et la décision DST sont comparés dans l'ablation E5.
+
+**Ce que M3 ne prétend pas :** mesurer une intention d'achat, une émotion ou une interaction produit. Toute formulation en ce sens est exclue de la soutenance.
+
+### 3.5 Re-ID et linkage post-hoc — **hors périmètre v1**
+
+Le protocole ci-dessous est conservé comme **extension documentée**, pas comme livrable : aucune annotation de paires, donc aucune métrique Re-ID défendable, et le temps de sprint ne permet pas de l'évaluer.
+
+- **Embedding :** ResNet50 torchvision, L2-normalisation ; pas de reconnaissance faciale.
+- **Qualité des crops :** rejeter les bbox < 32 px de large ou conf < 0,5 ; ne pas stocker les crops par défaut.
+- **Paires candidates :** même caméra, gap temporel `[0,5 s, 600 s]`, porte spatiale, similarité cosinus ≥ 0,75.
+- **Sélection :** matching glouton, union-find pour produire `visit_id`.
+- **Évaluation :** Rank-1 / mAP sur paires annotées ; **cross-camera = PENDING**.
+- **Limite :** aucune conclusion d'identité ; le linkage reconstruirait des séquences de visite, pas des personnes.
+
+**Conséquence immédiate :** le compteur du produit s'appelle `n_tracks`, jamais « visiteurs uniques ».
+
+### 3.6 Journalisation asynchrone et sécurité (Protocole IV)
+- `QueueHandler` + `QueueListener` ; l'appelant ne fait qu'un `put_nowait`.
+- `TimedRotatingFileHandler` JSONL, rotation quotidienne, `backupCount=14`, 10 Mo max par fichier.
+- Niveaux : `DEBUG`, `INFO`, `WARNING`, `ERROR` uniquement. Pas de niveau custom, pas de log par frame.
+- Champs : `ts` UTC ISO-8601, `level`, `event`, `run_id`, `video_id`, `track_uid`, `zone_id`, `duration_ms`, `error_type`, `path` relatif.
+- File bornée (`maxsize=10_000`) : en cas de saturation, incrémenter un compteur `dropped` et émettre un unique `WARNING` ; ne jamais bloquer le pipeline.
+- Événements de sécurité : `zones.invalid`, `path.escape`, `video.codec_error`, `artifact.hash_mismatch`, `dashboard.non_loopback_bind`, `dependency.import_error`.
+- Interdits dans les logs : frames, crops, embeddings, noms, visages, données démographiques, secrets.
+- Benchmark de sortie MS0 : `p95 enqueue < 1 ms`, `dropped = 0` sur 10 000 événements, impact FPS < 2 %.
+- Dashboard : bind `127.0.0.1` par défaut ; pas d'authentification (hors périmètre, documenté) ; aucune exposition réseau.
+
+### 3.7 Stratégie de reprise du prototype (à approuver)
+
+Trois options, à trancher avant MS0 :
+
+| Option | Principe | Avantage | Risque |
+|---|---|---|---|
+| **A — Strangler (recommandée)** | Nouveau paquet `src/shopsight/` offline ; le prototype est conservé intact sous `legacy/cctv_heatmap/` et sert de baseline ; les modules utiles sont portés un par un. | Aucune régression de démo ; refonte progressive ; comparaison baseline vs cible. | Duplication temporaire contrôlée. |
+| B — Refactor en place | Réécriture des modules dans `cctv_heatmap/`, suppression progressive de l'online. | Pas de duplication. | Mélange legacy/cible, tests impossibles à isoler, régressions silencieuses. |
+| C — Réécriture complète | Nouveau projet, prototype jeté. | Architecture propre immédiate. | Perte de la seule démo fonctionnelle ; risque de planning élevé. |
+
+**Option A — mapping de reprise :**
+
+| Source legacy | Cible | Action |
+|---|---|---|
+| `core/detector.py` | `perception/detector.py` | Porter, ajouter device/imgsz explicites et filtre `person`. |
+| `core/heatmap.py` | `spatial/heatmap.py` | Porter, séparer matrice brute et rendu, export `.npz`. |
+| `core/zone_manager.py` (annotateur) | `scripts/annotate_zones.py` | Conserver l'outil interactif, migrer vers le schéma dual. |
+| `zone_manager.Zone` | `core/config.py:Zone` | Remplacer par Pydantic + couche/catégorie/priorité. |
+| `metrics_DST.py` (BPA/Dempster) | `fusion/m3.py` | Extraire les fonctions pures, ajouter Bel/Pl/U/K et décision. |
+| `metrics_DST.MetricsEngine` | `spatial/indicators.py` | Remplacer par un moteur event-based offline. |
+| `reid.py` + `tracklet_linking.py` | `perception/reid.py` + `linkage.py` | Remplacer par embeddings ResNet50 + linkage post-hoc auditable. |
+| `utils/dashboard_streamlit.py` | `dashboard.py` | Remplacer par lecture d'artefacts, 5 vues. |
+| `kalman_filter.py`, `lrp_explainability.py`, `app.py` | — | Ne pas porter ; conserver dans `legacy/` pour traçabilité. |
+
+**Règle :** aucun fichier legacy n'est supprimé ou écrasé avant validation de la baseline MS0 et accord explicite. Le prototype doit d'abord être exécuté tel quel sur `HD_CCTV.mp4`, avec ses métriques consignées.
+
+---
+
+## 4. [MILESTONES] — objectifs vérifiables
+
+> **⚠ Reclassé le 2026-11-04 : MS0–MS8 est la feuille de route POST-SOUTENANCE.** Le sprint de soutenance (§0) est le seul plan actif. Aucun jalon ci-dessous n'est une promesse pour le 2026-11-08.
+
+> Les dates seront ancrées après communication de la date de soutenance et de la capacité hebdomadaire. Les durées sont des estimations de travail effectif (1 développeur, environnement déjà opérationnel).
+
+**Séquence imposée :** MS0 → MS1 → MS2 → MS3 → MS4 → MS5 → MS6 → MS7 → MS8. Un milestone ne démarre pas si la porte binaire du précédent n'est pas franchie ; un échec de porte se traduit par un statut `PENDING` documenté, jamais par une métrique inventée.
+
+| MS | Dépend de | Effort indicatif | Porte binaire (résumé) | Dépendance externe |
+|---|---|---:|---|---|
+| MS0 | — | 3–4 j | versions exactes importées, `pytest`/`ruff` verts, p95 enqueue < 1 ms, baseline legacy exécutée | autorisation Python 3.13 |
+| MS1 | MS0 | 3–4 j | 100 % fixtures invalides rejetées, overlay signé, hashes présents | `zones.json` ou validation du schéma |
+| MS2 | MS1 | 6–10 j | mAP50 ≥ 0.80, recall ≥ 0.75 sur hold-out, ≥ 1,5 FPS CPU | vidéos + annotations à produire + Colab |
+| MS3 | MS2 | 4–6 j | IDF1 ≥ 0.65, MOTA ≥ 0.60, IDSW ≤ 15 %, runs reproductibles ±1 % | ground truth MOT à annoter |
+| MS4 | MS3 | 5–7 j | tests synthétiques verts, sommes dwell cohérentes, écart manuel ≤ 5 % | vidéo de 5 min exploitable |
+| MS5 | MS3, MS4 | 6–9 j | ≥ 100 paires ou `PENDING`, précision ≥ 0.90 @ rappel ≥ 0.60, zéro cycle | paires same-camera à annoter |
+| MS6 | MS4, MS5 | 4–6 j | Bel/Pl/U/K finis ∈ [0,1], tests DST verts, rapport d'accord | spec M3 approuvée |
+| MS7 | MS4, MS5, MS6 | 5–7 j | 5 vues < 2 s à cache chaud, états vides, checklist signée | artefacts complets |
+| MS8 | tous | 3–4 j | pipeline 1 h sans OOM, démo 10 min rejouable, checklist sécurité | machine de démo |
+
+**Total indicatif : 39–57 jours de travail effectif**, hors annotation manuelle et hors entraînement cloud. Ce total n'inclut ni les délais d'accès aux données ni les allers-retours de validation.
+
+### MS0 — Environnement reproductible, baseline legacy et journalisation
+**Objectif :** disposer d'un environnement Python 3.13.18 reproductible, versionné, avec journalisation async opérationnelle, et avoir mesuré le prototype existant avant toute refonte.
+
+Livrables :
+- `pyproject.toml` ; `.gitignore` ; `requirements.txt` verrouillé (`conda list --explicit` + `pip freeze`).
+- `src/shopsight/logging_setup.py` (JSONL asynchrone) + sous-commande `bench-logging`.
+- Squelette `src/shopsight/` et `tests/`.
+- `legacy/cctv_heatmap/` extrait de l'archive, **non modifié**, avec `HD_CCTV.mp4` et `zones.json`.
+- Rapport de baseline : commande exacte, versions, FPS moyen, nombre de tracks bruts, clients après Re-ID, qualité visuelle, défauts observés.
+
+Critères de sortie (binaires) :
+- `.venv\python.exe -c "import sys, torch, ultralytics, cv2; print(sys.version); print(torch.__version__, ultralytics.__version__, cv2.__version__)"` affiche Python 3.13.18, torch 2.15.0+cpu, Ultralytics 8.4.202, OpenCV 4.12.0.
+- `.venv\python.exe -m pytest -q` : 0 échec (**82 tests au 2026-11-06**).
+- `.venv\python.exe -m ruff check src tests scripts` : 0 erreur.
+- `conda list --explicit` + `pip freeze` archivés : installation reproductible sans uv.
+- Benchmark logging : `p95 enqueue < 1 ms`, `dropped = 0`.
+- `legacy/cctv_heatmap/main.py --source HD_CCTV.mp4 --zones zones.json --no-display` produit `output_tracked.mp4`, `heatmap_final.png` et `metrics_summary.csv` **sans intervention manuelle**, via le contournement documenté §1.5 (défaut #11 : `fuse_score` absent du tracker legacy).
+- La baseline est consignée dans `runs/legacy_baseline/` avec la durée d'exécution et le FPS moyen.
+- Aucun fichier legacy n'est modifié à ce stade (les défauts du §1.5 sont documentés, pas corrigés).
+
+### MS1 — Contrats de données, zones et manifeste
+**Objectif :** figer les schémas et valider les zones avant toute analyse.
+
+Livrables :
+- `core/config.py`, `zones.json` exemple, `core/artifacts.py`.
+- Overlay de contrôle des zones sur une frame de référence.
+- Tests de validation et de géométrie.
+
+Critères de sortie :
+- 100 % des fixtures invalides rejetées avec un code d'erreur stable (`zones.invalid.*`).
+- Overlay produit pour chaque vidéo ; validation visuelle signée.
+- `zones.json` et vidéo hashés SHA-256 dans le manifeste.
+- Aucun accès fichier hors de la racine projet (test path traversal).
+
+### MS2 — Détection YOLO11
+**Objectif :** détecter la classe `person` avec une qualité mesurée sur une vidéo hold-out.
+
+Livrables :
+- `perception/detector.py`, `scripts/train_detector.py`, `scripts/evaluate.py`.
+- Poids `best.pt` (cloud) ou baseline zero-shot documenté.
+- Rapport mAP/précision/rappel + latence CPU locale.
+
+Critères de sortie (conditionnels à la disponibilité des annotations) :
+- Split **par vidéo**, jamais par frame ; aucune fuite.
+- `mAP50 ≥ 0.80` et `recall ≥ 0.75` sur la vidéo hold-out, sinon démonstration d'un gain ≥ +5 points de mAP50 vs COCO pré-entraîné.
+- Latence locale CPU mesurée à `imgsz=640` ; throughput offline ≥ 1,5 FPS (i7-7500U).
+- `best.pt` hashé et versionné.
+
+### MS3 — Tracking ByteTrack
+**Objectif :** produire des tracks stables et évalués.
+
+Livrables :
+- `perception/tracker.py`, configuration ByteTrack épinglée.
+- Ground truth MOT sur la vidéo désignée.
+- Rapport HOTA/MOTA/IDF1/IDSW/Frag.
+
+Critères de sortie :
+- `IDF1 ≥ 0.65`, `MOTA ≥ 0.60`, `IDSW ≤ 15 %` du nombre d'identités GT (cibles indicatives, à ajuster après baseline).
+- Paramètres tracker consignés dans le manifeste.
+- Reproductibilité : deux runs sur la même vidéo donnent les mêmes compteurs à ±1 %.
+
+### MS4 — Indicateurs spatiaux
+**Objectif :** extraire dwell, revisites, flux, footfall et heatmap avec une sémantique vérifiée.
+
+Livrables :
+- `spatial/zones.py`, `spatial/indicators.py`.
+- Artefacts `events.parquet`, `zone_metrics.parquet`, `flow_matrix.parquet`, `heatmap.npz`.
+
+Critères de sortie :
+- Tests synthétiques : entrée/sortie avec hystérésis, zone imbriquée, point sur arête, track perdu en fin de vidéo.
+- Somme des dwell par zone ≤ durée du track + tolérance de 1 frame.
+- Heatmap : somme des cellules = nombre de points de pied accumulés (avant normalisation).
+- Contrôle manuel sur un clip de 5 min : écart ≤ 5 % sur les comptages d'entrées.
+- Aucune métrique en mètres ; tout est en pixels/secondes.
+
+### MS5 — Re-ID same-camera et Post-hoc Linkage
+**Objectif :** reconstruire des visites à partir de tracklets fragmentés, avec preuve et limites.
+
+Livrables :
+- `perception/reid.py`, `perception/linkage.py`.
+- Jeu de paires same-camera annotées (positif/négatif).
+- `visits.parquet` + rapport Rank-1/mAP/précision/rappel.
+
+Critères de sortie :
+- Jeu de paires ≥ 100 paires, ou MS5 explicitement marqué `PENDING` (pas de validation possible).
+- Précision de liaison ≥ 0.90 au rappel ≥ 0.60 (cible), sinon rapport honnête sans revendication.
+- Zéro cycle, zéro chevauchement temporel, un successeur max.
+- Toute liaison est auditable : score, similarité, gap, distance, zones.
+- Cross-camera : hors périmètre v1, documenté `PENDING`.
+
+### MS6 — M3 : score pondéré vs Dempster-Shafer
+**Objectif :** implémenter et comparer les deux approches, avec gestion explicite de l'incertitude.
+
+Livrables :
+- `fusion/m3.py`.
+- `observations.parquet`, rapport d'accord/désaccord, calibration.
+
+Critères de sortie :
+- Tests : normalisation des masses, vacuité, `K → 1`, combinaison associative, seuils de décision.
+- 100 % des observations ont `Bel`, `Pl`, `U`, `K` finis et dans `[0,1]`.
+- Rapport du taux d'accord score/DST et du taux d'indécision.
+- Si labels disponibles : AUC et Brier score rapportés ; sinon, calibration explicitement non revendiquée.
+- Aucune décision `E` si `U > U_max`.
+
+### MS7 — Dashboard analytique
+**Objectif :** restituer les artefacts via une GUI locale stable.
+
+Livrables :
+- `dashboard.py` avec 5 vues : Synthèse, Zones, Heatmap, Trajectoires, Preuves M3.
+- États vides, messages de qualité, avertissement « engagement observé ≠ intention d'achat ».
+
+Critères de sortie :
+- Les 5 vues se chargent en < 2 s sur les artefacts d'une vidéo de 1 h (machine locale, cache chaud).
+- Filtres fonctionnels : `video_id`, couche, catégorie, zone.
+- Aucune erreur si un artefact est absent ; message explicite.
+- Aucune image brute de personne affichée sans nécessité ; aucune donnée PII.
+- Checklist d'acceptation manuelle signée.
+
+### MS8 — Durcissement et livraison
+**Objectif :** prouver le bout en bout, la sécurité de base et la reproductibilité.
+
+Livrables :
+- `README.md` (installation, commandes, limites).
+- `manifest.json` complet par run.
+- Checklist sécurité et rapport de performance.
+
+Critères de sortie :
+- `& '.\.venv\python.exe' -m shopsight run --video legacy\cctv_heatmap\HD_CCTV.mp4 --zones config\zones.json --out runs` produit tous les artefacts sans OOM sur 16 Go.
+- `& '.\.venv\Scripts\streamlit.exe' run src\shopsight\dashboard\app.py` affiche les 5 vues.
+- Aucune écriture hors `runs/`, `.tools/`, `models/`.
+- Logs JSONL valides, rotation vérifiée, aucun secret/PII.
+- Checklist : bind loopback, validation zones, hash des artefacts, licences tracées (AGPL), limites Re-ID documentées.
+- Démo de 10 min rejouable.
+
+---
+
+## 5. [ORPHANS & PENDING]
+
+**Aucun élément ouvert dans le périmètre du sprint.** Chaque ancien `PENDING`/`ORPHAN` est clos par une décision, une mesure ou un renvoi explicite vers les dépendances externes (§7.3). Le registre de clôture est conservé en **annexe A** pour la traçabilité ; les risques résiduels restent en §8.
+
+---
+
+## 6. [SCOPE] — anti feature creep
+
+### Dans le périmètre v1
+
+- Détection `person` YOLO11 sur vidéos CCTV enregistrées.
+- Tracking ByteTrack mono-caméra.
+- Zones polygonales duales fonctionnelle/commerciale via `zones.json`.
+- Dwell, transitions, revisites, footfall reconstruit, heatmap.
+- M3 : score pondéré et DST, comparaison et incertitude.
+- Dashboard Streamlit local en français.
+- Journalisation async, manifeste, tests, évaluation.
+
+### Hors périmètre v1 (à ne pas ajouter sans avenant)
+
+- Temps réel / flux RTSP / edge deployment.
+- Multi-caméras et Re-ID cross-camera.
+- Re-ID same-camera et linkage post-hoc (hors v1, extension documentée §3.5).
+- Reconnaissance faciale, démographie, identification nominale.
+- Détection de produits, paniers, transactions, intentions d'achat.
+- Éditeur graphique de polygones dans le dashboard.
+- API REST, React, mobile, authentification, multi-utilisateurs.
+- Base de données, orchestration distribuée, Docker/Kubernetes.
+- Prédiction, recommandation, LLM, optimisation automatique de planogramme.
+- Export PDF/CSV (non demandé).
+- Calibration homographique en mètres.
+- Explicabilité LRP / saliency (présente dans le legacy, retirée du produit).
+- Webcam et flux RTSP (supportés par le legacy, retirés du produit offline).
+
+---
+
+## 7. Hypothèses de travail et décisions à arbitrer
+
+### 7.1 Hypothèses explicites (toute contradiction invalide le plan)
+
+| ID | Hypothèse | Conséquence si fausse |
+|---|---|---|
+| H-01 | Mono-magasin, **mono-caméra** pour la v1 ; le multi-caméras est hors périmètre. | Refonte du linkage et du modèle de visite ; plan à réviser. |
+| H-02 | Traitement **offline batch** de fichiers MP4, aucun flux RTSP/temps réel. | Architecture, budget performance et stockage à revoir. |
+| H-03 | Le dataset cible est de trois vidéos, mais **une seule** est fournie (`HD_CCTV.mp4`) ; **une seule** sert au tracking. | MS2 non représentatif ; split temporel sur une vidéo ou dataset incomplet. |
+| H-04 | Les annotations (détection, MOT, paires Re-ID) **restent à produire** (confirmé le 2026-11-04). | MS2/MS3/MS5 deviennent des baselines non supervisées documentées ; budget d'annotation à ajouter. |
+| H-05 | Aucun GPU local ; l'entraînement se fait sur **Google Colab** (acté le 2026-11-04). | Fine-tuning impossible ; fallback zéro-shot et budget Colab à réviser. |
+| H-06 | Re-ID **hors périmètre v1** (same-camera comme cross-camera) ; extension documentée §3.5. | Aucune revendication d'identité ; le compteur reste `n_tracks`. |
+| H-07 | M3 mesure l'**engagement observé dans une zone**, pas une intention d'achat. Cible et formules validées par D-07. | Toute reformulation en intention d'achat est exclue de la soutenance. |
+| H-08 | Dashboard **Streamlit local** en français, sans authentification ni API. | Ajout d'une couche frontend/API = avenant explicite. |
+| H-09 | Python 3.13.18 fourni par **conda (préfixe D:)** ; Git 2.56.0 installé sous `D:\Git` le 2026-11-06. | Si conda disparaît, reconstruire l'env par `conda-explicit.txt` + `requirements.lock.txt` ; si le dépôt disparaît, les empreintes SHA-256 du manifeste restent la référence. |
+| H-10 | Toutes les distances restent en **pixels** ; pas de calibration homographique. | Métriques métriques impossibles sans nouvelle acquisition. |
+| H-11 | Aucune PII : pas de visage, démographie, identification nominale, crops persistés. | Conformité et architecture de stockage à revoir. |
+| H-12 | **Soutenance le dimanche 2026-11-08** ; capacité de travail non contrainte (« comme vous voulez »). | Sprint §0 sur ~37 h planifiées / 84 h disponibles. |
+| H-13 | Le prototype `cctv_heatmap` est conservé **intact** comme baseline et matériau de reprise ; il n'est pas le produit livré. | Toute correction directe du legacy brouille la comparaison baseline/cible. |
+| H-14 | Aucun fichier legacy n'est supprimé ou écrasé sans accord explicite. | Risque de perte de la seule démo fonctionnelle. |
+
+### 7.2 Décisions actées (2026-11-04 → 2026-11-06)
+
+| ID | Décision | Effet sur le plan |
+|---|---|---|
+| D-01 | Corpus : **1 vidéo fournie** (`HD_CCTV.mp4`), 2 manquantes ; **annotations à produire**. | MS2/MS3/MS5 intègrent un lot d'annotation ; les cibles restent conditionnelles au volume réel. |
+| D-02 | GPU d'entraînement : **Google Colab**. L'entraînement est **externalisé** ; le dépôt livre l'inférence et les poids, pas un script d'entraînement. | Les poids rapatriés sont hashés dans le manifeste ; toute reproduction de l'entraînement passe par le notebook Colab. |
+| D-03 | Re-ID **same-camera v1** ; cross-camera hors périmètre. | MS5 évalue uniquement des paires intra-caméra ; `PENDING-05` clos. |
+| D-04 | Prototype `cctv_heatmap` **audité** le 2026-11-04 (§1.5), conservé intact comme baseline. | MS0 doit l'exécuter avant toute refonte ; aucune correction directe du legacy. |
+| D-05 | **Option A — Strangler approuvée** par l'auteur le 2026-11-04. | Nouveau paquet `src/shopsight/`, legacy sous `legacy/cctv_heatmap/`, portage sélectif §3.7. |
+| D-06 | Retrait produit de **LRP** et **RTSP/webcam** confirmé. | Conservation dans `legacy/` uniquement ; §6 opposable. |
+| D-07 | Cible **M3 « engagement observé par zone »** et formules §3.4 validées. | MS6/S5 implémentent pondéré + DST + `Bel/Pl/U/K` + décision. |
+| D-08 | **Soutenance le dimanche 2026-11-08.** | MS0–MS8 reclassé post-soutenance ; sprint §0 actif. |
+| D-09 | Installation sur **D: uniquement**, `TEMP`/`TMP`/caches redirigés. | §0.6 ; C: (3,1 Go) n'accueille aucun artefact projet. |
+| D-10 | Dataset **mono-vidéo** (`HD_CCTV.mp4`), poids entraînés sur Colab. | Split temporel obligatoire ou résultats déclarés « en échantillon » (§0.7). |
+| D-11 | Dataset reçu = Roboflow `retail` **v1**, 620 images, 1 classe `Person`, **extrait du clip de démonstration** ; splits entrelacés. | Toute métrique est étiquetée `evaluation_scope = "same_clip"`. Aucune revendication de généralisation (§0.7). |
+| D-12 | **Anaconda conservé** (C:, 11,8 Go) ; aucun uv, aucun Python système installé. Environnement projet créé par préfixe sur D:, `pkgs_dirs`/`envs_dirs` redirigés, conda-forge, pip pour les binaires. | Remplace uv/`uv.lock` ; verrouillage par `conda list --explicit` + `pip freeze`. C: n'accueille aucun artefact (§0.6). |
+| D-13 | **Git 2.56.0 installé le 2026-11-06** sous `D:\Git` ; dépôt initialisé sur la branche `development`. Les gros actifs (archives brutes, vidéos, runs) restent hors dépôt via `.gitignore`. | Traçabilité par commits en plus des empreintes SHA-256 des artefacts ; aucune donnée binaire lourde versionnée. |
+
+### 7.3 Dépendances externes restantes (hors contrôle du sprint)
+
+> Aucune ne bloque la démo : le produit tourne et se démontre avec les actifs livrés.
+
+| # | Dépendance | Impact | Qui |
+|---|---|---|---|
+| 1 | **Heure exacte de la soutenance** le 2026-11-08 | Conditionne le tampon S9, pas le produit | Auteur / école |
+| 2 | **Comptage manuel E1** (40 frames) | E1 reste indicative et non exécutée ; E2–E5 sont automatisées | Auteur |
+| 3 | **Dataset v2** utilisé par le notebook | Les métriques du notebook ne sont pas rattachables au zip v1 livré ; elles restent `same_clip` | Auteur |
+| 4 | **Deux vidéos manquantes** | Le produit reste mono-clip ; aucune généralisation revendiquée | Auteur |
+
+Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmètre legacy (D-06), planning (D-08), environnement (D-09), dataset mono-vidéo (D-10), périmètre `same_clip` (D-11), Anaconda (D-12), Git (D-13), poids `best.pt` et zones duales (constatés le 2026-11-05).
+
+---
+
+## 8. Risques principaux
+
+| Risque | Probabilité | Impact | Mitigation |
+|---|---|---|---|
+| Absence d'annotations | **Certaine** (confirmé le 2026-11-04) | Élevé | Annoter un sous-ensemble stratifié ; budget et outil à définir ; ajuster les cibles ; baseline zero-shot documentée. |
+| Pas de GPU local | Certaine | Moyen | Entraînement Colab ; CPU pour l'inférence offline ; fallback pré-entraîné. |
+| Dataset incomplet (1 vidéo fournie sur 3) | **Certaine** (confirmé le 2026-11-04) | Élevé | Split temporel ; augmentation ; pas de revendication de généralisation ; obtenir les 2 autres vidéos. |
+| Dette du prototype legacy (bugs, absence de tests, Re-ID non reproductible) | Élevée | Élevé | Baseline MS0 ; portage sélectif §3.7 ; tests unitaires ; ne pas corriger en place. |
+| Dérive de périmètre (LRP, RTSP/webcam) | Moyenne | Moyen | Retrait du produit, conservation dans `legacy/` ; scope §6 opposable. |
+| Re-ID cross-camera impossible | Certaine | Moyen | Périmètre same-camera explicite ; `PENDING` tracé. |
+| M3 mal spécifié | Moyenne | Élevé | Figer la spec et les formules avant MS6 ; tests unitaires. |
+| Dérive de versions | Moyenne | Moyen | `conda list --explicit` + `pip freeze`, manifeste, poids hashés. |
+| Licence AGPL | Moyenne | Élevé | Décision juridique avant industrialisation ; prototype recherche assumé. |
+| Confidentialité CCTV | Moyenne | Élevé | Pas de visage/démographie ; pseudonymisation ; pas de crops persistés ; DPIA. |
+| Codec illisible | Faible | Moyen | Probe OpenCV ; transcodage FFmpeg optionnel. |
+| Disque insuffisant | Moyenne | Moyen | Installation et caches sur D: uniquement ; `TEMP`/`TMP` redirigés ; `pip cache purge` + `conda clean --all` après install ; libérer ≥ 25 Go. |
+| **Fuite train/test** (modèle entraîné sur la vidéo de démonstration) | **Élevée** | **Élevé** | Split temporel 70/30 ou mention explicite « en échantillon » (§0.7) ; comparaison avec `yolo11n` COCO. |
+| **Sprint trop court** (3 jours ouvrés) | **Certaine** | Élevé | Périmètre §0.2 gelé ; lignes de coupe §0.4 décidées à l'avance ; gel du code vendredi 20:00. |
+| Re-ID absente → compteur ambigu | Certaine | Moyen | Nommer `n_tracks`, jamais « visiteurs uniques » ; afficher la limite dans le dashboard (§2.3). |
+
+---
+
+## 9. Règles de collaboration
+
+- Aucune fonctionnalité hors section 6 sans approbation écrite.
+- Toute ambiguïté bloquante est remontée immédiatement ; aucune hypothèse silencieuse.
+- Chaque milestone se termine par une démonstration reproductible et des critères binaires.
+- Les métriques non mesurables sont déclarées `PENDING`, jamais inventées.
+- Le dashboard affiche toujours la qualité des données et les limites sémantiques.
+
+---
+
+## Annexe A — Registre de clôture (anciens PENDING / ORPHAN)
+
+| ID | Statut | Clôture |
+|---|---|---|
+| PENDING-01 | externe | Une seule vidéo livrée ; mono-clip assumé, §7.3 #4. |
+| PENDING-02 | externe | Aucune annotation ; E1 indicative non exécutée, §7.3 #2 ; aucune métrique inventée. |
+| PENDING-03 | **clos** | Couche duale migrée dans `config/zones.json` ; `validate-zones` OK (6 zones, 634×360). |
+| PENDING-04 | **clos** | Cible M3 et formules validées (D-07), implémentées et testées. |
+| PENDING-05 | **clos** | Re-ID hors périmètre v1 (same et cross), §3.5, §6. |
+| PENDING-06 | **clos** | Date connue : 2026-11-08 ; seule l'heure reste externe (§7.3 #1). |
+| PENDING-07 | **clos** | Entraînement Colab effectué ; `models/best.pt` présent et hashé. |
+| PENDING-08 | **clos** | Python 3.13.18 via conda sur D: (D-12) ; Git 2.56.0 installé le 06/11 (D-13), SHA-256 conservé pour les artefacts. |
+| PENDING-09 | **clos** | Option A — Strangler (D-05) ; legacy intact, paquet `src/shopsight/`. |
+| PENDING-10 | **clos** | LRP et RTSP/webcam retirés du produit (D-06), conservés dans `legacy/`. |
+| PENDING-11 | externe | Dataset mono-vidéo acté (D-10), §7.3 #4. |
+| PENDING-12 | **clos** | `models/best.pt` présent (5,48 Mo, SHA-256 `A097EC74…`), modèle par défaut. |
+| PENDING-13 | externe | Zip v1 / notebook v2 ; métriques étiquetées `same_clip`, §7.3 #3. |
+| PENDING-14 | **clos** | Fuite de clip assumée et affichée : `evaluation_scope = "same_clip"` (D-11). |
+| ORPHAN-01 | **clos** | Legacy extrait sous `legacy/cctv_heatmap/`, non modifié ; dépôt Git initialisé le 2026-11-06 (branche `development`) + SHA-256 des artefacts. |
+| ORPHAN-02 | **clos** | Verrou Word ignoré, hors artefact projet. |
+| ORPHAN-03 | **clos** | OpenCV suffit ; FFmpeg non nécessaire. |
+| ORPHAN-04 | **clos** | Pas de CUDA ; inférence CPU, entraînement Colab. |
+| ORPHAN-05 | risque | AGPL-3.0 : décision juridique avant industrialisation (§8), hors sprint. |
+| ORPHAN-06 | risque | Windows 10 EOL : dev isolé uniquement (§8), hors sprint. |
+| ORPHAN-07 | **clos** | Legacy conservé comme baseline non maintenue ; produit réécrit et testé. |
+| ORPHAN-08 | **clos** | Archive `.rar` extraite ; aucun renommage du fichier source. |

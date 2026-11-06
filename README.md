@@ -1,0 +1,260 @@
+# ShopSight AI
+
+Analyse **offline** de l'engagement client par zone a partir d'une video CCTV :
+detection + tracking des personnes, affectation a deux couches de zones, fusion
+d'evidences (M3), artefacts auditables et dashboard de restitution.
+
+Prototype de soutenance (Master 2). Il remplace le prototype legacy
+`cctv_heatmap` conserve intact dans `legacy/` (aucun fichier legacy modifie).
+
+> **Note « temps reel » :** le produit est un **traitement batch** d'une video
+> enregistree, pas un flux. Sur la machine de demonstration (CPU 2 cœurs), le
+> clip de 98 s est traite en 280 s, soit 0,35x le temps reel. Le dashboard
+> restitue ensuite les artefacts. Aucune promesse de streaming.
+
+---
+
+## 1. Ce que le produit fait
+
+| Etape | Entree | Sortie |
+|---|---|---|
+| Validation | video + `zones.json` | coherence resolution, FPS, empreintes SHA-256 |
+| Perception | frames | tracks de personnes (YOLO11 + ByteTrack) |
+| Spatial | tracks | zones fonctionnelle et commerciale, segments de visite |
+| M3 | segments | score pondere + fusion Dempster-Shafer (croyance, plausibilite, conflit) |
+| Restitution | artefacts | heatmap, overlay annote, dashboard Streamlit 5 onglets |
+
+**Ce qu'il ne fait pas (assume et affiche dans le manifeste) :**
+
+- pas de Re-ID : `n_tracks` n'est **pas** un nombre de visiteurs uniques ;
+- une seule video source : aucune generalisation a un autre magasin ;
+- evaluation `same_clip` : le modele a ete entraine sur des frames du meme clip ;
+- aucune calibration metrique : distances en pixels ;
+- aucune annotation MOT : pas de MOTA/IDF1/HOTA ;
+- aucune analyse demographique ni reconnaissance faciale.
+
+### 1.1 Resultats mesures (run de reference `20261105T090422Z_171ff1`)
+
+| Mesure | Valeur |
+|---|---|
+| Video | 1283 frames, 98,0 s, 634x360 @ 13,09 fps |
+| Debit | 4,58 fps, **280,15 s** (0,35x le temps reel) |
+| Detection | **97 tracks**, 14 586 observations |
+| Segments de visite | 254 par couche (fonctionnelle, commerciale) |
+| M3 | 220 visites : **68 engagees**, 128 non engagees, 24 indecises |
+| Taux d'engagement | **34,69 %** global |
+| Par zone (commerciale) | `point_de_vente` **42,6 %**, `zone_produits` **28,6 %**, `sas_entree` **11,1 %** |
+| Coherence interne (E2) | **17/17** controles verts, ecart dwell agrege 0,00 s |
+| Ablation M3 (E5) | accord pondere/DST 0,891 ; accord consensus/DST 0,918 ; indecis 15,5 % / 19,1 % |
+| Baseline legacy | 85 min 05 s pour le meme clip, soit **~18x plus lent** |
+
+Le detail des experiences E1-E5 et le manifeste sont dans `runs/<run_id>/`.
+E1 (comptage manuel) reste indicative et non executee : aucune annotation
+humaine n'est fournie.
+
+---
+
+## 2. Installation (Windows, sans ecrire sur C:)
+
+Prerequis : Anaconda deja installe, ~4 Go libres sur `D:`.
+
+```powershell
+# 1. Environnement conda isole sur D: (Python + pip uniquement)
+$env:CONDARC = 'D:\Master2\PFE_STRARTUP_RETAIL2027\.condarc'
+& 'C:\ProgramData\anaconda3\Scripts\conda.exe' create -p 'D:\Master2\PFE_STRARTUP_RETAIL2027\.venv' -c conda-forge python=3.13 pip -y
+
+# 2. Dependances applicatives (pip, cache sur D:)
+$env:PIP_CACHE_DIR = 'D:\Master2\PFE_STRARTUP_RETAIL2027\.tools\pip-cache'
+& '.\.venv\python.exe' -m pip install -r requirements.txt
+& '.\.venv\python.exe' -m pip install -e . --no-deps
+```
+
+Le fichier `.condarc` du projet redirige `pkgs_dirs` et `envs_dirs` vers `D:`.
+Verification : `& '.\.venv\python.exe' -c "import torch, ultralytics, cv2, streamlit; print('ok')"`.
+
+**Verrouillage des versions :** `conda-explicit.txt` (environnement exact) et
+`requirements.lock.txt` (`pip freeze`) sont versionnes. Reconstruction :
+
+```powershell
+& 'C:\ProgramData\anaconda3\Scripts\conda.exe' create -p '.\.venv' --file conda-explicit.txt
+& '.\.venv\python.exe' -m pip install -r requirements.lock.txt
+```
+
+---
+
+## 3. Utilisation
+
+### 3.1 Verifier les zones contre la video
+
+```powershell
+& '.\.venv\python.exe' -m shopsight validate-zones --video legacy\cctv_heatmap\HD_CCTV.mp4 --zones config\zones.json
+```
+
+### 3.2 Lancer un run complet
+
+```powershell
+& '.\.venv\python.exe' -m shopsight run `
+    --video legacy\cctv_heatmap\HD_CCTV.mp4 `
+    --zones config\zones.json `
+    --out runs
+```
+
+Options utiles : `--stride 2` (sous-echantillonnage), `--max-frames 100` (smoke test),
+`--model <chemin>` (defaut : `models\best.pt`, repli automatique sur `models\yolo11n.pt`
+puis COCO si absent), `--no-overlay`, `--conf 0.35`, `--device cpu`.
+
+### 3.3 Ouvrir le dashboard
+
+```powershell
+& '.\.venv\Scripts\streamlit.exe' run src\shopsight\dashboard\app.py
+```
+
+Le dashboard lit `runs/<run_id>/manifest.json` et les artefacts ; il ne recalcule rien.
+Onglets : Synthese, Zones, Trajectoires, Engagement (M3), Qualite. Par defaut il ouvre
+le run le plus recent ; pour en imposer un :
+
+```powershell
+& '.\.venv\Scripts\streamlit.exe' run src\shopsight\dashboard\app.py -- --run runs\20261105T090422Z_171ff1
+```
+
+### 3.4 Tests
+
+```powershell
+& '.\.venv\python.exe' -m pytest -q
+& '.\.venv\python.exe' -m ruff check src tests scripts
+```
+
+### 3.5 Baseline legacy (comparaison)
+
+Le prototype d'origine est conserve intact dans `legacy/cctv_heatmap/`. Il se lance en
+mode headless, mais trois precautions sont necessaires : encodage UTF-8, configuration
+Ultralytics hors de C:, et un `tracker_config.yaml` compatible.
+
+`core/tracker_config.yaml` du legacy ne contient pas la cle `fuse_score` exigee par
+Ultralytics >= 8.4 (constate avec 8.4.202). Pour ne pas modifier le legacy, on execute
+**le code original** depuis un repertoire de travail qui fournit une copie corrigee de
+ce seul fichier de configuration :
+
+```powershell
+$env:PYTHONIOENCODING = 'utf-8'
+$env:YOLO_CONFIG_DIR  = '.\.tools\ultralytics'
+
+New-Item -ItemType Directory -Force .tools\legacy_baseline_cwd\core | Out-Null
+Copy-Item legacy\cctv_heatmap\core\tracker_config.yaml .tools\legacy_baseline_cwd\core\
+Add-Content .tools\legacy_baseline_cwd\core\tracker_config.yaml "`nfuse_score: true"
+
+Push-Location .tools\legacy_baseline_cwd
+& '..\..\.venv\python.exe' '..\..\legacy\cctv_heatmap\main.py' `
+    --source '..\..\legacy\cctv_heatmap\HD_CCTV.mp4' `
+    --zones '..\..\legacy\cctv_heatmap\zones.json' `
+    --model '..\..\legacy\cctv_heatmap\yolo11n.pt' `
+    --output '..\..\runs\legacy_baseline' --no-display --device cpu
+Pop-Location
+```
+
+Ce contournement est un **fait mesure**, pas une correction du legacy : il documente
+pourquoi la cible a ete reconstruite (Strangler) plutot que modifiee en place.
+
+---
+
+## 4. Artefacts d'un run
+
+```
+runs/<run_id>/
+  manifest.json          # source de verite : entrees, config, versions, limites
+  tracks.parquet         # une ligne par (frame, track) avec zones affectees
+  segments.parquet       # segments de visite par couche et par zone
+  zone_metrics.parquet   # indicateurs par zone (csv fourni aussi)
+  transitions.csv        # transitions entre zones consecutives
+  engagement.parquet     # evidences T/D/V + fusion DST par (track, zone)
+  zone_engagement.csv    # agregation M3 par zone + decision
+  heatmap.npz            # matrice brute des points de pied (donnee)
+  heatmap.png            # rendu gaussien colore (vue)
+  overlay.mp4            # video annotee (zones + tracks)
+  run.log                # journal JSONL asynchrone
+```
+
+`manifest.json` contient `evaluation_scope = "same_clip"`, les empreintes
+SHA-256 de la video et des zones, la configuration complete et les versions.
+
+---
+
+## 5. Methode M3 (engagement par zone)
+
+Trois evidences seulement, car ce sont les seules observables sans annotation
+d'interaction produit :
+
+| Source | Valeur | Sens |
+|---|---|---|
+| `T` | `t / (t + tau)` | saturation du temps de sejour (tau = 10 s, demi-saturation) |
+| `D` | `exp(-k * d_norm)` | proximite du centre de la zone (k = 1,5) |
+| `V` | `1 - exp(-revisites)` | effet des visites repetees |
+
+`V` est **unilaterale** : une revisite soutient l'engagement, mais l'absence de
+revisite n'est pas une preuve de non-engagement (un client peut s'arreter
+longuement une seule fois). Quand `revisites = 0`, la source `V` recoit donc une
+masse vide (`m(Theta) = 1`) au lieu d'une masse contre `E`.
+
+Deux lectures sont calculees sur les memes evidences :
+
+1. **Score pondere** : `0,50*T + 0,30*D + 0,20*V` ;
+2. **Dempster-Shafer** sur `Theta = {E, N}` avec ignorance `U` : masses
+   `m(E) = r*v`, `m(N) = r*(1-v)`, `m(U) = 1-r`, combinees par la regle de
+   Dempster ; on expose `Bel(E)`, `Pl(E) = Bel(E) + U` et le conflit `K`.
+
+La decision est **tri-etat** : `engaged` seulement si `Bel(E) >= 0,5` et si
+`Bel(E) - Bel(N) >= 0,10` ; sinon `undecided`. L'incertitude est affichee, pas
+masquee. Au niveau d'une zone, le produit expose le **taux d'engagement** :
+`n_engaged / (n_engaged + n_not_engaged)` (les visites indecises sont exclues du
+denominateur), et non une etiquette binaire qui masquerait une minorite engagee.
+
+---
+
+## 6. Zones
+
+`config/zones.json` definit deux couches independantes :
+
+- **fonctionnelle** : `caisse`, `centre`, `entree` ;
+- **commerciale** : `point_de_vente`, `zone_produits`, `sas_entree`.
+
+La geometrie provient du `zones.json` legacy (634x360) ; la couche commerciale
+est la **meme geometrie relue selon une taxonomie commerciale**. Aucune zone n'a
+ete inventee hors du cadre visible. Chaque couche est resolue separement, avec
+hysteresis de 6 px pour eviter le clignotement aux frontieres.
+
+---
+
+## 7. Arborescence
+
+```
+config/            zones.json, bytetrack.yaml
+models/            yolo11n.pt (fallback COCO), best.pt (modele fine-tune)
+src/shopsight/     package applicatif (config, zones, video, spatial, heatmap,
+                   fusion, perception, pipeline, cli, dashboard)
+tests/             tests unitaires + integration (detecteur simule)
+scripts/           evaluate.py (E1-E5)
+legacy/            prototype d'origine, intact
+runs/              sorties (non versionnees)
+conda-explicit.txt / requirements.lock.txt   verrouillage des versions
+PROJECT_MAP.md     plan maitre, decisions et etat d'avancement
+```
+
+Le fallback `models/yolo11n.pt` n'est pas versionne : Ultralytics le telecharge
+si `models/best.pt` est absent.
+
+---
+
+## 8. Versionnement
+
+Le depot Git est initialise sur la branche `development` (Git 2.56.0, `D:\Git`).
+Les actifs volumineux ou non redistribuables restent hors depot : archives
+brutes (`.rar`, `.zip`), videos, poids COCO, runs. Le modele fine-tune
+`models/best.pt` est versionne ; son empreinte SHA-256 figure aussi dans chaque
+`manifest.json`, ce qui rend les artefacts verifiables independamment de Git.
+
+```powershell
+& 'D:\Git\cmd\git.exe' status
+& 'D:\Git\cmd\git.exe' add -A
+& 'D:\Git\cmd\git.exe' commit -m "ShopSight AI - prototype de soutenance"
+```
+

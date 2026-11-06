@@ -1,0 +1,30 @@
+# Environnements et outils locaux (jamais versionnes)
+.venv/
+.tools/
+.condarc
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Donnees brutes volumineuses (regenerables / non redistribuables)
+data/raw/*.mp4
+data/raw/*.avi
+data/raw/*.rar
+data/raw/*.zip
+legacy/**/*.mp4
+legacy/**/*.pt
+/*.rar
+/*.zip
+# best.pt est versionne sous models/ ; ce doublon racine ne l'est pas
+/best.pt
+# Fallback COCO telechargeable par Ultralytics
+/models/yolo11n.pt
+
+# Sorties de runs
+runs/
+data/processed/
+
+# Legacy : conserve pour tracabilite, jamais modifie
+legacy/cctv_heatmap/**/__pycache__/

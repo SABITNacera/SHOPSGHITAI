@@ -1,0 +1,16 @@
+# ══════════════════════════════════════════════════════════════════════════════
+# ByteTrack - Configuration optimisée pour CCTV magasin
+# ══════════════════════════════════════════════════════════════════════════════
+tracker_type: bytetrack
+
+# Seuils de détection
+track_high_thresh: 0.35      # Abaissé : accepter plus de détections
+track_low_thresh: 0.05       # Très bas : garder les détections faibles
+new_track_thresh: 0.45       # Seuil pour créer une nouvelle piste
+
+# CLÉS PRINCIPAUX : mémoire du tracker
+track_buffer: 90             # Frames avant suppression (3s à 30fps) ← était 30
+min_box_area: 10
+
+# Association
+match_thresh: 0.85           # Seuil IoU pour associer détection ↔ piste

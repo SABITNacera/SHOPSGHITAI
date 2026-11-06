@@ -1,0 +1,10 @@
+# ByteTrack -- parametres calibres pour la video de reference : 13,09 fps, 634x360.
+# track_buffer est exprime en FRAMES. A 13,09 fps, 26 frames = 2,0 s.
+# Le legacy utilisait 90 frames en commentant "3 s a 30 fps" : a 13,09 fps cela valait 6,9 s.
+tracker_type: bytetrack
+track_high_thresh: 0.35
+track_low_thresh: 0.10
+new_track_thresh: 0.45
+track_buffer: 26
+match_thresh: 0.80
+fuse_score: true

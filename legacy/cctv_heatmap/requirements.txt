@@ -1,0 +1,11 @@
+# ── CCTV Heatmap & Customer Tracking ──────────────────────────────────────────
+# Installation : pip install -r requirements.txt
+
+ultralytics>=8.2.0        # YOLO11n (détection + ByteTrack intégré)
+opencv-python>=4.9.0      # Traitement vidéo
+numpy>=1.26.0             # Calcul numérique
+scipy>=1.13.0             # Gaussian filter pour heatmap lissée
+matplotlib>=3.8.0         # Visualisations & exports
+Pillow>=10.3.0            # Manipulation d'images
+pandas>=2.2.0             # Stockage & export des métriques CSV
+tqdm>=4.66.0              # Barres de progression

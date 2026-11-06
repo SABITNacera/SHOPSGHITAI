@@ -1,0 +1,17 @@
+# ShopSight AI - dependances epinglees (Python 3.13.18, Windows AMD64, CPU)
+torch==2.15.0
+torchvision==0.29.2
+ultralytics==8.4.202
+opencv-python==4.12.0.88
+# numpy <2.3 impose par opencv-python 4.12.0.88 (contrainte amont, verifiee sur PyPI)
+numpy==2.2.6
+pandas==3.1.0
+pyarrow==26.0.1
+pydantic==2.14.2
+streamlit==1.66.1
+plotly==7.1.0
+scipy==1.18.1
+matplotlib==3.11.2
+tqdm==4.70.1
+pytest==9.2.0
+ruff==0.17.3
