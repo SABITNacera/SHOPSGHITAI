@@ -1,7 +1,7 @@
 # PROJECT_MAP — ShopSight AI
 
-> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé).
-> **Date de référence système :** 2026-11-05 (Europe/Paris).
+> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6).
+> **Date de référence système :** 2026-11-07 (Europe/Paris).
 > **Périmètre :** prototype de recherche mono-magasin, mono-caméra, traitement offline de vidéos CCTV.
 > **Règle :** toute déviation de ce document doit être approuvée explicitement (pas de feature creep).
 >
@@ -59,7 +59,7 @@ Deux commandes, exécutées devant le jury, sur la machine de démonstration :
 |---|---|---:|---|---|---|
 | **S0** Environnement | mer. 04/11 12:00–14:00 | 2 h | Nettoyage C:, `.condarc` projet, env conda Python 3.13 sur D:, Git | `python -c "import sys;print(sys.version)"` → 3.13.x, `conda info` → pkgs/envs sur D: | **fait** (Python 3.13.18, env `-p` sur D:, C: intact ; **Git 2.56.0 installé le 06/11 sous `D:\Git`**, dépôt initialisé branche `development`) |
 | **S1** Baseline legacy | mer. 04/11 14:00–16:00 | 2 h | `legacy/cctv_heatmap/` intact + run sur `HD_CCTV.mp4` | `main.py` produit MP4 + heatmap + CSV sans intervention | **fait** : 85 min 05 s, 19 pistes, 3 artefacts dans `runs/legacy_baseline/` |
-| **S2** Squelette cible | mer. 04/11 16:00–20:00 | 4 h | `src/shopsight/`, `pyproject.toml`, env conda sur D:, `zones.json` dual validé Pydantic | `pytest` 0 échec, `ruff` 0 erreur, overlay zones OK | **fait** : `pytest` 84/84, `ruff` 0 erreur, `validate-zones` 6 zones sur 634×360 @ 13,09 fps |
+| **S2** Squelette cible | mer. 04/11 16:00–20:00 | 4 h | `src/shopsight/`, `pyproject.toml`, env conda sur D:, `zones.json` dual validé Pydantic | `pytest` 0 échec, `ruff` 0 erreur, overlay zones OK | **fait** : `pytest` 86/86, `ruff` 0 erreur, `validate-zones` 6 zones sur 634×360 @ 13,09 fps |
 | **S3** Détection + tracking offline | jeu. 05/11 09:00–15:00 | 6 h | `tracks.parquet` + `manifest.json` v1 | run complet < 15 min CPU, N tracks > 0, hash stable | **fait** : 1283 frames, **97 tracks**, 14 586 observations, **280,15 s** (4,58 fps), hash stable vérifié par E3 |
 | **S4** Zones + indicateurs spatiaux | jeu. 05/11 15:00–19:00 | 4 h | `observations/events/zone_metrics.parquet` + heatmap brute `.npz` | sommes dwell cohérentes (±1 frame), tests synthétiques verts | **fait** : 254 segments par couche, heatmap 14 586 points, E2 17/17, écart dwell **0,00 s** |
 | **S5** M3 engagement | ven. 06/11 09:00–13:00 | 4 h | `engagement.parquet` + `fusion.py` testé | `Bel ≤ Pl`, `Bel+Pl ≤ 1+U`, masses somment à 1, décision définie | **fait** : 220 visites, 68 `engaged` / 128 `not_engaged` / 24 `undecided`, taux **34,69 %**, masses et plausibilités vérifiées |
@@ -200,6 +200,8 @@ Les chiffres de validation sont donc **en distribution (même clip)** et ne doiv
 3. Le `manifest.json` et le dashboard portent la mention : `evaluation_scope = "same_clip"`.
 
 **Ce qu'il faut pour aller plus loin :** le `data.yaml` du **v2** réellement utilisé (les poids `best.pt` sont désormais disponibles). Le dataset livré reste le **v1** ; les métriques du notebook ne sont donc pas reproductibles à partir du zip fourni.
+
+**Apport du dataset 3 vidéos (2026-11-06) :** E6 (§1.7) fournit un **benchmark de détection cross-vidéo** sur V03 (mAP50 0,915). Il ne mesure que le détecteur, pas le tracking ni M3 ; le pipeline produit reste donc `same_clip` (D-11, D-14).
 
 ---
 
@@ -368,6 +370,50 @@ Ce débit — 85 minutes pour 98 s de vidéo — est la justification chiffrée 
 2. `best.pt` absent : ni inférence possible avec le modèle fine-tuné, ni comparaison avec COCO.
 3. Aucune graine ni journal d'entraînement : les chiffres du notebook ne sont pas reproductibles.
 4. Split **entrelacé temporellement** : voir §0.7 — les métriques sont « même clip », pas une généralisation.
+
+### 1.7 Dataset annoté 3 vidéos (reçu le 2026-11-06) — benchmark externe E6
+
+**Nature.** Export **LabelMe 7.9.1** : rectangles, classe unique `Person`, `imageData` embarqué dans chaque JSON, images et JSON côte à côte dans `dataset/images/<split>/`. Le dossier `dataset/labels/` est vide : la vérité terrain est dans les JSON. `dataset/` reste **hors dépôt** (`.gitignore`) ; le dataset converti est sous `data/processed/` (non versionné).
+
+**Découpage fourni (`dataset/splits.json`, `group_by = "video"`), accepté tel quel :**
+
+| Unité | Split | Images annotées | Boîtes | Résolution | Remarque |
+|---|---|---:|---:|---|---|
+| V02 | train | 61 | 244 | 640×360 | 4,0 personne/frame |
+| V01 | val | 99 | 1 330 | 634×360 | `HD_CCTV.mp4` (écart moyen 1,96) ; 13,4 personnes/frame |
+| V03 | test | 144 (+69 sans JSON) | 176 | 640×360 | 1,2 personne/frame ; vidéo distincte |
+| **Total** | | **304** | **1 750** | | 0 boîte hors cadre, 0 doublon |
+
+- **Aucun chevauchement de frames** entre splits (séparation par vidéo). V01 est le clip de démonstration ; V03 est une autre vidéo.
+- **Qualité :** 1 boîte dégénérée ignorée (val) ; aire médiane des boîtes 2,08 % (train) / 1,28 % (val) / 9,7 % (test). V01 est intrinsèquement plus difficile (personnes plus petites et plus nombreuses) : les mAP V01 et V03 ne sont pas comparables directement.
+- **69 images V03 sans JSON :** auditées avec `best.pt` à `conf ≥ 0,25`. 42 n'ont aucune détection ; 27 ont une seule détection faible (0,26–0,54) sur une **boîte statique identique** en bas à gauche (≈ x 36–43, y 220–233, jusqu'au bord bas), interprétée comme un objet fixe. Elles sont traitées comme **négatifs**, pas comme des personnes manquées. Limite : l'absence d'annotation est un choix de l'annotateur, non une vérité terrain vérifiée.
+
+**Conversion outillée (`scripts/prepare_dataset.py`, testé) :**
+
+```powershell
+& '.\.venv\python.exe' scripts\prepare_dataset.py --source dataset --out data\processed\yolo_person
+```
+
+| Split | Images écrites | Boîtes | Sans JSON |
+|---|---:|---:|---:|
+| train | 61 | 244 | 0 |
+| val | 99 | 1 330 | 0 |
+| test | 144 | 176 | 69 (ignorées, `--missing skip`) |
+| **Total** | **304** | **1 750** | **69** |
+
+- `--missing skip|negative|error` rend la politique explicite ; `skip` est le défaut retenu.
+- Sortie : `data/processed/yolo_person/` + `data.yaml` (1 classe `Person`) + `audit.json`, et `yolo_person.zip` (45,11 Mo) prêt pour Colab. Vérification : 304 fichiers de labels, 1 750 lignes, **0 ligne invalide**.
+
+**E6 — détection seule (`yolo val`), poids `models/best.pt` inchangés :**
+
+| Split | Vidéo | Images | Instances | P | R | mAP50 | mAP50-95 | Inférence |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| val | V01 (`HD_CCTV`, même clip) | 99 | 1 330 | 0,858 | 0,819 | 0,846 | 0,464 | 113 ms/img |
+| test | V03 (autre vidéo) | 144 | 176 | 0,986 | 0,805 | **0,915** | **0,558** | 104 ms/img |
+
+Artefacts : `runs/detect/runs/eval_new_dataset/best_on_V01/` et `best_on_V03/` (`metrics.json`, matrices de confusion, courbes PR). **Portée :** E6 mesure le **détecteur**, pas le pipeline de tracking/M3. Les métriques produit restent `evaluation_scope = "same_clip"` (D-11) ; E6 ne transforme pas le produit en système cross-vidéo. V03 n'apparaît pas dans l'ancien dataset v1 (254 frames issues d'un seul clip, identifié comme V01) ; la provenance exacte du dataset v2 d'entraînement n'étant pas versionnée, l'absence de V03 à l'entraînement reste une **inférence forte, non une preuve**.
+
+**Décision (D-14) :** le dataset 3 vidéos devient le **benchmark externe de détection** ; `best.pt` reste le modèle de production avant la soutenance. Un ré-entraînement Colab est possible avec `yolo_person.zip`, mais le train ne contient que 61 images : un remplacement des poids exigerait un gain net sur V03, et ne changerait pas le périmètre `same_clip` du pipeline produit.
 
 ---
 
@@ -696,7 +742,7 @@ Livrables :
 
 Critères de sortie (binaires) :
 - `.venv\python.exe -c "import sys, torch, ultralytics, cv2; print(sys.version); print(torch.__version__, ultralytics.__version__, cv2.__version__)"` affiche Python 3.13.18, torch 2.15.0+cpu, Ultralytics 8.4.202, OpenCV 4.12.0.
-- `.venv\python.exe -m pytest -q` : 0 échec (**84 tests au 2026-11-06**).
+- `.venv\python.exe -m pytest -q` : 0 échec (**86 tests au 2026-11-07**).
 - `.venv\python.exe -m ruff check src tests scripts` : 0 erreur.
 - `conda list --explicit` + `pip freeze` archivés : installation reproductible sans uv.
 - Benchmark logging : `p95 enqueue < 1 ms`, `dropped = 0`.
@@ -894,6 +940,7 @@ Critères de sortie :
 | D-11 | Dataset reçu = Roboflow `retail` **v1**, 620 images, 1 classe `Person`, **extrait du clip de démonstration** ; splits entrelacés. | Toute métrique est étiquetée `evaluation_scope = "same_clip"`. Aucune revendication de généralisation (§0.7). |
 | D-12 | **Anaconda conservé** (C:, 11,8 Go) ; aucun uv, aucun Python système installé. Environnement projet créé par préfixe sur D:, `pkgs_dirs`/`envs_dirs` redirigés, conda-forge, pip pour les binaires. | Remplace uv/`uv.lock` ; verrouillage par `conda list --explicit` + `pip freeze`. C: n'accueille aucun artefact (§0.6). |
 | D-13 | **Git 2.56.0 installé le 2026-11-06** sous `D:\Git` ; dépôt initialisé sur la branche `development`, commit initial `5ae8c0a` (61 fichiers, 11,5 Mo). Les gros actifs (archives brutes, vidéos, runs) restent hors dépôt via `.gitignore`. | Traçabilité par commits en plus des empreintes SHA-256 des artefacts ; aucune donnée binaire lourde versionnée. |
+| D-14 | **Dataset 3 vidéos adopté comme benchmark externe de détection (E6)** : V02 train, V01 val, V03 test, séparation par vidéo ; `dataset/` reste hors dépôt. Le pipeline produit et M3 restent `same_clip` ; `best.pt` n'est pas remplacé avant la soutenance sans gain net sur V03. | E6 fournit une preuve cross-vidéo sur le détecteur uniquement. Un ré-entraînement Colab reste possible (`yolo_person.zip`, 45,11 Mo) mais le train ne compte que 61 images ; il ne changerait pas la portée `same_clip` du produit. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 
@@ -906,7 +953,7 @@ Critères de sortie :
 | 3 | **Dataset v2** utilisé par le notebook | Les métriques du notebook ne sont pas rattachables au zip v1 livré ; elles restent `same_clip` | Auteur |
 | 4 | **Deux vidéos manquantes** | Le produit reste mono-clip ; aucune généralisation revendiquée | Auteur |
 
-Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmètre legacy (D-06), planning (D-08), environnement (D-09), dataset mono-vidéo (D-10), périmètre `same_clip` (D-11), Anaconda (D-12), Git (D-13), poids `best.pt` et zones duales (constatés le 2026-11-05).
+Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmètre legacy (D-06), planning (D-08), environnement (D-09), dataset mono-vidéo (D-10), périmètre `same_clip` (D-11), Anaconda (D-12), Git (D-13), benchmark externe de détection (D-14), poids `best.pt` et zones duales (constatés le 2026-11-05).
 
 ---
 

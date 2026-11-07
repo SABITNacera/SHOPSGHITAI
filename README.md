@@ -29,6 +29,8 @@ Prototype de soutenance (Master 2). Il remplace le prototype legacy
 - pas de Re-ID : `n_tracks` n'est **pas** un nombre de visiteurs uniques ;
 - une seule video source : aucune generalisation a un autre magasin ;
 - evaluation `same_clip` : le modele a ete entraine sur des frames du meme clip ;
+- pas de generalisation du pipeline complet : E6 (§1.2) ne mesure que le detecteur
+  sur une video externe ;
 - aucune calibration metrique : distances en pixels ;
 - aucune annotation MOT : pas de MOTA/IDF1/HOTA ;
 - aucune analyse demographique ni reconnaissance faciale.
@@ -53,6 +55,38 @@ Le detail des experiences E1-E5 et le manifeste sont dans `runs/<run_id>/`
 (`evaluation/evaluation.md` pour E1/E2/E4/E5, `evaluation/reproducibility.md`
 pour E3). E1 (comptage manuel) reste indicative et non executee : aucune
 annotation humaine n'est fournie.
+
+### 1.2 Benchmark externe de detection (dataset 3 videos, E6)
+
+Un dataset LabelMe de 3 videos a ete audite et converti le 2026-11-06. Il sert de
+benchmark **de detection uniquement** ; il ne change pas la portee `same_clip` du
+pipeline produit.
+
+| Split | Video | Images | Boites | Personnes/frame |
+|---|---|---:|---:|---:|
+| train | V02 | 61 | 244 | 4,0 |
+| val | V01 (`HD_CCTV`) | 99 | 1 330 | 13,4 |
+| test | V03 (autre video) | 144 (+69 negatives) | 176 | 1,2 |
+| **Total** | | **304** | **1 750** | |
+
+Conversion : `scripts/prepare_dataset.py` (LabelMe -> YOLO, `--missing skip|negative|error`).
+Sortie verifiee : 304 images, 1 750 boites, **0 ligne invalide** ; archive Colab
+`data/processed/yolo_person.zip` (45,11 Mo).
+
+Resultats de `models/best.pt` sur ce benchmark (`yolo val`, CPU) :
+
+| Split | Video | P | R | mAP50 | mAP50-95 |
+|---|---|---:|---:|---:|---:|
+| val | V01 (meme clip) | 0,858 | 0,819 | 0,846 | 0,464 |
+| test | V03 (autre video) | 0,986 | 0,805 | **0,915** | **0,558** |
+
+Lecture : V03 est vue pour la premiere fois et obtient mAP50 0,915 ; V01 est plus
+dense (13,4 personnes/frame, boites medianes 1,28 % contre 9,7 % sur V03), donc les
+deux mAP ne sont pas directement comparables. Les 69 images V03 sans JSON sont des
+negatifs (42 sans detection, 27 avec une detection faible sur une boite statique
+identique). **Portee :** E6 mesure le detecteur, pas le tracking ni M3 ; aucune
+generalisation du pipeline complet n'est revendiquee (`evaluation_scope = "same_clip"`).
+Le modele n'est pas remplace avant la soutenance : le train ne contient que 61 images.
 
 ---
 
@@ -126,9 +160,19 @@ le run le plus recent ; pour en imposer un :
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
 
-Etat au 2026-11-06 : **84 tests, 0 echec**, Ruff 0 erreur.
+Etat au 2026-11-07 : **86 tests, 0 echec**, Ruff 0 erreur.
 
-### 3.5 Baseline legacy (comparaison)
+### 3.5 Preparer et evaluer le dataset 3 videos
+
+```powershell
+& '.\.venv\python.exe' scripts\prepare_dataset.py --source dataset --out data\processed\yolo_person
+& '.\.venv\python.exe' -c "from ultralytics import YOLO; YOLO('models/best.pt').val(data='data/processed/yolo_person/data.yaml', split='test', imgsz=640, device='cpu')"
+```
+
+`dataset/` et `data/processed/` restent hors Git. Les resultats E6 sont ecrits dans
+`runs/eval_new_dataset/` (non versionne) ; les valeurs sont reportees au §1.2.
+
+### 3.6 Baseline legacy (comparaison)
 
 Le prototype d'origine est conserve intact dans `legacy/cctv_heatmap/`. Il se lance en
 mode headless, mais trois precautions sont necessaires : encodage UTF-8, configuration
@@ -236,7 +280,7 @@ models/            yolo11n.pt (fallback COCO), best.pt (modele fine-tune)
 src/shopsight/     package applicatif (config, zones, video, spatial, heatmap,
                    fusion, perception, pipeline, cli, dashboard)
 tests/             tests unitaires + integration (detecteur simule)
-scripts/           evaluate.py (E1-E5)
+scripts/           evaluate.py (E1-E5), prepare_dataset.py (LabelMe -> YOLO)
 legacy/            prototype d'origine, intact
 runs/              sorties (non versionnees)
 conda-explicit.txt / requirements.lock.txt   verrouillage des versions
@@ -253,7 +297,8 @@ si `models/best.pt` est absent.
 Le depot Git est initialise sur la branche `development` (Git 2.56.0, `D:\Git`).
 Le commit initial `5ae8c0a` contient 61 fichiers (code, tests, configuration, plan,
 notebook et `models/best.pt`). Les actifs volumineux ou non redistribuables restent
-hors depot : archives brutes (`.rar`, `.zip`), videos, poids COCO, runs. Le modele
+hors depot : archives brutes (`.rar`, `.zip`), videos, poids COCO, runs, dataset
+annote brut (`dataset/`) et dataset converti (`data/processed/`). Le modele
 fine-tune `models/best.pt` est versionne ; son empreinte SHA-256 figure aussi dans
 chaque `manifest.json`, ce qui rend les artefacts verifiables independamment de Git.
 
