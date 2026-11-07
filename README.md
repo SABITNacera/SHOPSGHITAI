@@ -30,7 +30,7 @@ Prototype de soutenance (Master 2). Il remplace le prototype legacy
 - une seule video source : aucune generalisation a un autre magasin ;
 - evaluation `same_clip` : le modele a ete entraine sur des frames du meme clip ;
 - pas de generalisation du pipeline complet : E6 (§1.2) ne mesure que le detecteur
-  sur une video externe ;
+  sur une video externe ; le re-split `dataset_v2` (§1.3) est en distribution melangee ;
 - aucune calibration metrique : distances en pixels ;
 - aucune annotation MOT : pas de MOTA/IDF1/HOTA ;
 - aucune analyse demographique ni reconnaissance faciale.
@@ -58,9 +58,10 @@ annotation humaine n'est fournie.
 
 ### 1.2 Benchmark externe de detection (dataset 3 videos, E6)
 
-Un dataset LabelMe de 3 videos a ete audite et converti le 2026-11-06. Il sert de
-benchmark **de detection uniquement** ; il ne change pas la portee `same_clip` du
-pipeline produit.
+Un dataset LabelMe de 3 videos a ete audite et converti le 2026-11-06. Il a ete
+remplace le 2026-11-07 par `dataset_v2` (§1.3) ; les mesures ci-dessous restent
+l'historique E6. Il sert de benchmark **de detection uniquement** ; il ne change pas
+la portee `same_clip` du pipeline produit.
 
 | Split | Video | Images | Boites | Personnes/frame |
 |---|---|---:|---:|---:|
@@ -87,6 +88,36 @@ negatifs (42 sans detection, 27 avec une detection faible sur une boite statique
 identique). **Portee :** E6 mesure le detecteur, pas le tracking ni M3 ; aucune
 generalisation du pipeline complet n'est revendiquee (`evaluation_scope = "same_clip"`).
 Le modele n'est pas remplace avant la soutenance : le train ne contient que 61 images.
+
+### 1.3 Re-split dataset_v2 (2026-11-07)
+
+`dataset/` (LabelMe, 373 frames) a ete remplace par `dataset_v2/` (YOLO, 343 images)
+avec un split par blocs : `block = 10`, `gap = 2`, `seed = 238`, 30 frames retirees.
+Les trois videos sont melangees dans train/val/test.
+
+| Split | Images | Labels | Boites | V01 / V02 / V03 |
+|---|---:|---:|---:|---|
+| train | 239 | 194 | 1 002 | 55 / 39 / 145 |
+| val | 52 | 41 | 336 | 18 / 8 / 26 |
+| test | 52 | 44 | 265 | 18 / 8 / 26 |
+| **Total** | **343** | **279** | **1 603** | **91 / 55 / 197** |
+
+- 279 labels identiques aux anciens ; 64 images V03 sans label = negatifs deja audites ; 0 doublon, 0 ligne invalide.
+- **Limite majeure :** les blocs adjacents d'une meme video sont separes d'environ 3 s et tombent dans des splits differents. Les memes personnes et le meme fond peuvent chevaucher train/val/test : ce n'est **pas** un split independant. V03 n'est plus un holdout (145 images en train).
+- `data.yaml` corrige en chemins relatifs (le fichier fourni pointait vers un chemin absolu externe).
+- Archive Colab prete : `data/processed/yolo_person_v2.zip` (51,37 Mo, 343 images, 279 labels).
+
+Mesure du modele actuel (`best.pt` inchange) sur ce split :
+
+| Split | Images | Boites | P | R | mAP50 | mAP50-95 |
+|---|---:|---:|---:|---:|---:|---:|
+| val | 52 | 336 | 0,902 | 0,793 | 0,836 | 0,463 |
+| test | 52 | 265 | 0,813 | 0,800 | 0,861 | 0,504 |
+
+Ces chiffres sont **en distribution melangee** et ne remplacent pas E6 (V03 isole,
+0,915) : ils ne prouvent pas la generalisation du pipeline. Recommandation inchangee :
+ne pas remplacer `best.pt` avant la soutenance. Un futur re-entrainement cross-video
+doit garder V03 hors de `train` (split par video).
 
 ---
 
@@ -162,15 +193,22 @@ le run le plus recent ; pour en imposer un :
 
 Etat au 2026-11-07 : **86 tests, 0 echec**, Ruff 0 erreur.
 
-### 3.5 Preparer et evaluer le dataset 3 videos
+### 3.5 Datasets et evaluation de detection
+
+Le dataset LabelMe d'origine a ete remplace par `dataset_v2/` (YOLO, 343 images,
+re-split par blocs). Il est deja converti ; `dataset_v2/data.yaml` utilise des chemins
+relatifs et se valide directement :
 
 ```powershell
-& '.\.venv\python.exe' scripts\prepare_dataset.py --source dataset --out data\processed\yolo_person
-& '.\.venv\python.exe' -c "from ultralytics import YOLO; YOLO('models/best.pt').val(data='data/processed/yolo_person/data.yaml', split='test', imgsz=640, device='cpu')"
+& '.\.venv\python.exe' -c "from ultralytics import YOLO; YOLO('models/best.pt').val(data='dataset_v2/data.yaml', split='test', imgsz=640, device='cpu')"
 ```
 
-`dataset/` et `data/processed/` restent hors Git. Les resultats E6 sont ecrits dans
-`runs/eval_new_dataset/` (non versionne) ; les valeurs sont reportees au §1.2.
+Le convertisseur LabelMe reste disponible pour un futur export :
+`scripts/prepare_dataset.py --source <dossier_labelme> --out data\processed\yolo_person`.
+
+`dataset/`, `dataset_v2/` et `data/processed/` restent hors Git. Les resultats sont
+dans `runs/eval_dataset_v2/` (non versionne) ; les valeurs sont au §1.3. Le holdout
+V03 d'origine reste dans `data/processed/yolo_person/` pour reproduire E6 (§1.2).
 
 ### 3.6 Baseline legacy (comparaison)
 
@@ -281,6 +319,7 @@ src/shopsight/     package applicatif (config, zones, video, spatial, heatmap,
                    fusion, perception, pipeline, cli, dashboard)
 tests/             tests unitaires + integration (detecteur simule)
 scripts/           evaluate.py (E1-E5), prepare_dataset.py (LabelMe -> YOLO)
+dataset_v2/        dataset YOLO re-split (non versionne)
 legacy/            prototype d'origine, intact
 runs/              sorties (non versionnees)
 conda-explicit.txt / requirements.lock.txt   verrouillage des versions
@@ -298,7 +337,7 @@ Le depot Git est initialise sur la branche `development` (Git 2.56.0, `D:\Git`).
 Le commit initial `5ae8c0a` contient 61 fichiers (code, tests, configuration, plan,
 notebook et `models/best.pt`). Les actifs volumineux ou non redistribuables restent
 hors depot : archives brutes (`.rar`, `.zip`), videos, poids COCO, runs, dataset
-annote brut (`dataset/`) et dataset converti (`data/processed/`). Le modele
+annote brut (`dataset/`, `dataset_v2/`) et dataset converti (`data/processed/`). Le modele
 fine-tune `models/best.pt` est versionne ; son empreinte SHA-256 figure aussi dans
 chaque `manifest.json`, ce qui rend les artefacts verifiables independamment de Git.
 
