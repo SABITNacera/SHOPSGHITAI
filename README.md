@@ -29,8 +29,8 @@ Prototype de soutenance (Master 2). Il remplace le prototype legacy
 - pas de Re-ID : `n_tracks` n'est **pas** un nombre de visiteurs uniques ;
 - une seule video source : aucune generalisation a un autre magasin ;
 - evaluation `same_clip` : le modele a ete entraine sur des frames du meme clip ;
-- pas de generalisation du pipeline complet : E6 (§1.2) ne mesure que le detecteur
-  sur une video externe ; le re-split `dataset_v2` (§1.3) est en distribution melangee ;
+- pas de generalisation du pipeline complet : E6 (§1.2) et le split par video (§1.4)
+  ne mesurent que le detecteur ; `dataset_v2` (§1.3) est en distribution melangee ;
 - aucune calibration metrique : distances en pixels ;
 - aucune annotation MOT : pas de MOTA/IDF1/HOTA ;
 - aucune analyse demographique ni reconnaissance faciale.
@@ -119,6 +119,42 @@ Ces chiffres sont **en distribution melangee** et ne remplacent pas E6 (V03 isol
 ne pas remplacer `best.pt` avant la soutenance. Un futur re-entrainement cross-video
 doit garder V03 hors de `train` (split par video).
 
+### 1.4 Split par video (2026-11-07)
+
+Un split **par video** a ete construit a partir des memes 343 images, pour un futur
+reentrainement avec evaluation cross-video honnete :
+
+- `test` = **V03 entier** : 197 images, dont 133 annotees (163 boites) + 64 negatifs ;
+- `val` = **fin temporelle de V01** : 18 images (indices 1027-1274), 200 boites ;
+- `train` = debut de V01 + **V02 entier** : 128 images (73 + 55), 1 240 boites.
+
+| Split | Images | Labels non vides | Negatifs | Boites |
+|---|---:|---:|---:|---:|
+| train | 128 | 128 | 0 | 1 240 |
+| val | 18 | 18 | 0 | 200 |
+| test | 197 | 133 | 64 | 163 |
+| **Total** | **343** | **279** | **64** | **1 603** |
+
+Chaque image a un fichier `.txt` ; les 64 negatifs V03 sont des fichiers vides
+explicites. Le generateur `scripts/build_video_split.py` (teste) reproduit a
+l'identique les 343 images, les 343 labels et `data.yaml` du split existant.
+Archive Colab : `data/processed/yolo_video_split.zip` (51,39 Mo, 343 images,
+343 labels).
+
+`best.pt` inchange sur ce split :
+
+| Split | Video | Images | Boites | P | R | mAP50 | mAP50-95 |
+|---|---|---|---:|---:|---:|---:|---:|
+| val | fin de V01 (meme camera) | 18 | 200 | 0,863 | 0,820 | 0,876 | 0,507 |
+| test | **V03 (autre video)** | 197 | 163 | 0,992 | 0,812 | **0,912** | **0,558** |
+
+V03 est plus complet que l'ancien E6 (144 images / 176 instances), car les 64
+negatifs sont inclus ; les valeurs sont coherentes avec E6 (0,915 / 0,558). `val`
+sert au reglage, pas a la generalisation : seul le test V03 est cross-video.
+**Ce n'est pas un modele reentraine** : `best.pt` reste le modele de production.
+Pour un futur reentrainement, garder ce split (V03 hors de `train`, jamais dans
+le reglage) ; ne pas utiliser `dataset_v2` pour une revendication cross-video.
+
 ---
 
 ## 2. Installation (Windows, sans ecrire sur C:)
@@ -191,24 +227,31 @@ le run le plus recent ; pour en imposer un :
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
 
-Etat au 2026-11-07 : **86 tests, 0 echec**, Ruff 0 erreur.
+Etat au 2026-11-07 : **88 tests, 0 echec**, Ruff 0 erreur.
 
 ### 3.5 Datasets et evaluation de detection
 
-Le dataset LabelMe d'origine a ete remplace par `dataset_v2/` (YOLO, 343 images,
-re-split par blocs). Il est deja converti ; `dataset_v2/data.yaml` utilise des chemins
-relatifs et se valide directement :
+`dataset_v2/` (YOLO, 343 images, re-split par blocs) est deja converti ; son
+`data.yaml` utilise des chemins relatifs et se valide directement :
 
 ```powershell
 & '.\.venv\python.exe' -c "from ultralytics import YOLO; YOLO('models/best.pt').val(data='dataset_v2/data.yaml', split='test', imgsz=640, device='cpu')"
 ```
 
+Pour le split **par video** (protocole cross-video, §1.4), reconstruire puis evaluer :
+
+```powershell
+& '.\.venv\python.exe' scripts\build_video_split.py --source dataset_v2 --out data\processed\yolo_video_split
+& '.\.venv\python.exe' -c "from ultralytics import YOLO; YOLO('models/best.pt').val(data='data/processed/yolo_video_split/data.yaml', split='test', imgsz=640, device='cpu')"
+```
+
 Le convertisseur LabelMe reste disponible pour un futur export :
 `scripts/prepare_dataset.py --source <dossier_labelme> --out data\processed\yolo_person`.
 
-`dataset/`, `dataset_v2/` et `data/processed/` restent hors Git. Les resultats sont
-dans `runs/eval_dataset_v2/` (non versionne) ; les valeurs sont au §1.3. Le holdout
-V03 d'origine reste dans `data/processed/yolo_person/` pour reproduire E6 (§1.2).
+`dataset/`, `dataset_v2/`, `videos/` et `data/processed/` restent hors Git. Les
+resultats sont dans `runs/eval_dataset_v2/` et `runs/eval_video_split/` (non
+versionnes) ; les valeurs sont au §1.3 et §1.4. Le holdout V03 d'origine reste dans
+`data/processed/yolo_person/` pour reproduire E6 (§1.2).
 
 ### 3.6 Baseline legacy (comparaison)
 
@@ -318,8 +361,10 @@ models/            yolo11n.pt (fallback COCO), best.pt (modele fine-tune)
 src/shopsight/     package applicatif (config, zones, video, spatial, heatmap,
                    fusion, perception, pipeline, cli, dashboard)
 tests/             tests unitaires + integration (detecteur simule)
-scripts/           evaluate.py (E1-E5), prepare_dataset.py (LabelMe -> YOLO)
+scripts/           evaluate.py (E1-E5), prepare_dataset.py (LabelMe -> YOLO),
+                   build_video_split.py (split par video)
 dataset_v2/        dataset YOLO re-split (non versionne)
+videos/            V01/V02/V03 brutes (non versionnees)
 legacy/            prototype d'origine, intact
 runs/              sorties (non versionnees)
 conda-explicit.txt / requirements.lock.txt   verrouillage des versions

@@ -13,6 +13,7 @@ __pycache__/
 /dataset_v2/
 
 # Donnees brutes volumineuses (regenerables / non redistribuables)
+/videos/
 data/raw/*.mp4
 data/raw/*.avi
 data/raw/*.rar

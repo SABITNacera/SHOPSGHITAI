@@ -1,6 +1,6 @@
 # PROJECT_MAP — ShopSight AI
 
-> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6) ; re-split `dataset_v2` audité le 2026-11-07 (§1.8, D-15).
+> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6) ; re-split `dataset_v2` audité le 2026-11-07 (§1.8, D-15) ; split par vidéo reproductible et mesuré le 2026-11-07 (§1.9, D-16).
 > **Date de référence système :** 2026-11-07 (Europe/Paris).
 > **Périmètre :** prototype de recherche mono-magasin, mono-caméra, traitement offline de vidéos CCTV.
 > **Règle :** toute déviation de ce document doit être approuvée explicitement (pas de feature creep).
@@ -201,7 +201,7 @@ Les chiffres de validation sont donc **en distribution (même clip)** et ne doiv
 
 **Ce qu'il faut pour aller plus loin :** le `data.yaml` du **v2** réellement utilisé (les poids `best.pt` sont désormais disponibles). Le dataset livré reste le **v1** ; les métriques du notebook ne sont donc pas reproductibles à partir du zip fourni.
 
-**Apport du dataset 3 vidéos (2026-11-06) :** E6 (§1.7) fournit un **benchmark de détection cross-vidéo** sur V03 (mAP50 0,915). Il ne mesure que le détecteur, pas le tracking ni M3 ; le pipeline produit reste donc `same_clip` (D-11, D-14). **Le re-split `dataset_v2` (2026-11-07) ne conserve pas ce holdout :** V03 est dans son train, donc ses métriques sont en distribution mêlée (§1.8, D-15).
+**Apport du dataset 3 vidéos (2026-11-06) :** E6 (§1.7) fournit un **benchmark de détection cross-vidéo** sur V03 (mAP50 0,915). Il ne mesure que le détecteur, pas le tracking ni M3 ; le pipeline produit reste donc `same_clip` (D-11, D-14). **Le re-split `dataset_v2` (2026-11-07) ne conserve pas ce holdout :** V03 est dans son train, donc ses métriques sont en distribution mêlée (§1.8, D-15). Un split **par vidéo** a été reconstruit pour un futur réentraînement, avec V03 entièrement en test (§1.9, D-16) ; `best.pt` n'est pas réentraîné avant la soutenance.
 
 ---
 
@@ -373,7 +373,7 @@ Ce débit — 85 minutes pour 98 s de vidéo — est la justification chiffrée 
 
 ### 1.7 Dataset annoté 3 vidéos (reçu le 2026-11-06) — benchmark externe E6
 
-> **Mise à jour 2026-11-07 :** le dossier `dataset/` (LabelMe) a été **remplacé** par `dataset_v2/` (YOLO, re-split par blocs). Les mesures E6 ci-dessous restent l'**historique de référence** sur le holdout V03 d'origine, conservé dans `data/processed/yolo_person/`. Voir §1.8 pour le nouveau split et ses limites.
+> **Mise à jour 2026-11-07 :** le dossier `dataset/` (LabelMe) a été **remplacé** par `dataset_v2/` (YOLO, re-split par blocs). Les mesures E6 ci-dessous restent l'**historique de référence** sur le holdout V03 d'origine, conservé dans `data/processed/yolo_person/`. Voir §1.8 pour le re-split en distribution et §1.9 pour le split par vidéo.
 
 **Nature.** Export **LabelMe 7.9.1** : rectangles, classe unique `Person`, `imageData` embarqué dans chaque JSON, images et JSON côte à côte dans `dataset/images/<split>/`. Le dossier `dataset/labels/` est vide : la vérité terrain est dans les JSON. `dataset/` reste **hors dépôt** (`.gitignore`) ; le dataset converti est sous `data/processed/` (non versionné).
 
@@ -442,6 +442,45 @@ Artefacts : `runs/detect/runs/eval_new_dataset/best_on_V01/` et `best_on_V03/` (
 Ces chiffres sont **en distribution mêlée** (V01 vu à l'entraînement, V02/V03 non) et ne remplacent pas E6 : le test V03 d'origine (144 images, 176 instances, mAP50 0,915) reste la référence cross-vidéo. Le test `dataset_v2` ne contient que 26 images V03.
 
 **Décision (D-15) :** `dataset_v2` est un **split d'entraînement en distribution**, pas un benchmark externe. `best.pt` reste inchangé avant la soutenance. Pour un futur ré-entraînement avec une revendication cross-vidéo, il faut reconstruire un split **par vidéo** (train V01+V02, test V03) ; entraîner sur `dataset_v2` puis évaluer V03 serait une fuite.
+
+### 1.9 Split par vidéo reproductible (2026-11-07) — protocole de référence pour un futur réentraînement
+
+**Objectif.** Construire un split qui garde **V03 entièrement hors de l'entraînement**, afin de permettre une évaluation cross-vidéo honnête. Le split est dérivé des mêmes 343 images que `dataset_v2` (aucune nouvelle annotation) ; seules les frontières changent.
+
+**Règle :**
+
+- `test` = **V03 entier** : 197 images, dont 133 annotées (163 boîtes) et 64 négatifs sans label.
+- `val` = **fin temporelle de V01** : 18 dernières images (indices 1027–1274), soit 20 % de V01 ; le train V01 s'arrête à l'indice 1014, sans index commun.
+- `train` = tout le reste : début de V01 (73 images) + **V02 entier** (55 images).
+
+| Split | Images | Labels non vides | Négatifs | Boîtes | Composition |
+|---|---:|---:|---:|---:|---|
+| train | 128 | 128 | 0 | 1 240 | V01 début + V02 |
+| val | 18 | 18 | 0 | 200 | V01, indices 1027–1274 |
+| test | 197 | 133 | 64 | 163 | V03 entier |
+| **Total** | **343** | **279** | **64** | **1 603** | 91 V01 + 55 V02 + 197 V03 |
+
+Chaque image possède un fichier `.txt` ; les **64 négatifs V03** sont des fichiers vides explicites. `audit.json` compte donc `labels = 133`, `negatifs = 64`, pour 197 fichiers de labels.
+
+**Reproductibilité.** `scripts/build_video_split.py` (testé) applique cette règle et écrit `images/`, `labels/`, `data.yaml` et `audit.json`. Vérification sur `dataset_v2` : les 343 images, les 343 labels et `data.yaml` sont **identiques octet pour octet** au split existant ; `audit.json` est identique hors champ `sortie`. Archive Colab : `data/processed/yolo_video_split.zip` (51,39 Mo, 343 images, 343 labels, `data.yaml` relatif).
+
+```powershell
+& '.\.venv\python.exe' scripts\build_video_split.py --source dataset_v2 --out data\processed\yolo_video_split
+```
+
+**Mesure du modèle actuel (`best.pt` inchangé, détection seule) :**
+
+| Split | Vidéo | Images | Boîtes | P | R | mAP50 | mAP50-95 |
+|---|---|---|---:|---:|---:|---:|---:|
+| val | fin de V01 (même caméra) | 18 | 200 | 0,863 | 0,820 | 0,876 | 0,507 |
+| test | **V03 (autre vidéo)** | 197 | 163 | 0,992 | 0,812 | **0,912** | **0,558** |
+
+- Le test V03 inclut les **64 négatifs** ; il est donc plus complet que l'ancien E6 (144 images / 176 instances). Les valeurs sont cohérentes avec E6 (mAP50 0,915 ; mAP50-95 0,558).
+- `val` est une fin de V01 : elle sert au réglage, **pas** à la généralisation. Seul `test` V03 est cross-vidéo.
+- **Aucun réentraînement n'a été fait** : `best.pt` reste le modèle de production pour la soutenance. La provenance du modèle v2 n'est pas versionnée ; l'absence de V03 dans son entraînement reste une **inférence forte, pas une preuve**.
+- Pour un futur réentraînement, ce split est le bon protocole : V03 reste hors de `train` et ne doit pas servir au réglage.
+
+**Décision (D-16) :** le **split par vidéo** devient le protocole de référence pour tout futur réentraînement : `train` V01 début + V02, `val` fin de V01 (18 images), `test` V03 entier (197 images, 64 négatifs). Générateur `scripts/build_video_split.py`, archive `data/processed/yolo_video_split.zip` (51,39 Mo). `best.pt` reste inchangé avant la soutenance ; un réentraînement Colab est possible mais non planifié.
 
 ---
 
@@ -537,7 +576,9 @@ PFE_STRARTUP_RETAIL2027/
 ├─ legacy/cctv_heatmap/           # prototype d'origine, NON modifie
 ├─ runs/<run_id>/                 # artefacts generes (non versionnes)
 ├─ scripts/
-│  └─ evaluate.py                 # E1-E5 (coherence, ablation, comparaison)
+│  ├─ evaluate.py                 # E1-E5 (coherence, ablation, comparaison)
+│  ├─ prepare_dataset.py          # LabelMe -> YOLO
+│  └─ build_video_split.py        # split par video (train V01+V02 / val V01 / test V03)
 ├─ src/shopsight/
 │  ├─ __init__.py                 # version du paquet
 │  ├─ __main__.py                 # python -m shopsight
@@ -770,7 +811,7 @@ Livrables :
 
 Critères de sortie (binaires) :
 - `.venv\python.exe -c "import sys, torch, ultralytics, cv2; print(sys.version); print(torch.__version__, ultralytics.__version__, cv2.__version__)"` affiche Python 3.13.18, torch 2.15.0+cpu, Ultralytics 8.4.202, OpenCV 4.12.0.
-- `.venv\python.exe -m pytest -q` : 0 échec (**86 tests au 2026-11-07**).
+- `.venv\python.exe -m pytest -q` : 0 échec (**88 tests au 2026-11-07**).
 - `.venv\python.exe -m ruff check src tests scripts` : 0 erreur.
 - `conda list --explicit` + `pip freeze` archivés : installation reproductible sans uv.
 - Benchmark logging : `p95 enqueue < 1 ms`, `dropped = 0`.
@@ -938,8 +979,8 @@ Critères de sortie :
 |---|---|---|
 | H-01 | Mono-magasin, **mono-caméra** pour la v1 ; le multi-caméras est hors périmètre. | Refonte du linkage et du modèle de visite ; plan à réviser. |
 | H-02 | Traitement **offline batch** de fichiers MP4, aucun flux RTSP/temps réel. | Architecture, budget performance et stockage à revoir. |
-| H-03 | Le dataset cible est de trois vidéos, mais **une seule** est fournie (`HD_CCTV.mp4`) ; **une seule** sert au tracking. | MS2 non représentatif ; split temporel sur une vidéo ou dataset incomplet. |
-| H-04 | Les annotations (détection, MOT, paires Re-ID) **restent à produire** (confirmé le 2026-11-04). | MS2/MS3/MS5 deviennent des baselines non supervisées documentées ; budget d'annotation à ajouter. |
+| H-03 | Les **trois vidéos** sont disponibles depuis le 2026-11-07 (`videos/`) ; **une seule** (`V01`, identique à `HD_CCTV.mp4`) sert au tracking du produit. V02/V03 ne servent qu'au benchmark de détection. | Le produit reste mono-clip ; les métriques de détection V03 sont séparées du pipeline (§1.9). |
+| H-04 | Les annotations de **détection** des trois vidéos sont disponibles (2026-11-07) ; les annotations **MOT** et les paires **Re-ID** restent à produire. | MS5 reste une baseline non supervisée documentée ; budget d'annotation MOT/Re-ID à ajouter. |
 | H-05 | Aucun GPU local ; l'entraînement se fait sur **Google Colab** (acté le 2026-11-04). | Fine-tuning impossible ; fallback zéro-shot et budget Colab à réviser. |
 | H-06 | Re-ID **hors périmètre v1** (same-camera comme cross-camera) ; extension documentée §3.5. | Aucune revendication d'identité ; le compteur reste `n_tracks`. |
 | H-07 | M3 mesure l'**engagement observé dans une zone**, pas une intention d'achat. Cible et formules validées par D-07. | Toute reformulation en intention d'achat est exclue de la soutenance. |
@@ -955,7 +996,7 @@ Critères de sortie :
 
 | ID | Décision | Effet sur le plan |
 |---|---|---|
-| D-01 | Corpus : **1 vidéo fournie** (`HD_CCTV.mp4`), 2 manquantes ; **annotations à produire**. | MS2/MS3/MS5 intègrent un lot d'annotation ; les cibles restent conditionnelles au volume réel. |
+| D-01 | Corpus au 2026-11-04 : **1 vidéo fournie** (`HD_CCTV.mp4`), 2 manquantes ; **annotations à produire**. Depuis le 2026-11-07, les trois vidéos et les annotations de détection sont disponibles ; MOT et Re-ID restent non annotés. | MS2/MS3/MS5 intègrent un lot d'annotation ; les cibles restent conditionnelles au volume réel. |
 | D-02 | GPU d'entraînement : **Google Colab**. L'entraînement est **externalisé** ; le dépôt livre l'inférence et les poids, pas un script d'entraînement. | Les poids rapatriés sont hashés dans le manifeste ; toute reproduction de l'entraînement passe par le notebook Colab. |
 | D-03 | Re-ID **same-camera v1** ; cross-camera hors périmètre. | MS5 évalue uniquement des paires intra-caméra ; `PENDING-05` clos. |
 | D-04 | Prototype `cctv_heatmap` **audité** le 2026-11-04 (§1.5), conservé intact comme baseline. | MS0 doit l'exécuter avant toute refonte ; aucune correction directe du legacy. |
@@ -969,7 +1010,8 @@ Critères de sortie :
 | D-12 | **Anaconda conservé** (C:, 11,8 Go) ; aucun uv, aucun Python système installé. Environnement projet créé par préfixe sur D:, `pkgs_dirs`/`envs_dirs` redirigés, conda-forge, pip pour les binaires. | Remplace uv/`uv.lock` ; verrouillage par `conda list --explicit` + `pip freeze`. C: n'accueille aucun artefact (§0.6). |
 | D-13 | **Git 2.56.0 installé le 2026-11-06** sous `D:\Git` ; dépôt initialisé sur la branche `development`, commit initial `5ae8c0a` (61 fichiers, 11,5 Mo). Les gros actifs (archives brutes, vidéos, runs) restent hors dépôt via `.gitignore`. | Traçabilité par commits en plus des empreintes SHA-256 des artefacts ; aucune donnée binaire lourde versionnée. |
 | D-14 | **Dataset 3 vidéos adopté comme benchmark externe de détection (E6)** : V02 train, V01 val, V03 test, séparation par vidéo ; `dataset/` reste hors dépôt. Le pipeline produit et M3 restent `same_clip` ; `best.pt` n'est pas remplacé avant la soutenance sans gain net sur V03. | E6 fournit une preuve cross-vidéo sur le détecteur uniquement. Un ré-entraînement Colab reste possible (`yolo_person.zip`, 45,11 Mo) mais le train ne compte que 61 images ; il ne changerait pas la portée `same_clip` du produit. **Décrit le dataset LabelMe d'origine ; remplacé par D-15.** |
-| D-15 | **`dataset_v2` (2026-11-07) = split d'entraînement en distribution, pas un benchmark externe.** Re-split par blocs (`block = 10`, `gap = 2`, `seed = 238`), toutes les vidéos dans train/val/test ; V03 n'est plus un holdout. `best.pt` reste inchangé avant la soutenance ; un futur ré-entraînement cross-vidéo exige un split par vidéo (train V01+V02, test V03). | Les chiffres `dataset_v2` (val mAP50 0,836 ; test 0,861) sont en distribution mêlée et ne prouvent pas la généralisation. E6 (V03 isolé, mAP50 0,915) reste la référence cross-vidéo historique, conservée dans `data/processed/yolo_person/`. |
+| D-15 | **`dataset_v2` (2026-11-07) = split d'entraînement en distribution, pas un benchmark externe.** Re-split par blocs (`block = 10`, `gap = 2`, `seed = 238`), toutes les vidéos dans train/val/test ; V03 n'est plus un holdout. `best.pt` reste inchangé avant la soutenance ; un futur ré-entraînement cross-vidéo exige un split par vidéo (train V01+V02, test V03). | Les chiffres `dataset_v2` (val mAP50 0,836 ; test 0,861) sont en distribution mêlée et ne prouvent pas la généralisation. E6 (V03 isolé, mAP50 0,915) reste la référence cross-vidéo historique, conservée dans `data/processed/yolo_person/`. Le split par vidéo demandé est réalisé par D-16. |
+| D-16 | **Split par vidéo adopté le 2026-11-07 comme protocole de référence pour un futur réentraînement** : `train` = début de V01 + V02 (128 images), `val` = fin temporelle de V01 (18 images, indices 1027–1274), `test` = V03 entier (197 images, dont 64 négatifs). Générateur `scripts/build_video_split.py`, archive `yolo_video_split.zip` (51,39 Mo). `best.pt` reste inchangé avant la soutenance. | Permet une évaluation cross-vidéo honnête sans fuite V03. Le test actuel de `best.pt` donne mAP50 0,912 / mAP50-95 0,558, cohérent avec E6. Un réentraînement Colab est possible mais non planifié avant la soutenance. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 
@@ -980,9 +1022,9 @@ Critères de sortie :
 | 1 | **Heure exacte de la soutenance** le 2026-11-08 | Conditionne le tampon S9, pas le produit | Auteur / école |
 | 2 | **Comptage manuel E1** (40 frames) | E1 reste indicative et non exécutée ; E2–E5 sont automatisées | Auteur |
 | 3 | **Dataset v2** utilisé par le notebook | Les métriques du notebook ne sont pas rattachables au zip v1 livré ; elles restent `same_clip` | Auteur |
-| 4 | **Deux vidéos manquantes** | Le produit reste mono-clip ; aucune généralisation revendiquée | Auteur |
+| 4 | **V02/V03 non exploitées par le pipeline produit** | Le produit reste mono-clip ; le benchmark détection V03 est séparé (§1.9) | Auteur |
 
-Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmètre legacy (D-06), planning (D-08), environnement (D-09), dataset mono-vidéo (D-10), périmètre `same_clip` (D-11), Anaconda (D-12), Git (D-13), benchmark externe de détection (D-14), re-split `dataset_v2` en distribution (D-15), poids `best.pt` et zones duales (constatés le 2026-11-05).
+Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmètre legacy (D-06), planning (D-08), environnement (D-09), dataset mono-vidéo (D-10), périmètre `same_clip` (D-11), Anaconda (D-12), Git (D-13), benchmark externe de détection (D-14), re-split `dataset_v2` en distribution (D-15), split par vidéo (D-16), poids `best.pt` et zones duales (constatés le 2026-11-05).
 
 ---
 
@@ -992,7 +1034,7 @@ Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmè
 |---|---|---|---|
 | Absence d'annotations | **Certaine** (confirmé le 2026-11-04) | Élevé | Annoter un sous-ensemble stratifié ; budget et outil à définir ; ajuster les cibles ; baseline zero-shot documentée. |
 | Pas de GPU local | Certaine | Moyen | Entraînement Colab ; CPU pour l'inférence offline ; fallback pré-entraîné. |
-| Dataset incomplet (1 vidéo fournie sur 3) | **Certaine** (confirmé le 2026-11-04) | Élevé | Split temporel ; augmentation ; pas de revendication de généralisation ; obtenir les 2 autres vidéos. |
+| Produit mono-vidéo (V01) alors que trois vidéos sont disponibles | **Certaine** | Moyen | Limite affichée ; le détecteur est évalué sur V03 via le split par vidéo (§1.9) ; aucune revendication pipeline cross-vidéo. |
 | Dette du prototype legacy (bugs, absence de tests, Re-ID non reproductible) | Élevée | Élevé | Baseline MS0 ; portage sélectif §3.7 ; tests unitaires ; ne pas corriger en place. |
 | Dérive de périmètre (LRP, RTSP/webcam) | Moyenne | Moyen | Retrait du produit, conservation dans `legacy/` ; scope §6 opposable. |
 | Re-ID cross-camera impossible | Certaine | Moyen | Périmètre same-camera explicite ; `PENDING` tracé. |
@@ -1003,7 +1045,7 @@ Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmè
 | Codec illisible | Faible | Moyen | Probe OpenCV ; transcodage FFmpeg optionnel. |
 | Disque insuffisant | Moyenne | Moyen | Installation et caches sur D: uniquement ; `TEMP`/`TMP` redirigés ; `pip cache purge` + `conda clean --all` après install ; libérer ≥ 25 Go. |
 | **Fuite train/test** (modèle entraîné sur la vidéo de démonstration) | **Élevée** | **Élevé** | Split temporel 70/30 ou mention explicite « en échantillon » (§0.7) ; comparaison avec `yolo11n` COCO. |
-| **Re-split `dataset_v2` par blocs** (toutes vidéos dans train/val/test, blocs adjacents à ~3 s) | **Élevée** | **Élevé** | Étiqueter les métriques `dataset_v2` comme « en distribution mêlée » ; ne pas les présenter comme une généralisation ; conserver E6/V03 comme référence cross-vidéo ; futur split par vidéo pour tout ré-entraînement. |
+| **Re-split `dataset_v2` par blocs** (toutes vidéos dans train/val/test, blocs adjacents à ~3 s) | **Élevée** | **Élevé** | Étiqueter les métriques `dataset_v2` comme « en distribution mêlée » ; ne pas les présenter comme une généralisation ; conserver E6/V03 comme référence cross-vidéo ; utiliser le split par vidéo §1.9 pour tout ré-entraînement. |
 | **Sprint trop court** (3 jours ouvrés) | **Certaine** | Élevé | Périmètre §0.2 gelé ; lignes de coupe §0.4 décidées à l'avance ; gel du code vendredi 20:00. |
 | Re-ID absente → compteur ambigu | Certaine | Moyen | Nommer `n_tracks`, jamais « visiteurs uniques » ; afficher la limite dans le dashboard (§2.3). |
 
