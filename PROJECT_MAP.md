@@ -577,33 +577,29 @@ La frontière de `val` est l'indice **78** (19 dernières frames V01) ; `train` 
 - Les 139 images de test sont **toutes disjointes** du nouveau `train` ; 127 figurent aussi dans le test de référence, 12 sont hors de notre split. Le nouveau `train` recoupe le `train` de référence (123/135) mais cela n'affecte pas le test V03.
 - Le `val` (19 frames, fin de V01) est disjoint du nouveau `train` : il sert au réglage, pas à la généralisation.
 
-**Procédure de réentraînement (non exécutée).** Archive prête : `data/processed/yolo_video_split_293.zip` (35,73 Mo, `data.yaml` à chemins relatifs).
+**Procédure de réentraînement (non exécutée).** Archive prête : `data/processed/yolo_video_split_293.zip` (35,72 Mo, `data.yaml` à chemins relatifs). Le notebook **`notebooks/train_export_video_split.ipynb`** (8 cellules, 4 tests) automatise la procédure : il monte Drive, localise le dataset par `data.yaml` dont `images/train` compte 135 JPEG, vérifie les comptes 135/19/139, **copie le dataset en local** (ne lit pas Drive à chaque batch), localise `best.pt`, entraîne, évalue les deux modèles sur `val` et `test`, écrit `verdict.json` selon D-18 puis recopie les artefacts dans Drive.
+
+Prérequis : runtime **T4 GPU**, `MyDrive/PFEPFR/yolo_video_split_293/` extrait du zip, `models/best.pt` (5 505 626 octets) dans `MyDrive/PFEPFR/`. Le notebook échoue explicitement si le GPU manque, si les comptes de split diffèrent ou si `best.pt` est introuvable.
 
 ```python
-# Colab T4 : uploader yolo_video_split_293.zip et models/best.pt
-!pip -q install ultralytics==8.4.202
-!unzip -q yolo_video_split_293.zip -d /content
-
-from ultralytics import YOLO
+# cellules 4 et 5 du notebook, résumées
 model = YOLO('yolo11n.pt')                       # poids COCO, comme le run T4_T44
 model.train(
-    data='/content/yolo_video_split_293/data.yaml',
+    data=str(DATA / 'data.yaml'),
     epochs=50, imgsz=640, batch=16, device=0, workers=2,
     optimizer='AdamW', lr0=0.002, lrf=0.01,      # hyperparamètres résolus de T4_T44
     patience=20, seed=0, deterministic=True, close_mosaic=10,
     project='/content/runs', name='yolo11n_export_video_split',
 )
 
-# comparaison : mêmes 139 images, mêmes labels
-for tag, weights in [
-    ('best_pt', '/content/best.pt'),
-    ('export_video_split', '/content/runs/yolo11n_export_video_split/weights/best.pt'),
-]:
-    m = YOLO(weights).val(data='/content/yolo_video_split_293/data.yaml',
-                          split='test', imgsz=640, device=0, workers=0)
-    print(tag, {k: round(float(v), 3) for k, v in m.results_dict.items()
-                if 'mAP' in k or 'precision' in k or 'recall' in k})
+# mêmes 139 images, mêmes labels, pour les deux modèles
+for tag, weights in (('best_pt', BEST_PT), ('export_video_split', NEW_PT)):
+    for split in ('val', 'test'):
+        metrics = YOLO(str(weights)).val(data=str(DATA / 'data.yaml'), split=split,
+                                         imgsz=640, device=0, workers=0, plots=False)
 ```
+
+Sorties attendues dans `MyDrive/PFEPFR/runs_export_video_split/` : `best.pt`, `last.pt`, `results.csv`, `results.png`, `args.yaml`, `verdict.json`. Le notebook ne modifie ni le dépôt ni `models/best.pt` : l'adoption reste une décision manuelle après audit.
 
 Évaluation locale d'un modèle téléchargé (CPU, ~30 s par split) :
 

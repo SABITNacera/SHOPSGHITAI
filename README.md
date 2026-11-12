@@ -193,6 +193,10 @@ l'entrainement n'est pas execute.
   (mAP50 / mAP50-95) ; `val` 0,731 / 0,479.
 - Archive Colab prete : `data/processed/yolo_video_split_293.zip` (35,73 Mo).
   Procedure d'entrainement et de comparaison : `PROJECT_MAP.md` §1.11, D-18.
+- Notebook pret a executer : `notebooks/train_export_video_split.ipynb` (T4). Il
+  verifie le split (135/19/139), copie le dataset en local, entraine avec les
+  hyperparametres de D-18, compare les deux modeles sur les memes 139 images,
+  ecrit `verdict.json` et sauvegarde les artefacts dans Drive.
 
 ---
 
@@ -266,7 +270,7 @@ le run le plus recent ; pour en imposer un :
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
 
-Etat au 2026-11-12 : **101 tests, 0 echec**, Ruff 0 erreur.
+Etat au 2026-11-12 : **105 tests, 0 echec**, Ruff 0 erreur.
 
 ### 3.5 Datasets et evaluation de detection
 
@@ -304,6 +308,10 @@ puis s'evalue avec la baseline `best.pt` :
 & '.\.venv\python.exe' scripts\build_export_split.py --source dataset --staging data\processed\export_293 --out data\processed\yolo_video_split_293 --resize 640x360
 & '.\.venv\python.exe' -c "from ultralytics import YOLO; YOLO('models/best.pt').val(data='data/processed/yolo_video_split_293/data.yaml', split='test', imgsz=640, device='cpu')"
 ```
+
+Le reentrainement d'adoption se lance hors machine locale, dans
+`notebooks/train_export_video_split.ipynb` (Colab T4) : le notebook verifie le split,
+entraine, compare les deux modeles et ecrit `verdict.json` (§1.6).
 
 `dataset/`, `dataset_v2/`, `videos/` et `data/processed/` restent hors Git. Les
 resultats sont dans `runs/eval_dataset_v2/` et `runs/eval_video_split/` (non
