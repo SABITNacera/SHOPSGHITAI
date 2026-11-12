@@ -155,6 +155,24 @@ sert au reglage, pas a la generalisation : seul le test V03 est cross-video.
 Pour un futur reentrainement, garder ce split (V03 hors de `train`, jamais dans
 le reglage) ; ne pas utiliser `dataset_v2` pour une revendication cross-video.
 
+### 1.5 Modele externe evalue, non adopte (2026-11-12)
+
+Un second detecteur (`yolo11n_person_conf050.pt`, 50 epochs Colab, 1 classe
+`Person`) a ete fourni pour comparaison. Il **n'est pas integre** :
+
+- ses 373 frames d'entrainement couvrent V01, V02 et V03 ; **154 des 197 images
+  de test V03** et 13 des 18 images de `val` sont dans son train ;
+- son test V03 (mAP50 0,994 / mAP50-95 0,758) mesure donc de la memorisation, pas
+  une generalisation : il n'est pas comparable au 0,912 / 0,558 de `best.pt` ;
+- sur `val` (meme camera), les deux modeles sont a egalite : 0,892 / 0,488 contre
+  0,876 / 0,507 ;
+- la seule sonde non vue (5 images, 54 boites) donne 0,907 / 0,462 contre
+  0,811 / 0,451 : trop petite pour conclure.
+
+`models/best.pt` reste le modele de production et le dossier fourni reste hors
+depot (`.gitignore`, `/models-*/`). Detail et decision : `PROJECT_MAP.md` §1.10,
+D-17.
+
 ---
 
 ## 2. Installation (Windows, sans ecrire sur C:)

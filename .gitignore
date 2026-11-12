@@ -24,6 +24,8 @@ legacy/**/*.pt
 /*.zip
 # best.pt est versionne sous models/ ; ce doublon racine ne l'est pas
 /best.pt
+# Modeles externes fournis, evalues mais non adoptes (PROJECT_MAP 1.10, D-17)
+/models-*/
 # Fallback COCO telechargeable par Ultralytics
 /models/yolo11n.pt
 
