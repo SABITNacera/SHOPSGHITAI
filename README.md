@@ -157,21 +157,24 @@ le reglage) ; ne pas utiliser `dataset_v2` pour une revendication cross-video.
 
 ### 1.5 Modele externe evalue, non adopte (2026-11-12)
 
-Un second detecteur (`yolo11n_person_conf050.pt`, 50 epochs Colab, 1 classe
-`Person`) a ete fourni pour comparaison. Il **n'est pas integre** :
+Un second detecteur a ete fourni avec son **export complet** (dataset annote,
+`args.yaml`, `results.csv`, notebook). Il **n'est pas integre** :
 
-- ses 373 frames d'entrainement couvrent V01, V02 et V03 ; **154 des 197 images
-  de test V03** et 13 des 18 images de `val` sont dans son train ;
-- son test V03 (mAP50 0,994 / mAP50-95 0,758) mesure donc de la memorisation, pas
-  une generalisation : il n'est pas comparable au 0,912 / 0,558 de `best.pt` ;
-- sur `val` (meme camera), les deux modeles sont a egalite : 0,892 / 0,488 contre
-  0,876 / 0,507 ;
-- la seule sonde non vue (5 images, 54 boites) donne 0,907 / 0,462 contre
-  0,811 / 0,451 : trop petite pour conclure.
+- le fichier est octet pour octet le `best.pt` du run `yolo11n_T4_T44` (50 epochs,
+  meilleur epoch 47, AdamW), entraine sur **293 images annotees** couvrant V01, V02
+  et V03 ;
+- **127 des 197 images de test V03 (157 des 163 boites, 96 %) sont des frames de cet
+  export**, dont 95 dans son `train` : le 0,994 / 0,758 mesure de la memorisation ;
+- sur les 70 images non vues il ne reste que **6 boites positives** (64 negatifs) : le
+  nouveau modele y est meilleur (0,995 / 0,582 contre 0,648 / 0,312) mais l'echantillon
+  est trop petit pour conclure ;
+- son `val` interne (0,888 / 0,648) est adjacent a 100 % au train (meme sequence a
+  1 img/s, split aleatoire).
 
-`models/best.pt` reste le modele de production et le dossier fourni reste hors
-depot (`.gitignore`, `/models-*/`). Detail et decision : `PROJECT_MAP.md` §1.10,
-D-17.
+`models/best.pt` reste le modele de production et les dossiers fournis restent hors
+depot (`.gitignore`). Pour adopter ce modele, reentrainer les 293 images avec la regle
+du split par video (train 135, val 19, test 139) puis evaluer V03. Detail, audit et
+decision : `PROJECT_MAP.md` §1.10, D-17.
 
 ---
 
@@ -245,7 +248,7 @@ le run le plus recent ; pour en imposer un :
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
 
-Etat au 2026-11-07 : **88 tests, 0 echec**, Ruff 0 erreur.
+Etat au 2026-11-12 : **91 tests, 0 echec**, Ruff 0 erreur.
 
 ### 3.5 Datasets et evaluation de detection
 
@@ -265,6 +268,16 @@ Pour le split **par video** (protocole cross-video, §1.4), reconstruire puis ev
 
 Le convertisseur LabelMe reste disponible pour un futur export :
 `scripts/prepare_dataset.py --source <dossier_labelme> --out data\processed\yolo_person`.
+
+Un export d'entrainement externe se mesure contre le split par video :
+
+```powershell
+& '.\.venv\python.exe' scripts\audit_training_export.py --export '<export>\dataset' --upload-pool 'D:\Master2\dataset' --split data\processed\yolo_video_split --out runs\audit_training_export.json
+```
+
+L'audit enchaine export -> pool d'upload (meme radical, suffixe `_jpg.rf.<hash>`
+retire) puis pool -> split (SHA-256), et publie le recouvrement, les boites vues et
+l'adjacence `train`/`val` de l'export (§1.5).
 
 `dataset/`, `dataset_v2/`, `videos/` et `data/processed/` restent hors Git. Les
 resultats sont dans `runs/eval_dataset_v2/` et `runs/eval_video_split/` (non

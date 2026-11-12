@@ -26,6 +26,9 @@ legacy/**/*.pt
 /best.pt
 # Modeles externes fournis, evalues mais non adoptes (PROJECT_MAP 1.10, D-17)
 /models-*/
+# Exports externes d'entrainement (dataset annote, runs, videos) : binaires hors depot
+/Detection_retail_2027-*/
+/runs-*/
 # Fallback COCO telechargeable par Ultralytics
 /models/yolo11n.pt
 
