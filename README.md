@@ -197,6 +197,8 @@ l'entrainement n'est pas execute.
   verifie le split (135/19/139), copie le dataset en local, entraine avec les
   hyperparametres de D-18, compare les deux modeles sur les memes 139 images,
   ecrit `verdict.json` et sauvegarde les artefacts dans Drive.
+- Cout mesure : **151 s/epoch** sur CPU local (2 coeurs), soit ~2 h 05 pour
+  50 epochs ; ~4 min sur T4. Colab est la voie nominale.
 
 ---
 

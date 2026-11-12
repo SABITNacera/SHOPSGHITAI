@@ -581,6 +581,8 @@ La frontière de `val` est l'indice **78** (19 dernières frames V01) ; `train` 
 
 Prérequis : runtime **T4 GPU**, `MyDrive/PFEPFR/yolo_video_split_293/` extrait du zip, `models/best.pt` (5 505 626 octets) dans `MyDrive/PFEPFR/`. Le notebook échoue explicitement si le GPU manque, si les comptes de split diffèrent ou si `best.pt` est introuvable.
 
+**Coût mesuré.** Un entraînement de 2 epochs sur la machine locale (CPU i7-7500U, 2 cœurs, `cache='ram'`) prend **151 s par epoch** (validation incluse) : 50 epochs y coûteraient **≈ 2 h 05**, contre **≈ 4 min** sur T4. Colab est donc la voie nominale ; le CPU local ne sert qu'à vérifier que la boucle tourne (2 epochs : mAP50 0,438 / 0,177, valeur non interprétable).
+
 ```python
 # cellules 4 et 5 du notebook, résumées
 model = YOLO('yolo11n.pt')                       # poids COCO, comme le run T4_T44
