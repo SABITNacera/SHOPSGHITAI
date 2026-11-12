@@ -1,6 +1,6 @@
 # PROJECT_MAP — ShopSight AI
 
-> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6) ; re-split `dataset_v2` audité le 2026-11-07 (§1.8, D-15) ; split par vidéo reproductible et mesuré le 2026-11-07 (§1.9, D-16) ; modèle externe `yolo11n_person_conf050.pt` audité le 2026-11-12 avec son export d'entraînement et **non adopté** (§1.10, D-17).
+> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6) ; re-split `dataset_v2` audité le 2026-11-07 (§1.8, D-15) ; split par vidéo reproductible et mesuré le 2026-11-07 (§1.9, D-16) ; modèle externe `yolo11n_person_conf050.pt` audité le 2026-11-12 avec son export d'entraînement et **non adopté** (§1.10, D-17) ; split §1.9 dérivé de cet export construit et mesuré, 135/19/139 (§1.11, D-18).
 > **Date de référence système :** 2026-11-12 (Europe/Paris).
 > **Périmètre :** prototype de recherche mono-magasin, mono-caméra, traitement offline de vidéos CCTV.
 > **Règle :** toute déviation de ce document doit être approuvée explicitement (pas de feature creep).
@@ -539,6 +539,82 @@ Au total, **267 des 343 images (78 %) et 1 515 des 1 603 boîtes (94,5 %)** de n
 
 ---
 
+### 1.11 Split §1.9 dérivé de l'export, 293 images (2026-11-12) — construit et mesuré
+
+**Objet.** Rendre D-17 testable : réentraîner les **293 images annotées de l'export** (`dataset/`, §1.10) avec le protocole §1.9, pour que V03 soit réellement hors entraînement. Le split est construit ; **l'entraînement n'est pas exécuté**.
+
+**Préparation de l'export.** `scripts/build_export_split.py` (10 tests) enchaîne :
+
+1. renommage `V01_frame_000012_jpg.rf.<hash>.jpg` → `V01_000012.jpg` (nom d'origine) ;
+2. conversion des **2 046 polygones** en boîtes `cls cx cy w h` ;
+3. filtre de la classe 0 (`data.yaml` déclare `nc=1`, `Person`) : **7 objets classe 1 et 1 objet classe 2 écartés** ; `V02_000002` et `V03_000160` deviennent des **négatifs explicites** ;
+4. suppression des **24 doublons exacts** produits par la conversion (Ultralytics les retirait déjà, mais les comptait comme labels dupliqués) ;
+5. **redimensionnement 512×512 → 640×360** : Roboflow a **étiré** les JPEG (ni letterbox ni crop), donc le modèle fourni a appris une géométrie déformée ;
+6. écriture de `resplit.json` puis application de la règle §1.9 par `scripts/build_video_split.py`.
+
+```powershell
+& '.\.venv\python.exe' scripts\build_export_split.py --source dataset --staging data\processed\export_293 --out data\processed\yolo_video_split_293 --resize 640x360
+```
+
+| Split | Images | Labels non vides | Négatifs | Boîtes | Composition |
+|---|---:|---:|---:|---:|---|
+| train | 135 | 134 | 1 | 1 707 | V01 début (74) + V02 (61) |
+| val | 19 | 19 | 0 | 317 | V01, indices 78–98 |
+| test | 139 | 138 | 1 | 172 | V03 entier (1 img/s, indices 8–204) |
+| **Total** | **293** | **291** | **2** | **2 196** | 93 V01 + 61 V02 + 139 V03 |
+
+La frontière de `val` est l'indice **78** (19 dernières frames V01) ; `train` s'arrête à 72. Aucun index V01 n'est commun aux deux.
+
+**Baseline `best.pt` sur ce test (mêmes 139 images, mêmes labels) :**
+
+| Split | Images | Boîtes | P | R | mAP50 | mAP50-95 |
+|---|---:|---:|---:|---:|---:|---:|
+| val | 19 | 317 | 0,961 | 0,630 | 0,731 | 0,479 |
+| test | 139 | 172 | 0,946 | 0,855 | **0,911** | **0,594** |
+
+- Ces valeurs sont **proches du test §1.9** (0,912 / 0,558 sur 197 images) alors que le test 139 n'en reprend que 127 : le sous-ensemble est représentatif.
+- **Sans le retour à 640×360, `best.pt` tombe à 0,439 / 0,183** sur le même test : l'étirement 512×512 détruit la géométrie et rendrait toute comparaison fausse. C'est la raison du `--resize 640x360`.
+- Les 139 images de test sont **toutes disjointes** du nouveau `train` ; 127 figurent aussi dans le test de référence, 12 sont hors de notre split. Le nouveau `train` recoupe le `train` de référence (123/135) mais cela n'affecte pas le test V03.
+- Le `val` (19 frames, fin de V01) est disjoint du nouveau `train` : il sert au réglage, pas à la généralisation.
+
+**Procédure de réentraînement (non exécutée).** Archive prête : `data/processed/yolo_video_split_293.zip` (35,73 Mo, `data.yaml` à chemins relatifs).
+
+```python
+# Colab T4 : uploader yolo_video_split_293.zip et models/best.pt
+!pip -q install ultralytics==8.4.202
+!unzip -q yolo_video_split_293.zip -d /content
+
+from ultralytics import YOLO
+model = YOLO('yolo11n.pt')                       # poids COCO, comme le run T4_T44
+model.train(
+    data='/content/yolo_video_split_293/data.yaml',
+    epochs=50, imgsz=640, batch=16, device=0, workers=2,
+    optimizer='AdamW', lr0=0.002, lrf=0.01,      # hyperparamètres résolus de T4_T44
+    patience=20, seed=0, deterministic=True, close_mosaic=10,
+    project='/content/runs', name='yolo11n_export_video_split',
+)
+
+# comparaison : mêmes 139 images, mêmes labels
+for tag, weights in [
+    ('best_pt', '/content/best.pt'),
+    ('export_video_split', '/content/runs/yolo11n_export_video_split/weights/best.pt'),
+]:
+    m = YOLO(weights).val(data='/content/yolo_video_split_293/data.yaml',
+                          split='test', imgsz=640, device=0, workers=0)
+    print(tag, {k: round(float(v), 3) for k, v in m.results_dict.items()
+                if 'mAP' in k or 'precision' in k or 'recall' in k})
+```
+
+Évaluation locale d'un modèle téléchargé (CPU, ~30 s par split) :
+
+```powershell
+& '.\.venv\python.exe' -c "from ultralytics import YOLO; YOLO('best.pt').val(data='data/processed/yolo_video_split_293/data.yaml', split='test', imgsz=640, device='cpu')"
+```
+
+**Décision (D-18) :** le split ci-dessus est le seul jeu d'adoption. Le modèle réentraîné ne remplace `best.pt` que s'il dépasse **0,911 / 0,594** sur ces 139 images **et** ne régresse pas sur `val` (0,731 / 0,479). Sinon `best.pt` reste en production. Le réentraînement n'est pas exécuté : la procédure est fournie, pas le résultat.
+
+---
+
 ## 2. [SYSTEM_FLOW]
 
 ### 2.1 Flux de données (cible vérifiable)
@@ -1067,7 +1143,8 @@ Critères de sortie :
 | D-14 | **Dataset 3 vidéos adopté comme benchmark externe de détection (E6)** : V02 train, V01 val, V03 test, séparation par vidéo ; `dataset/` reste hors dépôt. Le pipeline produit et M3 restent `same_clip` ; `best.pt` n'est pas remplacé avant la soutenance sans gain net sur V03. | E6 fournit une preuve cross-vidéo sur le détecteur uniquement. Un ré-entraînement Colab reste possible (`yolo_person.zip`, 45,11 Mo) mais le train ne compte que 61 images ; il ne changerait pas la portée `same_clip` du produit. **Décrit le dataset LabelMe d'origine ; remplacé par D-15.** |
 | D-15 | **`dataset_v2` (2026-11-07) = split d'entraînement en distribution, pas un benchmark externe.** Re-split par blocs (`block = 10`, `gap = 2`, `seed = 238`), toutes les vidéos dans train/val/test ; V03 n'est plus un holdout. `best.pt` reste inchangé avant la soutenance ; un futur ré-entraînement cross-vidéo exige un split par vidéo (train V01+V02, test V03). | Les chiffres `dataset_v2` (val mAP50 0,836 ; test 0,861) sont en distribution mêlée et ne prouvent pas la généralisation. E6 (V03 isolé, mAP50 0,915) reste la référence cross-vidéo historique, conservée dans `data/processed/yolo_person/`. Le split par vidéo demandé est réalisé par D-16. |
 | D-16 | **Split par vidéo adopté le 2026-11-07 comme protocole de référence pour un futur réentraînement** : `train` = début de V01 + V02 (128 images), `val` = fin temporelle de V01 (18 images, indices 1027–1274), `test` = V03 entier (197 images, dont 64 négatifs). Générateur `scripts/build_video_split.py`, archive `yolo_video_split.zip` (51,39 Mo). `best.pt` reste inchangé avant la soutenance. | Permet une évaluation cross-vidéo honnête sans fuite V03. Le test actuel de `best.pt` donne mAP50 0,912 / mAP50-95 0,558, cohérent avec E6. Un réentraînement Colab est possible mais non planifié avant la soutenance. |
-| D-17 | **Modèle externe `yolo11n_person_conf050.pt` audité avec son export complet (2026-11-12) et non adopté** : le fichier est **octet pour octet** le `best.pt` du run `yolo11n_T4_T44`, entraîné sur 293 images annotées couvrant V01, V02 et V03. **127 des 197 images de test V03 (157 des 163 boîtes, 96 %) sont des frames de cet export**, dont 95 dans son `train`. `models/best.pt` reste le modèle de production ; les dossiers fournis restent hors dépôt (`.gitignore`). | Le 0,994 / 0,758 sur V03 mesure de la mémorisation. Sur les 70 images non vues (6 boîtes, 64 négatifs) le nouveau modèle est meilleur (0,995 / 0,582 contre 0,648 / 0,312), mais l'échantillon positif est trop petit et son `val` interne (0,888 / 0,648) est adjacent à 100 % au train. Voie d'adoption : réentraîner les 293 images avec la règle §1.9 (train 135, val 19, test 139). |
+| D-17 | **Modèle externe `yolo11n_person_conf050.pt` audité avec son export complet (2026-11-12) et non adopté** : le fichier est **octet pour octet** le `best.pt` du run `yolo11n_T4_T44`, entraîné sur 293 images annotées couvrant V01, V02 et V03. **127 des 197 images de test V03 (157 des 163 boîtes, 96 %) sont des frames de cet export**, dont 95 dans son `train`. `models/best.pt` reste le modèle de production ; les dossiers fournis restent hors dépôt (`.gitignore`). | Le 0,994 / 0,758 sur V03 mesure de la mémorisation. Sur les 70 images non vues (6 boîtes, 64 négatifs) le nouveau modèle est meilleur (0,995 / 0,582 contre 0,648 / 0,312), mais l'échantillon positif est trop petit et son `val` interne (0,888 / 0,648) est adjacent à 100 % au train. Voie d'adoption : réentraîner les 293 images avec la règle §1.9 (train 135, val 19, test 139), split construit et mesuré en §1.11. |
+| D-18 | **Protocole d'adoption du modèle externe (2026-11-12)** : le split §1.9 dérivé des 293 images de l'export (`data/processed/yolo_video_split_293`, 135/19/139, images ramenées à 640×360) est le seul jeu de comparaison. Le réentraînement reprend les hyperparamètres résolus de `yolo11n_T4_T44` (yolo11n COCO, 50 epochs, AdamW, `lr0 0,002`, `lrf 0,01`, `seed 0`, `close_mosaic 10`), et les deux modèles sont évalués sur **les mêmes 139 images et les mêmes labels**. | Seuil : mAP50 **> 0,911** et mAP50-95 **> 0,594** (baseline `best.pt` mesurée sur ce test, §1.11), sans régression sur `val` (19 images, 0,731 / 0,479). En dessous, `best.pt` reste en production. Aucun réentraînement n'est exécuté : la procédure est fournie, pas le résultat. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 
@@ -1080,6 +1157,7 @@ Critères de sortie :
 | 3 | **Dataset v2** utilisé par le notebook | Les métriques du notebook ne sont pas rattachables au zip v1 livré ; elles restent `same_clip` | Auteur |
 | 4 | **V02/V03 non exploitées par le pipeline produit** | Le produit reste mono-clip ; le benchmark détection V03 est séparé (§1.9) | Auteur |
 | 5 | **Pas de frames positives vierges pour le modèle fourni** | 127 des 197 images de test V03 sont dans son export d'entraînement ; les 70 restantes ne portent que 6 boîtes (§1.10, D-17) | Auteur |
+| 6 | **Réentraînement d'adoption non exécuté** | Le split 293 est prêt et la baseline fixée (0,911 / 0,594) ; il manque un run T4 de 50 epochs (§1.11, D-18) | Auteur |
 
 Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmètre legacy (D-06), planning (D-08), environnement (D-09), dataset mono-vidéo (D-10), périmètre `same_clip` (D-11), Anaconda (D-12), Git (D-13), benchmark externe de détection (D-14), re-split `dataset_v2` en distribution (D-15), split par vidéo (D-16), modèle externe non adopté (D-17), poids `best.pt` et zones duales (constatés le 2026-11-05).
 

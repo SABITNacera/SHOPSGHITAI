@@ -176,6 +176,24 @@ depot (`.gitignore`). Pour adopter ce modele, reentrainer les 293 images avec la
 du split par video (train 135, val 19, test 139) puis evaluer V03. Detail, audit et
 decision : `PROJECT_MAP.md` §1.10, D-17.
 
+### 1.6 Split 293 pret pour le reentrainement d'adoption (2026-11-12)
+
+Le split §1.9 applique aux 293 images de l'export est **construit et mesure** ;
+l'entrainement n'est pas execute.
+
+```powershell
+& '.\.venv\python.exe' scripts\build_export_split.py --source dataset --staging data\processed\export_293 --out data\processed\yolo_video_split_293 --resize 640x360
+```
+
+- train **135** / val **19** / test **139** ; 1 707 / 317 / 172 boites ; 2 negatifs.
+- La preparation renomme les images, convertit 2 046 polygones en boites, ecarte
+  8 objets de classes 1/2, supprime 24 doublons et **ramene les JPEG etires en
+  512x512 a 640x360** (sans cela `best.pt` tombe de 0,911 a 0,439).
+- Baseline a battre, `best.pt` sur les **memes 139 images** : **0,911 / 0,594**
+  (mAP50 / mAP50-95) ; `val` 0,731 / 0,479.
+- Archive Colab prete : `data/processed/yolo_video_split_293.zip` (35,73 Mo).
+  Procedure d'entrainement et de comparaison : `PROJECT_MAP.md` §1.11, D-18.
+
 ---
 
 ## 2. Installation (Windows, sans ecrire sur C:)
@@ -248,7 +266,7 @@ le run le plus recent ; pour en imposer un :
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
 
-Etat au 2026-11-12 : **91 tests, 0 echec**, Ruff 0 erreur.
+Etat au 2026-11-12 : **101 tests, 0 echec**, Ruff 0 erreur.
 
 ### 3.5 Datasets et evaluation de detection
 
@@ -278,6 +296,14 @@ Un export d'entrainement externe se mesure contre le split par video :
 L'audit enchaine export -> pool d'upload (meme radical, suffixe `_jpg.rf.<hash>`
 retire) puis pool -> split (SHA-256), et publie le recouvrement, les boites vues et
 l'adjacence `train`/`val` de l'export (§1.5).
+
+Le split d'adoption derive de cet export (135/19/139) se reconstruit en une commande,
+puis s'evalue avec la baseline `best.pt` :
+
+```powershell
+& '.\.venv\python.exe' scripts\build_export_split.py --source dataset --staging data\processed\export_293 --out data\processed\yolo_video_split_293 --resize 640x360
+& '.\.venv\python.exe' -c "from ultralytics import YOLO; YOLO('models/best.pt').val(data='data/processed/yolo_video_split_293/data.yaml', split='test', imgsz=640, device='cpu')"
+```
 
 `dataset/`, `dataset_v2/`, `videos/` et `data/processed/` restent hors Git. Les
 resultats sont dans `runs/eval_dataset_v2/` et `runs/eval_video_split/` (non
