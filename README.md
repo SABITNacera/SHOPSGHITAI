@@ -193,6 +193,10 @@ l'entrainement n'est pas execute.
   (mAP50 / mAP50-95) ; `val` 0,731 / 0,479.
 - Archive Colab prete : `data/processed/yolo_video_split_293.zip` (35,73 Mo).
   Procedure d'entrainement et de comparaison : `PROJECT_MAP.md` §1.11, D-18.
+- Attention au fichier envoye : le `best.pt` de reference est **`models/best.pt`**
+  (5 484 506 octets, SHA-256 `a097ec74…47d98b`). `yolo11n_person_conf050.pt`
+  (5 505 626 octets, `runs/yolo11n_T4_T44`) est le modele externe non adopte : le
+  notebook rejette toute baseline dont le SHA-256 differe.
 - Notebook pret a executer : `notebooks/train_export_video_split.ipynb` (T4). Il
   verifie le split (135/19/139), copie le dataset en local, entraine avec les
   hyperparametres de D-18, compare les deux modeles sur les memes 139 images,
@@ -272,7 +276,7 @@ le run le plus recent ; pour en imposer un :
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
 
-Etat au 2026-11-12 : **105 tests, 0 echec**, Ruff 0 erreur.
+Etat au 2026-11-12 : **106 tests, 0 echec**, Ruff 0 erreur.
 
 ### 3.5 Datasets et evaluation de detection
 

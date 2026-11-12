@@ -73,6 +73,20 @@ def test_notebook_valide_le_split_et_compare_les_deux_modeles(
     )
 
 
+def test_notebook_verifie_l_identite_du_modele_de_production(
+    notebook: dict[str, object],
+) -> None:
+    cells = _code_cells(notebook)
+    weights = next(cell for cell in cells if "PRODUCTION_SHA256" in cell)
+
+    assert "a097ec742a5babc58e0edc525f75dc62ec0b84dade77616a212adf8a0047d98b" in weights
+    assert "hashlib.sha256" in weights
+    assert "assert digest == PRODUCTION_SHA256" in weights
+    # le modele externe (5 505 626 octets) ne doit jamais servir de baseline
+    assert "5505626" not in "".join(cells)
+    assert "5 505 626" not in "".join("".join(c["source"]) for c in notebook["cells"])  # type: ignore[index]
+
+
 def test_notebook_sauvegarde_les_artefacts_dans_drive(
     notebook: dict[str, object],
 ) -> None:
