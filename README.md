@@ -298,7 +298,7 @@ le run le plus recent ; pour en imposer un :
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
 
-Etat au 2026-11-12 : **106 tests, 0 echec**, Ruff 0 erreur.
+Etat au 2026-11-13 : **106 tests, 0 echec**, Ruff 0 erreur.
 
 ### 3.5 Datasets et evaluation de detection
 
