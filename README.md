@@ -172,14 +172,14 @@ Un second detecteur a ete fourni avec son **export complet** (dataset annote,
   1 img/s, split aleatoire).
 
 `models/best.pt` reste le modele de production et les dossiers fournis restent hors
-depot (`.gitignore`). Pour adopter ce modele, reentrainer les 293 images avec la regle
-du split par video (train 135, val 19, test 139) puis evaluer V03. Detail, audit et
-decision : `PROJECT_MAP.md` §1.10, D-17.
+depot (`.gitignore`). Le reentrainement des 293 images avec la regle du split par
+video a ete execute le 2026-11-13 : il ne bat pas `best.pt` sur V03 et n'est pas
+adopte (§1.7). Detail, audit et decision : `PROJECT_MAP.md` §1.10, D-17.
 
 ### 1.6 Split 293 pret pour le reentrainement d'adoption (2026-11-12)
 
-Le split §1.9 applique aux 293 images de l'export est **construit et mesure** ;
-l'entrainement n'est pas execute.
+Le split §1.9 applique aux 293 images de l'export est **construit et mesure** ; le
+reentrainement a ete execute le 2026-11-13 et **n'est pas adopte** (§1.7).
 
 ```powershell
 & '.\.venv\python.exe' scripts\build_export_split.py --source dataset --staging data\processed\export_293 --out data\processed\yolo_video_split_293 --resize 640x360
@@ -202,7 +202,29 @@ l'entrainement n'est pas execute.
   hyperparametres de D-18, compare les deux modeles sur les memes 139 images,
   ecrit `verdict.json` et sauvegarde les artefacts dans Drive.
 - Cout mesure : **151 s/epoch** sur CPU local (2 coeurs), soit ~2 h 05 pour
-  50 epochs ; ~4 min sur T4. Colab est la voie nominale.
+  50 epochs ; **123 s** pour 48 epochs sur T4. Colab est la voie nominale.
+
+### 1.7 Reentrainement 293 execute, non adopte (2026-11-13)
+
+Run `yolo11n_export_video_split` sur T4, protocole D-18 : **48/50 epochs** (arret
+anticipe, meilleur epoch 28), 123 s. Evaluation sur **les memes 139 images** :
+
+| Modele | Split | P | R | mAP50 | mAP50-95 |
+|---|---|---:|---:|---:|---:|
+| `best.pt` | val | 0,961 | 0,630 | 0,731 | 0,479 |
+| nouveau | val | 0,896 | 0,669 | 0,803 | 0,540 |
+| `best.pt` | test V03 | 0,946 | 0,855 | **0,911** | **0,594** |
+| nouveau | test V03 | 0,902 | 0,799 | 0,852 | 0,372 |
+
+Le nouveau modele **progresse en `val`** (meme distribution que 74 des 135 images
+d'entrainement) mais **regresse sur V03** : mAP50 −0,059, surtout **mAP50-95 −37 %**.
+Il trouve encore les personnes mais localise mal : c'est un ecart de domaine, pas un
+sous-entrainement (arret anticipe a l'epoch 48, plateau depuis l'epoch 28).
+
+Conclusion : **`models/best.pt` reste en production**, les poids du run ne sont pas
+adoptes. Le 0,994 / 0,758 du modele externe est bien de la memorisation : la
+generalisation honnete du meme export est **0,852 / 0,372** (§1.6). Detail, artefacts
+et SHA-256 : `PROJECT_MAP.md` §1.12, D-19.
 
 ---
 

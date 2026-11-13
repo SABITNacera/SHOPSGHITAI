@@ -1,7 +1,7 @@
 # PROJECT_MAP — ShopSight AI
 
-> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6) ; re-split `dataset_v2` audité le 2026-11-07 (§1.8, D-15) ; split par vidéo reproductible et mesuré le 2026-11-07 (§1.9, D-16) ; modèle externe `yolo11n_person_conf050.pt` audité le 2026-11-12 avec son export d'entraînement et **non adopté** (§1.10, D-17) ; split §1.9 dérivé de cet export construit et mesuré, 135/19/139 (§1.11, D-18).
-> **Date de référence système :** 2026-11-12 (Europe/Paris).
+> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6) ; re-split `dataset_v2` audité le 2026-11-07 (§1.8, D-15) ; split par vidéo reproductible et mesuré le 2026-11-07 (§1.9, D-16) ; modèle externe `yolo11n_person_conf050.pt` audité le 2026-11-12 avec son export d'entraînement et **non adopté** (§1.10, D-17) ; split §1.9 dérivé de cet export construit et mesuré, 135/19/139 (§1.11, D-18) ; réentraînement de ce split exécuté le 2026-11-13 sur T4 et **non adopté** (§1.12, D-19).
+> **Date de référence système :** 2026-11-13 (Europe/Paris).
 > **Périmètre :** prototype de recherche mono-magasin, mono-caméra, traitement offline de vidéos CCTV.
 > **Règle :** toute déviation de ce document doit être approuvée explicitement (pas de feature creep).
 >
@@ -201,7 +201,7 @@ Les chiffres de validation sont donc **en distribution (même clip)** et ne doiv
 
 **Ce qu'il faut pour aller plus loin :** le `data.yaml` du **v2** réellement utilisé (les poids `best.pt` sont désormais disponibles). Le dataset livré reste le **v1** ; les métriques du notebook ne sont donc pas reproductibles à partir du zip fourni.
 
-**Apport du dataset 3 vidéos (2026-11-06) :** E6 (§1.7) fournit un **benchmark de détection cross-vidéo** sur V03 (mAP50 0,915). Il ne mesure que le détecteur, pas le tracking ni M3 ; le pipeline produit reste donc `same_clip` (D-11, D-14). **Le re-split `dataset_v2` (2026-11-07) ne conserve pas ce holdout :** V03 est dans son train, donc ses métriques sont en distribution mêlée (§1.8, D-15). Un split **par vidéo** a été reconstruit pour un futur réentraînement, avec V03 entièrement en test (§1.9, D-16) ; `best.pt` n'est pas réentraîné avant la soutenance.
+**Apport du dataset 3 vidéos (2026-11-06) :** E6 (§1.7) fournit un **benchmark de détection cross-vidéo** sur V03 (mAP50 0,915). Il ne mesure que le détecteur, pas le tracking ni M3 ; le pipeline produit reste donc `same_clip` (D-11, D-14). **Le re-split `dataset_v2` (2026-11-07) ne conserve pas ce holdout :** V03 est dans son train, donc ses métriques sont en distribution mêlée (§1.8, D-15). Un split **par vidéo** a été reconstruit pour un futur réentraînement, avec V03 entièrement en test (§1.9, D-16) ; ce réentraînement a été exécuté le 2026-11-13 et **n'atteint pas** `best.pt` sur V03 (§1.12, D-19), donc `best.pt` reste en production.
 
 ---
 
@@ -541,7 +541,7 @@ Au total, **267 des 343 images (78 %) et 1 515 des 1 603 boîtes (94,5 %)** de n
 
 ### 1.11 Split §1.9 dérivé de l'export, 293 images (2026-11-12) — construit et mesuré
 
-**Objet.** Rendre D-17 testable : réentraîner les **293 images annotées de l'export** (`dataset/`, §1.10) avec le protocole §1.9, pour que V03 soit réellement hors entraînement. Le split est construit ; **l'entraînement n'est pas exécuté**.
+**Objet.** Rendre D-17 testable : réentraîner les **293 images annotées de l'export** (`dataset/`, §1.10) avec le protocole §1.9, pour que V03 soit réellement hors entraînement. Le split est construit ; **le réentraînement a été exécuté le 2026-11-13 et rejeté (§1.12, D-19)**.
 
 **Préparation de l'export.** `scripts/build_export_split.py` (10 tests) enchaîne :
 
@@ -581,7 +581,7 @@ La frontière de `val` est l'indice **78** (19 dernières frames V01) ; `train` 
 
 Prérequis : runtime **T4 GPU**, `MyDrive/PFEPFR/yolo_video_split_293/` extrait du zip, **le `best.pt` de production** (`models/best.pt`, 5 484 506 octets, SHA-256 `a097ec742a5babc58e0edc525f75dc62ec0b84dade77616a212adf8a0047d98b`) dans `MyDrive/PFEPFR/`. Le notebook échoue explicitement si le GPU manque, si les comptes de split diffèrent, si `best.pt` est introuvable **ou si son SHA-256 n'est pas celui du modèle de production** — c'est ce qui empêche de confondre la baseline avec `yolo11n_person_conf050.pt` (5 505 626 octets, `runs/yolo11n_T4_T44`).
 
-**Coût mesuré.** Un entraînement de 2 epochs sur la machine locale (CPU i7-7500U, 2 cœurs, `cache='ram'`) prend **151 s par epoch** (validation incluse) : 50 epochs y coûteraient **≈ 2 h 05**, contre **≈ 4 min** sur T4. Colab est donc la voie nominale ; le CPU local ne sert qu'à vérifier que la boucle tourne (2 epochs : mAP50 0,438 / 0,177, valeur non interprétable).
+**Coût mesuré.** Un entraînement de 2 epochs sur la machine locale (CPU i7-7500U, 2 cœurs, `cache='ram'`) prend **151 s par epoch** (validation incluse) : 50 epochs y coûteraient **≈ 2 h 05**. Sur T4, le run réel du 2026-11-13 a pris **123 s** pour 48 epochs (§1.12). Colab est donc la voie nominale ; le CPU local ne sert qu'à vérifier que la boucle tourne (2 epochs : mAP50 0,438 / 0,177, valeur non interprétable).
 
 ```python
 # cellules 4 et 5 du notebook, résumées
@@ -609,7 +609,33 @@ Sorties attendues dans `MyDrive/PFEPFR/runs_export_video_split/` : `best.pt`, `l
 & '.\.venv\python.exe' -c "from ultralytics import YOLO; YOLO('best.pt').val(data='data/processed/yolo_video_split_293/data.yaml', split='test', imgsz=640, device='cpu')"
 ```
 
-**Décision (D-18) :** le split ci-dessus est le seul jeu d'adoption. Le modèle réentraîné ne remplace `best.pt` que s'il dépasse **0,911 / 0,594** sur ces 139 images **et** ne régresse pas sur `val` (0,731 / 0,479). Sinon `best.pt` reste en production. Le réentraînement n'est pas exécuté : la procédure est fournie, pas le résultat.
+**Décision (D-18) :** le split ci-dessus est le seul jeu d'adoption. Le modèle réentraîné ne remplace `best.pt` que s'il dépasse **0,911 / 0,594** sur ces 139 images **et** ne régresse pas sur `val` (0,731 / 0,479). Sinon `best.pt` reste en production. Le run exécuté le 2026-11-13 échoue sur ce test et est rejeté : résultat mesuré en §1.12.
+
+### 1.12 Réentraînement du split 293 exécuté (2026-11-13) — non adopté
+
+**Run.** `yolo11n_export_video_split` sur Colab T4, protocole D-18. `args.yaml` confirme les hyperparamètres : `yolo11n.pt` COCO, `epochs 50`, `batch 16`, `imgsz 640`, `AdamW`, `lr0 0,002`, `lrf 0,01`, `seed 0`, `deterministic true`, `close_mosaic 10`, `amp true`. Le run s'arrête à **48/50 epochs** par `patience 20`, **meilleur epoch 28** ; durée **123 s**. L'arrêt anticipé exclut un sous-entraînement : la boucle a convergé puis plafonné.
+
+**Résultat (mêmes 139 images, mêmes labels, split disjoint du train) :**
+
+| Modèle | Split | Images | Boîtes | P | R | mAP50 | mAP50-95 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `best.pt` (production) | val | 19 | 317 | 0,961 | 0,630 | **0,731** | **0,479** |
+| `export_video_split` | val | 19 | 317 | 0,896 | 0,669 | 0,803 | 0,540 |
+| `best.pt` (production) | test | 139 | 172 | 0,946 | 0,855 | **0,911** | **0,594** |
+| `export_video_split` | test | 139 | 172 | 0,902 | 0,799 | 0,852 | 0,372 |
+
+**Lecture.**
+
+- Sur `val` (fin de V01, même distribution que 74 des 135 images d'entraînement), le nouveau modèle **progresse** : +0,072 mAP50, +0,061 mAP50-95. C'est attendu : il voit cette caméra à l'entraînement.
+- Sur `test` V03, il **régresse** : −0,059 mAP50 (−6,5 %) et surtout **−0,222 mAP50-95 (−37 %)**. La précision et le rappel baissent aussi (−0,045 / −0,055).
+- L'écart entre les deux colonnes est le point clé : le modèle **trouve** encore les personnes sur V03 (mAP50 0,852) mais **localise mal** (mAP50-95 0,372). C'est un décalage de domaine (caméra, lumière, échelle) que 135 images d'une autre scène ne corrigent pas, pas un sous-entraînement — l'arrêt anticipé à l'epoch 48 et le plateau de `val` depuis l'epoch 28 le confirment.
+- `best.pt` dispose de plus d'images d'entraînement (dataset v1, provenance non versionnée, §1.7) : le nouveau run n'en a que **135**, et son `val` meilleur (0,804 / 0,541) ne se transfère pas à V03.
+- **Le score du modèle externe est maintenant expliqué** : ses 0,994 / 0,758 sur V03 venaient de la mémorisation (§1.10, D-17) ; la généralisation honnête du **même export**, mesurée ici sans recouvrement, est **0,852 / 0,372**, très en dessous de `best.pt`.
+- **Reproductibilité** : le `best.pt` réévalué dans le notebook donne 0,9108 / 0,5939, identique à la mesure locale (0,910825 / 0,593919) ; la comparaison porte donc bien sur le même fichier et le même jeu.
+
+**Décision (D-19) : `best.pt` reste le modèle de production.** Le run ne dépasse aucun des deux seuils de test (0,911 / 0,594). Ses poids ne sont **pas** adoptés ; le pipeline produit reste `same_clip` (D-11). Aucune nouvelle tentative n'est planifiée : pour battre `best.pt` il faudrait plus d'images annotées de V03 ou un réglage de domaine, pas un autre run sur les 135 mêmes images.
+
+**Artefacts** (hors dépôt, `runs/` ignoré) : `runs/train_export_video_split_293/` contient `results.csv`, `results.png`, `args.yaml`, `verdict.json` et `audit.json` (compteurs, meilleur epoch, SHA-256 des fichiers). `args.yaml` : `879c60cf…cae02f` ; `results.csv` : `f6d70ffa…596e35` ; `verdict.json` : `c2e8a34b…f56534`.
 
 ---
 
@@ -1143,6 +1169,7 @@ Critères de sortie :
 | D-16 | **Split par vidéo adopté le 2026-11-07 comme protocole de référence pour un futur réentraînement** : `train` = début de V01 + V02 (128 images), `val` = fin temporelle de V01 (18 images, indices 1027–1274), `test` = V03 entier (197 images, dont 64 négatifs). Générateur `scripts/build_video_split.py`, archive `yolo_video_split.zip` (51,39 Mo). `best.pt` reste inchangé avant la soutenance. | Permet une évaluation cross-vidéo honnête sans fuite V03. Le test actuel de `best.pt` donne mAP50 0,912 / mAP50-95 0,558, cohérent avec E6. Un réentraînement Colab est possible mais non planifié avant la soutenance. |
 | D-17 | **Modèle externe `yolo11n_person_conf050.pt` audité avec son export complet (2026-11-12) et non adopté** : le fichier est **octet pour octet** le `best.pt` du run `yolo11n_T4_T44`, entraîné sur 293 images annotées couvrant V01, V02 et V03. **127 des 197 images de test V03 (157 des 163 boîtes, 96 %) sont des frames de cet export**, dont 95 dans son `train`. `models/best.pt` reste le modèle de production ; les dossiers fournis restent hors dépôt (`.gitignore`). | Le 0,994 / 0,758 sur V03 mesure de la mémorisation. Sur les 70 images non vues (6 boîtes, 64 négatifs) le nouveau modèle est meilleur (0,995 / 0,582 contre 0,648 / 0,312), mais l'échantillon positif est trop petit et son `val` interne (0,888 / 0,648) est adjacent à 100 % au train. Voie d'adoption : réentraîner les 293 images avec la règle §1.9 (train 135, val 19, test 139), split construit et mesuré en §1.11. |
 | D-18 | **Protocole d'adoption du modèle externe (2026-11-12)** : le split §1.9 dérivé des 293 images de l'export (`data/processed/yolo_video_split_293`, 135/19/139, images ramenées à 640×360) est le seul jeu de comparaison. Le réentraînement reprend les hyperparamètres résolus de `yolo11n_T4_T44` (yolo11n COCO, 50 epochs, AdamW, `lr0 0,002`, `lrf 0,01`, `seed 0`, `close_mosaic 10`), et les deux modèles sont évalués sur **les mêmes 139 images et les mêmes labels**. | Seuil : mAP50 **> 0,911** et mAP50-95 **> 0,594** (baseline `best.pt` mesurée sur ce test, §1.11), sans régression sur `val` (19 images, 0,731 / 0,479). En dessous, `best.pt` reste en production. Aucun réentraînement n'est exécuté : la procédure est fournie, pas le résultat. |
+| D-19 | **Réentraînement du split 293 exécuté le 2026-11-13 sur T4 et non adopté** : 48/50 epochs (arrêt anticipé, meilleur epoch 28, 123 s). Sur `val` le nouveau modèle progresse (0,803 / 0,540 contre 0,731 / 0,479), mais sur `test` V03 il régresse à **0,852 / 0,372** contre **0,911 / 0,594** pour `best.pt`. `models/best.pt` reste le modèle de production ; les poids du run ne sont pas adoptés. | Le seuil de D-18 n'est atteint sur aucune des deux métriques de test, l'écart principal étant la localisation (mAP50-95 −37 %) : décalage de domaine V03 que 135 images de V01/V02 ne couvrent pas. Le run explique aussi le 0,994 / 0,758 du modèle externe : c'était de la mémorisation. Détail et artefacts : §1.12. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 
@@ -1155,7 +1182,7 @@ Critères de sortie :
 | 3 | **Dataset v2** utilisé par le notebook | Les métriques du notebook ne sont pas rattachables au zip v1 livré ; elles restent `same_clip` | Auteur |
 | 4 | **V02/V03 non exploitées par le pipeline produit** | Le produit reste mono-clip ; le benchmark détection V03 est séparé (§1.9) | Auteur |
 | 5 | **Pas de frames positives vierges pour le modèle fourni** | 127 des 197 images de test V03 sont dans son export d'entraînement ; les 70 restantes ne portent que 6 boîtes (§1.10, D-17) | Auteur |
-| 6 | **Réentraînement d'adoption non exécuté** | Le split 293 est prêt et la baseline fixée (0,911 / 0,594) ; il manque un run T4 de 50 epochs (§1.11, D-18) | Auteur |
+| 6 | **Écart de domaine V03 confirmé par le réentraînement** | Le modèle réentraîné sur 135 images fait 0,852 / 0,372 sur V03 contre 0,911 / 0,594 pour `best.pt` (§1.12, D-19) ; toute amélioration exigerait des annotations V03, hors périmètre | Auteur |
 
 Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmètre legacy (D-06), planning (D-08), environnement (D-09), dataset mono-vidéo (D-10), périmètre `same_clip` (D-11), Anaconda (D-12), Git (D-13), benchmark externe de détection (D-14), re-split `dataset_v2` en distribution (D-15), split par vidéo (D-16), modèle externe non adopté (D-17), poids `best.pt` et zones duales (constatés le 2026-11-05).
 
