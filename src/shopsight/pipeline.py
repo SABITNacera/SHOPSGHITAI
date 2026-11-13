@@ -33,7 +33,12 @@ from shopsight.config import PipelineConfig
 from shopsight.fusion import fuse
 from shopsight.heatmap import HeatmapAccumulator
 from shopsight.logging_setup import LogHandle, configure_logging
-from shopsight.perception import Detection, PersonDetector
+from shopsight.perception import (
+    Detection,
+    PersonDetector,
+    resolve_tracker_path,
+    tracker_fingerprint,
+)
 from shopsight.spatial import (
     assign_zones,
     build_segments,
@@ -183,10 +188,22 @@ def run(
         )
 
         detector = PersonDetector(cfg.detector, logger=log)
+        fps_effective = video.fps / cfg.sample_stride
+        tracker_path = resolve_tracker_path(cfg.detector.tracker)
+        if not tracker_path.is_file():
+            raise FileNotFoundError(f"configuration tracker introuvable : {tracker_path}")
+        tracker_block = tracker_fingerprint(
+            cfg.detector.tracker,
+            fps_effective=fps_effective,
+        ).to_dict()
+        tracker_block["metrics_status"] = "PENDING"
+        tracker_block["metrics_pending_reason"] = (
+            "aucune verite terrain MOT annotee : utiliser scripts/evaluate_tracking.py "
+            "quand elle existe ; aucun score n'est invente sans annotation"
+        )
         detector.load()
         stage_inputs_s = time.perf_counter() - stage_start
 
-        fps_effective = video.fps / cfg.sample_stride
         heatmap = HeatmapAccumulator(video.width, video.height)
 
         zone_canvas: np.ndarray | None = None
@@ -413,6 +430,7 @@ def run(
                 "layers": list(LAYERS),
             },
             "model": {"path": detector.model_path},
+            "tracking": tracker_block,
             "config": cfg.model_dump(),
             "config_sha256": hash_json(cfg.model_dump()),
             "processing": {

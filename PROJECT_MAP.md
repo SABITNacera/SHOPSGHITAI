@@ -1,6 +1,6 @@
 # PROJECT_MAP — ShopSight AI
 
-> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6) ; re-split `dataset_v2` audité le 2026-11-07 (§1.8, D-15) ; split par vidéo reproductible et mesuré le 2026-11-07 (§1.9, D-16) ; modèle externe `yolo11n_person_conf050.pt` audité le 2026-11-12 avec son export d'entraînement et **non adopté** (§1.10, D-17) ; split §1.9 dérivé de cet export construit et mesuré, 135/19/139 (§1.11, D-18) ; réentraînement de ce split exécuté le 2026-11-13 sur T4 et **non adopté** (§1.12, D-19).
+> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6) ; re-split `dataset_v2` audité le 2026-11-07 (§1.8, D-15) ; split par vidéo reproductible et mesuré le 2026-11-07 (§1.9, D-16) ; modèle externe `yolo11n_person_conf050.pt` audité le 2026-11-12 avec son export d'entraînement et **non adopté** (§1.10, D-17) ; split §1.9 dérivé de cet export construit et mesuré, 135/19/139 (§1.11, D-18) ; réentraînement de ce split exécuté le 2026-11-13 sur T4 et **non adopté** (§1.12, D-19) ; **MS2 validé par l'auteur le 2026-11-13** ; **MS3 livré le 2026-11-13** (tracker épinglé et hashé dans le manifeste, métriques MOT outillées, reproductibilité ±1 % atteinte), sa porte IDF1/MOTA/IDSW restant **`PENDING`** faute de vérité terrain MOT (§1.13, D-20).
 > **Date de référence système :** 2026-11-13 (Europe/Paris).
 > **Périmètre :** prototype de recherche mono-magasin, mono-caméra, traitement offline de vidéos CCTV.
 > **Règle :** toute déviation de ce document doit être approuvée explicitement (pas de feature creep).
@@ -637,6 +637,42 @@ Sorties attendues dans `MyDrive/PFEPFR/runs_export_video_split/` : `best.pt`, `l
 
 **Artefacts** (hors dépôt, `runs/` ignoré) : `runs/train_export_video_split_293/` contient `results.csv`, `results.png`, `args.yaml`, `verdict.json` et `audit.json` (compteurs, meilleur epoch, SHA-256 des fichiers). `args.yaml` : `879c60cf…cae02f` ; `results.csv` : `f6d70ffa…596e35` ; `verdict.json` : `c2e8a34b…f56534`.
 
+### 1.13 MS3 — tracking ByteTrack épinglé, instrumenté et évaluable (2026-11-13)
+
+**Objet.** MS2 est validé par l'auteur. MS3 demande des tracks stables, les paramètres du tracker dans le manifeste, des métriques MOT et une reproductibilité à ±1 %. Le code de tracking existait déjà (wrapper Ultralytics) ; cette étape le rend **auditable** et fournit l'outillage de mesure, sans inventer les scores qui exigent une vérité terrain absente.
+
+**Livré.**
+
+- `src/shopsight/perception/` remplace `perception.py` : `detector.py` (wrapper YOLO11 + ByteTrack, contrat public inchangé), `tracker.py` (parseur YAML plat, validation des sept clés ByteTrack, SHA-256, conversion du buffer en secondes) et `__init__.py` (ré-export). Le chemin `perception/tracker.py` demandé par la feuille de route est donc respecté ; `from shopsight.perception import Detection, PersonDetector` continue de fonctionner.
+- `config/bytetrack.yaml` reste la configuration épinglée : `track_high_thresh 0,35`, `track_low_thresh 0,10`, `new_track_thresh 0,45`, `track_buffer 26`, `match_thresh 0,80`, `fuse_score true`. SHA-256 : `f1b0c21c98e9f6071859111671d2f4792ebf351eb075e36049e831de7e857197`. À 13,09 fps, `track_buffer` vaut **1,986 s** (et non les 6,9 s du legacy, §1.5).
+- Le manifeste contient désormais un bloc `tracking` : chemin, SHA-256, type, paramètres résolus, `track_buffer_frames`, `track_buffer_s` calculé avec le FPS **effectif** (après `sample_stride`), point de pied (`bottom_center`), portée `same_clip`, et `metrics_status = "PENDING"` avec sa raison. Le détecteur résout le tracker sur la racine du dépôt, donc le fichier hashé est exactement celui chargé.
+- `src/shopsight/tracking_metrics.py` implémente CLEAR-MOT et IDF1 **purs** : appariement hongrois par IoU, MOTA, MOTP (IoU moyen), IDSW, IDSW %, IDF1/IDP/IDR, fragmentation et compteurs. Les entrées vides ou non annotées donnent `None`, jamais zéro. **HOTA est explicitement `PENDING`** (non implémenté, hors porte MS3) plutôt que approximé.
+- `scripts/evaluate_tracking.py` mesure un run contre un `gt.txt` MOTChallenge, ou écrit un rapport `PENDING` sans aucun chiffre si la GT manque (code de sortie 2). Le mode `--repro A B` compare les compteurs de deux runs à ±1 %. 38 tests ajoutés (144 au total), Ruff propre.
+
+**Reproductibilité (porte ±1 %) — atteinte.** Deux paires indépendantes, rapport généré par l'outil :
+
+| Paire | Frames | `n_tracks` | `n_observations` | Segments F/C | Engagés / décidés | Écart max |
+|---|---:|---:|---:|---:|---:|---:|
+| `runs/ms3_repro/…82f260` / `…b2d7d0` (préfixe V01) | 120 | 19 / 19 | 1 497 / 1 497 | 23 / 23 | 2 / 32 | **0,0 %** |
+| E3 `…171ff1` / `…974a7f` (clip complet) | 1 283 | 97 / 97 | 14 586 / 14 586 | 254 / 254 | 68 / 196 | **0,0 %** |
+
+Les deux comparaisons retournent `PASS` ; le taux d'engagement est identique (0,0625 sur le préfixe, 0,3469 sur le clip complet). Ceci vérifie la porte « mêmes compteurs à ±1 % », pas la justesse du tracking.
+
+**Porte métrique — `PENDING`, pas inventée.** Aucune vérité terrain MOT n'existe : les annotations disponibles sont des boîtes de détection à environ 1 image/s, **sans identités**. IDF1, MOTA et IDSW ne peuvent donc pas être calculés. Le manifeste et l'outil le déclarent explicitement : `runs/tracking_eval/tracking_metrics.json` (hors dépôt) porte `status = "PENDING"`, `metrics = null`, `gate_reached = false` et le code de sortie 2. Aucun chiffre de performance n'est publié.
+
+Spécification d'annotation nécessaire pour clore la porte :
+
+- format **MOTChallenge** `gt.txt`, colonnes `frame,id,bb_left,bb_top,bb_width,bb_height,conf,class,visibility`, séparateur virgule ou espace ;
+- frame **1-based** (l'outil applique `--gt-frame-offset 1` vers l'index 0 de `tracks.parquet`) ;
+- une identité **stable et unique** par personne, une ligne par personne et par frame, sans saut ;
+- régions à ignorer : `id = -1` ou `conf = 0` ; `class = 0` uniquement ;
+- durée minimale **5 minutes continues** (environ 3 000 frames à 13,09 fps), au moins **2 personnes simultanées** ;
+- chemin attendu `annotations/gt.txt` ou `<dossier>/gt/gt.txt`.
+
+Une fois la GT fournie, la même commande calcule IDF1/MOTA/IDSW/Frag et applique les seuils **IDF1 ≥ 0,65**, **MOTA ≥ 0,60**, **IDSW ≤ 15 %** des identités GT. Tant que la GT manque, MS3 reste livré côté outillage et **PENDING** côté métrique.
+
+**Décision (D-20) :** le tracking est évalué uniquement contre une GT MOT explicite ; sans elle, aucun score n'est produit. La reproductibilité ±1 % est vérifiée sur les compteurs, les paramètres du tracker sont hashés dans chaque manifeste, et HOTA reste `PENDING` (non requis par la porte).
+
 ---
 
 ## 2. [SYSTEM_FLOW]
@@ -732,6 +768,7 @@ PFE_STRARTUP_RETAIL2027/
 ├─ runs/<run_id>/                 # artefacts generes (non versionnes)
 ├─ scripts/
 │  ├─ evaluate.py                 # E1-E5 (coherence, ablation, comparaison)
+│  ├─ evaluate_tracking.py        # MS3 : CLEAR-MOT/IDF1, PENDING sans GT, repro ±1 %
 │  ├─ prepare_dataset.py          # LabelMe -> YOLO
 │  └─ build_video_split.py        # split par video (train V01+V02 / val V01 / test V03)
 ├─ src/shopsight/
@@ -745,7 +782,11 @@ PFE_STRARTUP_RETAIL2027/
 │  ├─ spatial.py                  # observations, segments, metriques, transitions, evidences
 │  ├─ heatmap.py                  # accumulateur de points de pied + rendu
 │  ├─ fusion.py                   # M3 : score pondere + Dempster-Shafer
-│  ├─ perception.py               # YOLO11 + ByteTrack, Detection, resolution des poids
+│  ├─ perception/
+│  │  ├─ __init__.py               # contrat public : Detection, PersonDetector
+│  │  ├─ detector.py               # YOLO11 + ByteTrack, resolution des poids
+│  │  └─ tracker.py                # config ByteTrack, validation, SHA-256
+│  ├─ tracking_metrics.py          # CLEAR-MOT + IDF1 (sans GT = PENDING)
 │  ├─ pipeline.py                 # orchestration bout en bout + manifeste
 │  ├─ cli.py                      # run, validate-zones, bench-logging
 │  └─ dashboard/app.py            # Streamlit, 5 onglets, lecture seule
@@ -760,6 +801,9 @@ PFE_STRARTUP_RETAIL2027/
    ├─ test_artifacts.py
    ├─ test_logging_setup.py
    ├─ test_perception.py
+   ├─ test_tracker_config.py       # config ByteTrack epinglee
+   ├─ test_tracking_metrics.py     # CLEAR-MOT/IDF1 sur cas synthetiques
+   ├─ test_evaluate_tracking.py    # PENDING, mesure, reproductibilite
    └─ test_pipeline.py            # integration avec detecteur simule
 ```
 
@@ -1005,15 +1049,17 @@ Critères de sortie (conditionnels à la disponibilité des annotations) :
 ### MS3 — Tracking ByteTrack
 **Objectif :** produire des tracks stables et évalués.
 
-Livrables :
-- `perception/tracker.py`, configuration ByteTrack épinglée.
-- Ground truth MOT sur la vidéo désignée.
-- Rapport HOTA/MOTA/IDF1/IDSW/Frag.
+**État au 2026-11-13 : livré côté outillage, porte métrique `PENDING`.** Détail et spécification d'annotation : §1.13, décision D-20.
 
-Critères de sortie :
-- `IDF1 ≥ 0.65`, `MOTA ≥ 0.60`, `IDSW ≤ 15 %` du nombre d'identités GT (cibles indicatives, à ajuster après baseline).
-- Paramètres tracker consignés dans le manifeste.
-- Reproductibilité : deux runs sur la même vidéo donnent les mêmes compteurs à ±1 %.
+| Livrable / critère | État | Preuve |
+|---|---|---|
+| `perception/tracker.py`, configuration ByteTrack épinglée | **fait** | `src/shopsight/perception/tracker.py` ; `config/bytetrack.yaml`, SHA-256 `f1b0c21c…857197` |
+| Paramètres tracker consignés dans le manifeste | **fait** | bloc `tracking` : hash, paramètres résolus, `track_buffer_s` au FPS effectif |
+| Reproductibilité : mêmes compteurs à ±1 % | **fait** | deux paires, écart max **0,0 %**, verdict `PASS` |
+| Rapport MOTA/IDF1/IDSW/Frag | **outillé, `PENDING`** | `scripts/evaluate_tracking.py` ; aucun chiffre émis sans GT |
+| Ground truth MOT | **`PENDING`** | spécification MOTChallenge complète en §1.13 |
+| HOTA | **`PENDING`** | non implémenté ; hors porte MS3, jamais approximé |
+| `IDF1 ≥ 0,65`, `MOTA ≥ 0,60`, `IDSW ≤ 15 %` des identités GT | **`PENDING`** | aucune identité GT disponible ; les boîtes de détection seules ne suffisent pas |
 
 ### MS4 — Indicateurs spatiaux
 **Objectif :** extraire dwell, revisites, flux, footfall et heatmap avec une sémantique vérifiée.
@@ -1092,7 +1138,15 @@ Critères de sortie :
 
 ## 5. [ORPHANS & PENDING]
 
-**Aucun élément ouvert dans le périmètre du sprint.** Chaque ancien `PENDING`/`ORPHAN` est clos par une décision, une mesure ou un renvoi explicite vers les dépendances externes (§7.3). Le registre de clôture est conservé en **annexe A** pour la traçabilité ; les risques résiduels restent en §8.
+**Périmètre du sprint : aucun élément ouvert.** Chaque ancien `PENDING`/`ORPHAN` est clos par une décision, une mesure ou un renvoi explicite vers les dépendances externes (§7.3). Le registre de clôture est conservé en **annexe A** pour la traçabilité ; les risques résiduels restent en §8.
+
+**Hors sprint — MS3 : un `PENDING` documenté, non contournable sans annotation.** Il ne bloque ni la démonstration ni les livrables déjà mesurés, mais il interdit toute revendication de qualité de tracking.
+
+| Élément | Statut | Condition de clôture |
+|---|---|---|
+| IDF1, MOTA, IDSW, Frag du tracking | **`PENDING`** | Fournir une GT MOTChallenge complète sur le clip (5 min / ~3 000 frames, ≥ 2 personnes simultanées, identités stables) puis lancer `scripts/evaluate_tracking.py --gt <gt.txt> --pred <run>` ; seuils `IDF1 ≥ 0,65`, `MOTA ≥ 0,60`, `IDSW ≤ 15 %` (§1.13, D-20). |
+| HOTA | **`PENDING`** | Implémenter et tester HOTA, ou maintenir son absence explicite ; non requis par la porte MS3. |
+| Reproductibilité du tracking | **clos** | Deux paires de runs, écart max **0,0 %** sur les compteurs, verdict `PASS` (§1.13). |
 
 ---
 
@@ -1170,6 +1224,7 @@ Critères de sortie :
 | D-17 | **Modèle externe `yolo11n_person_conf050.pt` audité avec son export complet (2026-11-12) et non adopté** : le fichier est **octet pour octet** le `best.pt` du run `yolo11n_T4_T44`, entraîné sur 293 images annotées couvrant V01, V02 et V03. **127 des 197 images de test V03 (157 des 163 boîtes, 96 %) sont des frames de cet export**, dont 95 dans son `train`. `models/best.pt` reste le modèle de production ; les dossiers fournis restent hors dépôt (`.gitignore`). | Le 0,994 / 0,758 sur V03 mesure de la mémorisation. Sur les 70 images non vues (6 boîtes, 64 négatifs) le nouveau modèle est meilleur (0,995 / 0,582 contre 0,648 / 0,312), mais l'échantillon positif est trop petit et son `val` interne (0,888 / 0,648) est adjacent à 100 % au train. Voie d'adoption : réentraîner les 293 images avec la règle §1.9 (train 135, val 19, test 139), split construit et mesuré en §1.11. |
 | D-18 | **Protocole d'adoption du modèle externe (2026-11-12)** : le split §1.9 dérivé des 293 images de l'export (`data/processed/yolo_video_split_293`, 135/19/139, images ramenées à 640×360) est le seul jeu de comparaison. Le réentraînement reprend les hyperparamètres résolus de `yolo11n_T4_T44` (yolo11n COCO, 50 epochs, AdamW, `lr0 0,002`, `lrf 0,01`, `seed 0`, `close_mosaic 10`), et les deux modèles sont évalués sur **les mêmes 139 images et les mêmes labels**. | Seuil : mAP50 **> 0,911** et mAP50-95 **> 0,594** (baseline `best.pt` mesurée sur ce test, §1.11), sans régression sur `val` (19 images, 0,731 / 0,479). En dessous, `best.pt` reste en production. Le réentraînement a été exécuté le 2026-11-13 et rejeté (D-19, §1.12). |
 | D-19 | **Réentraînement du split 293 exécuté le 2026-11-13 sur T4 et non adopté** : 48/50 epochs (arrêt anticipé, meilleur epoch 28, 123 s). Sur `val` le nouveau modèle progresse (0,803 / 0,540 contre 0,731 / 0,479), mais sur `test` V03 il régresse à **0,852 / 0,372** contre **0,911 / 0,594** pour `best.pt`. `models/best.pt` reste le modèle de production ; les poids du run ne sont pas adoptés. | Le seuil de D-18 n'est atteint sur aucune des deux métriques de test, l'écart principal étant la localisation (mAP50-95 −37 %) : décalage de domaine V03 que 135 images de V01/V02 ne couvrent pas. Le run explique aussi le 0,994 / 0,758 du modèle externe : c'était de la mémorisation. Détail et artefacts : §1.12. |
+| D-20 | **Protocole d'évaluation du tracking MS3 (2026-11-13)** : la configuration ByteTrack est épinglée et son SHA-256 est consigné dans chaque manifeste ; les métriques CLEAR-MOT/IDF1 ne sont produites que contre une GT MOT explicite (MOTChallenge, identités stables), jamais déduites des boîtes de détection seules. Sans GT, `metrics = null`, statut `PENDING`, code de sortie 2. La reproductibilité ±1 % est vérifiée sur deux paires de runs (écart max **0,0 %**). HOTA reste non implémenté et déclaré `PENDING`. | Le produit ne revendique aucune qualité de tracking tant que la GT n'existe pas. La porte MS3 est franchie côté outillage, manifeste et reproductibilité ; IDF1/MOTA/IDSW restent ouverts. Spécification d'annotation et commandes : §1.13. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 
@@ -1183,8 +1238,9 @@ Critères de sortie :
 | 4 | **V02/V03 non exploitées par le pipeline produit** | Le produit reste mono-clip ; le benchmark détection V03 est séparé (§1.9) | Auteur |
 | 5 | **Pas de frames positives vierges pour le modèle fourni** | 127 des 197 images de test V03 sont dans son export d'entraînement ; les 70 restantes ne portent que 6 boîtes (§1.10, D-17) | Auteur |
 | 6 | **Écart de domaine V03 confirmé par le réentraînement** | Le modèle réentraîné sur 135 images fait 0,852 / 0,372 sur V03 contre 0,911 / 0,594 pour `best.pt` (§1.12, D-19) ; toute amélioration exigerait des annotations V03, hors périmètre | Auteur |
+| 7 | **Vérité terrain MOT pour MS3** | IDF1/MOTA/IDSW/Frag restent `PENDING` ; l'outillage, le manifeste et la reproductibilité ±1 % sont livrés (§1.13, D-20) | Auteur |
 
-Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmètre legacy (D-06), planning (D-08), environnement (D-09), dataset mono-vidéo (D-10), périmètre `same_clip` (D-11), Anaconda (D-12), Git (D-13), benchmark externe de détection (D-14), re-split `dataset_v2` en distribution (D-15), split par vidéo (D-16), modèle externe non adopté (D-17), poids `best.pt` et zones duales (constatés le 2026-11-05).
+Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmètre legacy (D-06), planning (D-08), environnement (D-09), dataset mono-vidéo (D-10), périmètre `same_clip` (D-11), Anaconda (D-12), Git (D-13), benchmark externe de détection (D-14), re-split `dataset_v2` en distribution (D-15), split par vidéo (D-16), modèle externe non adopté (D-17), protocole d'adoption (D-18), réentraînement rejeté (D-19), protocole d'évaluation tracking (D-20), poids `best.pt` et zones duales (constatés le 2026-11-05).
 
 ---
 

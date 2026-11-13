@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from shopsight.config import DetectorConfig
+from shopsight.perception.tracker import resolve_tracker_path
 
 PERSON_CLASS_ID = 0
 
@@ -41,7 +42,7 @@ class Detection:
 
 def _default_project_root() -> Path:
     """Racine du depot deduite de l'emplacement du paquet (install editable)."""
-    return Path(__file__).resolve().parents[2]
+    return Path(__file__).resolve().parents[3]
 
 
 def resolve_model_path(preferred: str | Path, project_root: str | Path | None = None) -> str:
@@ -71,12 +72,19 @@ class PersonDetector:
         self.logger = logger or logging.getLogger("shopsight")
         self._model = None
         self._model_path: str | None = None
+        self._tracker_path: str | None = None
 
     @property
     def model_path(self) -> str:
         if self._model_path is None:
             raise RuntimeError("detecteur non initialise")
         return self._model_path
+
+    @property
+    def tracker_path(self) -> str:
+        if self._tracker_path is None:
+            raise RuntimeError("detecteur non initialise")
+        return self._tracker_path
 
     def load(self) -> None:
         import os
@@ -88,6 +96,11 @@ class PersonDetector:
         )
 
         from ultralytics import YOLO  # import paresseux : torch est lourd
+
+        tracker = resolve_tracker_path(self.config.tracker)
+        if not tracker.is_file():
+            raise FileNotFoundError(f"configuration tracker introuvable : {tracker}")
+        self._tracker_path = str(tracker)
 
         self._model_path = resolve_model_path(self.config.model_path, _default_project_root())
         self.logger.info(
@@ -104,7 +117,7 @@ class PersonDetector:
         results = self._model.track(
             source=frame,
             persist=True,
-            tracker=self.config.tracker,
+            tracker=self.tracker_path,
             conf=self.config.conf,
             iou=self.config.iou,
             imgsz=self.config.imgsz,

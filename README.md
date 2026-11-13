@@ -226,6 +226,36 @@ adoptes. Le 0,994 / 0,758 du modele externe est bien de la memorisation : la
 generalisation honnete du meme export est **0,852 / 0,372** (§1.6). Detail, artefacts
 et SHA-256 : `PROJECT_MAP.md` §1.12, D-19.
 
+### 1.8 Tracking ByteTrack et evaluation MOT (2026-11-13)
+
+MS2 est valide. MS3 rend le tracking auditable et fournit l'outillage de mesure,
+sans inventer les scores qui exigent une verite terrain absente.
+
+- `src/shopsight/perception/tracker.py` valide les sept cles ByteTrack, hashe le
+  fichier et convertit `track_buffer` avec le FPS effectif. Configuration epinglee
+  `config/bytetrack.yaml` : `track_buffer 26` = **1,986 s** a 13,09 fps, SHA-256
+  `f1b0c21c…857197`.
+- chaque `manifest.json` contient un bloc `tracking` : chemin, SHA-256, parametres
+  resolus, buffer en secondes, point de pied et `metrics_status`.
+- `src/shopsight/tracking_metrics.py` implemente CLEAR-MOT et IDF1 purs (MOTA,
+  MOTP, IDSW, IDSW %, IDF1/IDP/IDR, Frag). Les cas sans annotation valent `None`,
+  jamais zero.
+- `scripts/evaluate_tracking.py` mesure contre un `gt.txt` MOTChallenge ; sans GT
+  il ecrit un rapport **`PENDING`** (`metrics: null`) et sort en code 2. Le mode
+  `--repro A B` compare deux runs a ±1 %.
+
+Reproductibilite, verdict `PASS` sur deux paires independantes :
+
+| Paire | Frames | `n_tracks` | `n_observations` | Ecart max |
+|---|---:|---:|---:|---:|
+| prefixe V01, deux runs neufs | 120 | 19 / 19 | 1 497 / 1 497 | **0,0 %** |
+| E3, clip complet | 1 283 | 97 / 97 | 14 586 / 14 586 | **0,0 %** |
+
+La porte metrique **IDF1 ≥ 0,65 / MOTA ≥ 0,60 / IDSW ≤ 15 %** reste **`PENDING`** :
+les annotations disponibles sont des boites de detection sans identites. HOTA est
+egalement `PENDING` (non implemente, hors porte). Specification d'annotation,
+commandes et detail : `PROJECT_MAP.md` §1.13, D-20.
+
 ---
 
 ## 2. Installation (Windows, sans ecrire sur C:)
@@ -298,7 +328,7 @@ le run le plus recent ; pour en imposer un :
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
 
-Etat au 2026-11-13 : **106 tests, 0 echec**, Ruff 0 erreur.
+Etat au 2026-11-13 : **144 tests, 0 echec**, Ruff 0 erreur.
 
 ### 3.5 Datasets et evaluation de detection
 
@@ -346,7 +376,28 @@ resultats sont dans `runs/eval_dataset_v2/` et `runs/eval_video_split/` (non
 versionnes) ; les valeurs sont au §1.3 et §1.4. Le holdout V03 d'origine reste dans
 `data/processed/yolo_person/` pour reproduire E6 (§1.2).
 
-### 3.6 Baseline legacy (comparaison)
+### 3.6 Evaluation du tracking (MS3)
+
+Sans verite terrain, la commande ecrit un rapport `PENDING` (`metrics: null`) et
+sort en code 2 : aucun score n'est produit.
+
+```powershell
+& '.\.venv\python.exe' scripts\evaluate_tracking.py --gt annotations --pred runs\<id>
+```
+
+Avec un `gt.txt` MOTChallenge complet (voir la specification `PROJECT_MAP.md` §1.13) :
+
+```powershell
+& '.\.venv\python.exe' scripts\evaluate_tracking.py --gt annotations\gt.txt --pred runs\<id> --out runs\<id>\evaluation\tracking_metrics.json
+```
+
+Reproductibilite ±1 % de deux runs de la meme video :
+
+```powershell
+& '.\.venv\python.exe' scripts\evaluate_tracking.py --repro runs\<a> runs\<b>
+```
+
+### 3.7 Baseline legacy (comparaison)
 
 Le prototype d'origine est conserve intact dans `legacy/cctv_heatmap/`. Il se lance en
 mode headless, mais trois precautions sont necessaires : encodage UTF-8, configuration
@@ -397,7 +448,9 @@ runs/<run_id>/
 ```
 
 `manifest.json` contient `evaluation_scope = "same_clip"`, les empreintes
-SHA-256 de la video et des zones, la configuration complete et les versions.
+SHA-256 de la video et des zones, la configuration complete, les versions et un
+bloc `tracking` (configuration ByteTrack, SHA-256, parametres, buffer en secondes,
+`metrics_status = "PENDING"` tant qu'aucune GT MOT n'existe).
 
 ---
 
@@ -452,10 +505,13 @@ hysteresis de 6 px pour eviter le clignotement aux frontieres.
 config/            zones.json, bytetrack.yaml
 models/            yolo11n.pt (fallback COCO), best.pt (modele fine-tune)
 src/shopsight/     package applicatif (config, zones, video, spatial, heatmap,
-                   fusion, perception, pipeline, cli, dashboard)
+                   fusion, tracking_metrics, pipeline, cli, dashboard)
+src/shopsight/perception/   detector.py (YOLO11 + ByteTrack), tracker.py
+                            (config epinglee, validation, SHA-256)
 tests/             tests unitaires + integration (detecteur simule)
-scripts/           evaluate.py (E1-E5), prepare_dataset.py (LabelMe -> YOLO),
-                   build_video_split.py (split par video)
+scripts/           evaluate.py (E1-E5), evaluate_tracking.py (MS3 : CLEAR-MOT,
+                   IDF1, PENDING sans GT, repro ±1 %), prepare_dataset.py
+                   (LabelMe -> YOLO), build_video_split.py (split par video)
 dataset_v2/        dataset YOLO re-split (non versionne)
 videos/            V01/V02/V03 brutes (non versionnees)
 legacy/            prototype d'origine, intact

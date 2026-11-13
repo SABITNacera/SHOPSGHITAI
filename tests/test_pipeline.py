@@ -115,6 +115,14 @@ def test_manifest_is_complete(run_artifacts) -> None:
     assert manifest["zones"]["n_zones"] == 4
     assert manifest["config_sha256"]
     assert len(manifest["zones"]["sha256"]) == 64
+    tracking = manifest["tracking"]
+    assert tracking["tracker_type"] == "bytetrack"
+    assert tracking["path"] == "config/bytetrack.yaml"
+    assert len(tracking["sha256"]) == 64
+    assert tracking["parameters"]["track_buffer"] == 26
+    assert tracking["track_buffer_frames"] == 26
+    assert tracking["track_buffer_s"] == pytest.approx(26 / FPS)
+    assert tracking["metrics_status"] == "PENDING"
 
 
 def test_all_declared_artifacts_exist(run_artifacts) -> None:
