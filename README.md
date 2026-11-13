@@ -256,6 +256,36 @@ les annotations disponibles sont des boites de detection sans identites. HOTA es
 egalement `PENDING` (non implemente, hors porte). Specification d'annotation,
 commandes et detail : `PROJECT_MAP.md` §1.13, D-20.
 
+### 1.9 Indicateurs spatiaux et controle manuel (2026-11-13)
+
+MS3 est livre. MS4 rend les indicateurs spatiaux auditables et ajoute les deux
+artefacts manquants.
+
+- `src/shopsight/spatial/` remplace `spatial.py` : `zones.py` (affectation,
+  hysteresis) et `indicators.py` (segments, dwell, flux, evenements, evidences).
+- `events.parquet` : un `enter` par visite ; `exit` seulement si le track est
+  observe ensuite dans un autre etat ; `gap` si reapparition dans la meme zone ;
+  `end_of_clip` si le track s'arrete dans la zone, sans inventer de sortie.
+- `flow_matrix.parquet` : flux zone -> zone en format long, `OUTSIDE` pour
+  l'exterieur, `share_from_origin` = part des sorties de l'origine.
+- `scripts/audit_spatial.py` recalcule les invariants et compare un comptage
+  manuel (`layer,zone_id,entries`) a 5 % pres sur un clip >= 5 min. Sans CSV :
+  `PENDING`, code 2 ; clip trop court ou CSV invalide : `ERROR`.
+
+Invariants verifies sur un run V01 de 120 frames (non versionne) :
+
+| Invariant | Valeur |
+|---|---|
+| `enter` = `n_visits` par couche | 23 = 23 |
+| flux total = segments | 23 = 23 |
+| dwell <= duree du track + 1 frame | 0 violation |
+| heatmap brute = `n_points` = `n_observations` | 1 497 = 1 497 = 1 497 |
+| `sum(share_from_origin)` = 1 | 0 violation |
+
+Le controle manuel **5 min / ecart <= 5 % sur les entrees** reste **`PENDING`** :
+aucun comptage humain n'existe. Protocole et commande : `PROJECT_MAP.md` §1.14,
+D-21. Aucune distance n'est exprimee en metres.
+
 ---
 
 ## 2. Installation (Windows, sans ecrire sur C:)
@@ -328,7 +358,7 @@ le run le plus recent ; pour en imposer un :
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
 
-Etat au 2026-11-13 : **144 tests, 0 echec**, Ruff 0 erreur.
+Etat au 2026-11-13 : **159 tests, 0 echec**, Ruff 0 erreur.
 
 ### 3.5 Datasets et evaluation de detection
 
@@ -397,7 +427,25 @@ Reproductibilite ±1 % de deux runs de la meme video :
 & '.\.venv\python.exe' scripts\evaluate_tracking.py --repro runs\<a> runs\<b>
 ```
 
-### 3.7 Baseline legacy (comparaison)
+### 3.7 Audit des indicateurs spatiaux (MS4)
+
+Sans comptage manuel, le script verifie les invariants internes et ecrit un
+rapport `PENDING` (code 2) : aucun ecart n'est invente.
+
+```powershell
+& '.\.venv\python.exe' scripts\audit_spatial.py --run runs\<id>
+```
+
+Avec un CSV `layer,zone_id,entries` sur un clip continu >= 5 min :
+
+```powershell
+& '.\.venv\python.exe' scripts\audit_spatial.py --run runs\<id> --manual annotations\entries.csv
+```
+
+`PASS` seulement si tous les ecarts sont <= 5 %. Un clip trop court, un CSV
+incomplet ou une zone inconnue produisent `ERROR`, jamais un `PASS` de complaisance.
+
+### 3.8 Baseline legacy (comparaison)
 
 Le prototype d'origine est conserve intact dans `legacy/cctv_heatmap/`. Il se lance en
 mode headless, mais trois precautions sont necessaires : encodage UTF-8, configuration
@@ -438,7 +486,9 @@ runs/<run_id>/
   tracks.parquet         # une ligne par (frame, track) avec zones affectees
   segments.parquet       # segments de visite par couche et par zone
   zone_metrics.parquet   # indicateurs par zone (csv fourni aussi)
-  transitions.csv        # transitions entre zones consecutives
+  flow_matrix.parquet    # flux zone -> zone, format long + part de l'origine
+  events.parquet         # enter / exit / gap / end_of_clip par (track, zone)
+  transitions.csv        # transitions entre zones consecutives (vue dashboard)
   engagement.parquet     # evidences T/D/V + fusion DST par (track, zone)
   zone_engagement.csv    # agregation M3 par zone + decision
   heatmap.npz            # matrice brute des points de pied (donnee)
@@ -450,7 +500,10 @@ runs/<run_id>/
 `manifest.json` contient `evaluation_scope = "same_clip"`, les empreintes
 SHA-256 de la video et des zones, la configuration complete, les versions et un
 bloc `tracking` (configuration ByteTrack, SHA-256, parametres, buffer en secondes,
-`metrics_status = "PENDING"` tant qu'aucune GT MOT n'existe).
+`metrics_status = "PENDING"` tant qu'aucune GT MOT n'existe). Les artefacts
+`events.parquet` et `flow_matrix.parquet` portent la semantique MS4 : un `enter`
+par visite, une sortie seulement si elle est observee, et une fin de clip jamais
+transformee en sortie.
 
 ---
 
@@ -508,9 +561,12 @@ src/shopsight/     package applicatif (config, zones, video, spatial, heatmap,
                    fusion, tracking_metrics, pipeline, cli, dashboard)
 src/shopsight/perception/   detector.py (YOLO11 + ByteTrack), tracker.py
                             (config epinglee, validation, SHA-256)
+src/shopsight/spatial/      zones.py (affectation, hysteresis), indicators.py
+                            (segments, dwell, flux, evenements, evidences)
 tests/             tests unitaires + integration (detecteur simule)
 scripts/           evaluate.py (E1-E5), evaluate_tracking.py (MS3 : CLEAR-MOT,
-                   IDF1, PENDING sans GT, repro ±1 %), prepare_dataset.py
+                   IDF1, PENDING sans GT, repro ±1 %), audit_spatial.py (MS4 :
+                   invariants + controle manuel 5 min), prepare_dataset.py
                    (LabelMe -> YOLO), build_video_split.py (split par video)
 dataset_v2/        dataset YOLO re-split (non versionne)
 videos/            V01/V02/V03 brutes (non versionnees)

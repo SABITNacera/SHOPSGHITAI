@@ -8,8 +8,10 @@ from shopsight.spatial import (
     Observation,
     assign_zones,
     build_segments,
+    flow_matrix,
     segment_evidence,
     total_tracks,
+    zone_events,
     zone_metrics,
     zone_transitions,
 )
@@ -122,3 +124,98 @@ def test_total_tracks(observations) -> None:
 def test_invalid_fps_rejected(observations, zone_set: ZoneSet) -> None:
     with pytest.raises(ValueError):
         build_segments(observations, zone_set, "functional", fps_effective=0.0)
+
+
+def test_point_on_polygon_edge_is_inside(zone_set: ZoneSet) -> None:
+    observations = assign_zones(
+        [
+            (0, 0.0, [(1, 40.0, 50.0)]),
+            (1, 0.1, [(1, 60.0, 50.0)]),
+        ],
+        zone_set,
+    )
+
+    assert [obs.functional_zone_id for obs in observations] == [0, 1]
+
+
+def test_overlapping_layers_resolve_independently(zone_set: ZoneSet) -> None:
+    observations = assign_zones([(0, 0.0, [(1, 45.0, 50.0)])], zone_set)
+
+    # x=45 est dans le vide fonctionnel [40, 60] mais dans la zone commerciale
+    # gauche : les deux couches ne se contaminent pas.
+    assert observations[0].functional_zone_id is None
+    assert observations[0].commercial_zone_id == 0
+
+
+def test_track_lost_at_end_of_clip_is_not_an_exit(observations, zone_set: ZoneSet) -> None:
+    segments = build_segments(observations, zone_set, "functional", fps_effective=10.0)
+
+    events = zone_events(observations, segments, zone_set, "functional")
+    pairs = [(row["zone_id"], row["event"], row["frame_idx"]) for row in events]
+
+    assert pairs == [
+        (0, "enter", 0),
+        (0, "exit", 3),
+        (1, "enter", 6),
+        (1, "end_of_clip", 7),
+    ]
+
+
+def test_gap_in_same_zone_is_not_an_exit(zone_set: ZoneSet) -> None:
+    items = [
+        Observation(0, 0.0, 1, 10.0, 50.0, 0, 0),
+        Observation(1, 0.1, 1, 10.0, 50.0, 0, 0),
+        Observation(10, 1.0, 1, 10.0, 50.0, 0, 0),
+        Observation(11, 1.1, 1, 10.0, 50.0, 0, 0),
+    ]
+    segments = build_segments(items, zone_set, "functional", 10.0, max_gap_frames=1)
+    assert len(segments) == 2
+
+    events = zone_events(items, segments, zone_set, "functional")
+    kinds = [(row["event"], row["frame_idx"]) for row in events]
+
+    assert kinds == [("enter", 0), ("gap", 1), ("enter", 10), ("end_of_clip", 11)]
+    assert all(row["event"] != "exit" for row in events)
+
+
+def test_dwell_sum_never_exceeds_track_duration(observations, zone_set: ZoneSet) -> None:
+    fps = 10.0
+    segments = build_segments(observations, zone_set, "functional", fps_effective=fps)
+    frames = [obs.frame_idx for obs in observations]
+    duration_s = (max(frames) - min(frames) + 1) / fps
+    total_dwell_s = sum(segment.dwell_s for segment in segments)
+
+    assert total_dwell_s == pytest.approx(0.6)
+    assert total_dwell_s <= duration_s + 1 / fps + 1e-9
+
+
+def test_flow_matrix_names_and_shares(observations, zone_set: ZoneSet) -> None:
+    segments = build_segments(observations, zone_set, "functional", fps_effective=10.0)
+
+    rows = flow_matrix(segments, "functional", zone_set)
+    by_edge = {(row["from_zone"], row["to_zone"]): row for row in rows}
+
+    outside_to_left = by_edge[(None, 0)]
+    assert outside_to_left["from_zone_name"] == "OUTSIDE"
+    assert outside_to_left["to_zone_name"] == "gauche"
+    assert outside_to_left["count"] == 1
+    assert outside_to_left["share_from_origin"] == pytest.approx(1.0)
+
+    left_to_right = by_edge[(0, 1)]
+    assert left_to_right["from_zone_name"] == "gauche"
+    assert left_to_right["to_zone_name"] == "droite"
+    assert left_to_right["share_from_origin"] == pytest.approx(1.0)
+
+
+def test_enter_events_match_zone_visits(observations, zone_set: ZoneSet) -> None:
+    segments = build_segments(observations, zone_set, "functional", fps_effective=10.0)
+    metrics = zone_metrics(observations, segments, zone_set, "functional", n_frames_processed=8)
+    events = zone_events(observations, segments, zone_set, "functional")
+
+    entries_by_zone: dict[int, int] = {}
+    for row in events:
+        if row["event"] == "enter":
+            entries_by_zone[int(row["zone_id"])] = entries_by_zone.get(int(row["zone_id"]), 0) + 1
+
+    for metric in metrics:
+        assert entries_by_zone.get(int(metric["zone_id"]), 0) == metric["n_visits"]

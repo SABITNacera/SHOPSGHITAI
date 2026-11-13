@@ -143,6 +143,8 @@ def test_tables_are_consistent(run_artifacts) -> None:
     segments = pd.read_parquet(run_dir / "segments.parquet")
     metrics = pd.read_parquet(run_dir / "zone_metrics.parquet")
     engagement = pd.read_parquet(run_dir / "engagement.parquet")
+    events = pd.read_parquet(run_dir / "events.parquet")
+    flow = pd.read_parquet(run_dir / "flow_matrix.parquet")
     zone_engagement = pd.read_csv(run_dir / "zone_engagement.csv")
 
     assert len(tracks) == 2 * FRAMES
@@ -153,6 +155,21 @@ def test_tables_are_consistent(run_artifacts) -> None:
     assert (segments["dwell_s"] >= 0).all()
     assert set(metrics["layer"].unique()) == {"functional", "commercial"}
     assert (metrics["total_dwell_s"] >= 0).all()
+
+    # MS4 : un evenement enter par segment, aucune sortie inventee en fin de clip.
+    assert set(events["event"]) <= {"enter", "gap", "exit", "end_of_clip"}
+    for layer in ("functional", "commercial"):
+        n_segments = int((segments["layer"] == layer).sum())
+        assert int(((events["layer"] == layer) & (events["event"] == "enter")).sum()) == n_segments
+        # une transition par segment, y compris l'entree depuis l'exterieur
+        assert int(flow.loc[flow["layer"] == layer, "count"].sum()) == n_segments
+    assert (flow["share_from_origin"].between(0, 1)).all()
+
+    # MS4 : la somme des dwell d'un track ne depasse jamais sa duree (+1 frame).
+    for (track_id, _layer), group in segments.groupby(["track_id", "layer"]):
+        track_frames = tracks.loc[tracks["track_id"] == track_id, "frame_idx"]
+        track_duration = (int(track_frames.max()) - int(track_frames.min()) + 1) / FPS
+        assert group["dwell_s"].sum() <= track_duration + 1 / FPS + 1e-9
 
     assert {"weighted_score", "belief_e", "plausibility_e", "decision"} <= set(engagement.columns)
     assert set(engagement["decision"]) <= {"engaged", "not_engaged", "undecided"}

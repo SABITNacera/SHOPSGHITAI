@@ -42,8 +42,10 @@ from shopsight.perception import (
 from shopsight.spatial import (
     assign_zones,
     build_segments,
+    flow_matrix,
     segment_evidence,
     total_tracks,
+    zone_events,
     zone_metrics,
     zone_transitions,
 )
@@ -68,6 +70,11 @@ SEGMENT_COLUMNS = [
     "start_ts", "end_ts", "n_frames", "dwell_s", "mean_dist_norm",
 ]
 TRANSITION_COLUMNS = ["layer", "from_zone", "to_zone", "count"]
+FLOW_COLUMNS = [
+    "layer", "from_zone", "from_zone_name", "to_zone", "to_zone_name",
+    "count", "share_from_origin",
+]
+EVENT_COLUMNS = ["layer", "track_id", "zone_id", "zone_name", "event", "frame_idx", "ts"]
 ENGAGEMENT_COLUMNS = [
     "layer", "zone_id", "zone_name", "track_id", "dwell_s", "n_visits", "revisits",
     "mean_dist_norm", "v_T", "v_D", "v_V", "m_e", "m_n", "m_u", "belief_e",
@@ -326,6 +333,8 @@ def run(
 
         metrics_frames: list[pd.DataFrame] = []
         transitions_frames: list[pd.DataFrame] = []
+        flow_frames: list[pd.DataFrame] = []
+        event_frames: list[pd.DataFrame] = []
         for layer in LAYERS:
             metrics_frames.append(
                 pd.DataFrame(
@@ -344,9 +353,28 @@ def run(
                     TRANSITION_COLUMNS,
                 )
             )
+            flow_frames.append(
+                _frame_or_empty(
+                    flow_matrix(segments_by_layer[layer], layer, zone_set),
+                    FLOW_COLUMNS,
+                )
+            )
+            event_frames.append(
+                _frame_or_empty(
+                    zone_events(
+                        observations,
+                        segments_by_layer[layer],
+                        zone_set,
+                        layer,
+                    ),
+                    EVENT_COLUMNS,
+                )
+            )
 
         zone_metrics_df = pd.concat(metrics_frames, ignore_index=True)
         transitions_df = pd.concat(transitions_frames, ignore_index=True)
+        flow_df = pd.concat(flow_frames, ignore_index=True)
+        events_df = pd.concat(event_frames, ignore_index=True)
         stage_spatial_s = time.perf_counter() - stage_start
 
         stage_start = time.perf_counter()
@@ -398,6 +426,8 @@ def run(
         write_table(zone_metrics_df, run_dir / "zone_metrics.parquet")
         write_table(zone_metrics_df, run_dir / "zone_metrics.csv")
         write_table(transitions_df, run_dir / "transitions.csv")
+        write_table(flow_df, run_dir / "flow_matrix.parquet")
+        write_table(events_df, run_dir / "events.parquet")
         write_table(engagement_df, run_dir / "engagement.parquet")
         write_table(zone_engagement_df, run_dir / "zone_engagement.csv")
         stage_write_s = time.perf_counter() - stage_start
@@ -465,6 +495,8 @@ def run(
                 "zone_metrics_parquet": "zone_metrics.parquet",
                 "zone_metrics_csv": "zone_metrics.csv",
                 "transitions": "transitions.csv",
+                "flow_matrix": "flow_matrix.parquet",
+                "events": "events.parquet",
                 "engagement": "engagement.parquet",
                 "zone_engagement": "zone_engagement.csv",
                 "heatmap_raw": Path(heatmap_paths["raw"]).name,

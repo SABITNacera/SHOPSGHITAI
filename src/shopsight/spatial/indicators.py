@@ -1,37 +1,24 @@
-"""Construction des observations, segments de visite et indicateurs par zone.
+"""Segments de visite, indicateurs par zone, evenements et matrice de flux.
 
 Toutes les durees sont derivees du **temps video** (``frame_idx / fps``), jamais
-de l'horloge murale : les runs sont donc reproductibles.
+de l'horloge murale : les runs sont donc reproductibles. Aucune distance n'est
+convertie en metres : le produit ne dispose pas de calibration metrique.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 
 import numpy as np
 
-from shopsight.zones import LAYERS, Layer, ZoneSet
+from shopsight.spatial.zones import Observation
+from shopsight.zones import Layer, ZoneSet
 
-#: Tolerance de continuite : un track peut manquer quelques frames sans que le
-#: segment de visite soit coupe (occlusion courte, detection intermittente).
-
-
-@dataclass(frozen=True)
-class Observation:
-    """Position d'un track dans une frame, avec sa zone par couche."""
-
-    frame_idx: int
-    ts: float
-    track_id: int
-    x: float
-    y: float
-    functional_zone_id: int | None
-    commercial_zone_id: int | None
-
-    def zone_for(self, layer: Layer) -> int | None:
-        return self.functional_zone_id if layer == "functional" else self.commercial_zone_id
+#: Types d'evenements de zone, dans l'ordre de tri a frame egale.
+#: ``end_of_clip`` signale un track encore present dans la zone a sa derniere
+#: observation : ce n'est **pas** une sortie observee.
+EVENT_TYPES: tuple[str, ...] = ("enter", "gap", "exit", "end_of_clip")
 
 
 @dataclass(frozen=True)
@@ -51,48 +38,6 @@ class Segment:
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
-
-
-def assign_zones(
-    frames: Iterable[tuple[int, float, list[tuple[int, float, float]]]],
-    zone_set: ZoneSet,
-    hysteresis_px: float = 0.0,
-) -> list[Observation]:
-    """Associe une zone (par couche) a chaque point de pied.
-
-    ``frames`` fournit ``(frame_idx, ts, [(track_id, x, y), ...])`` dans l'ordre
-    chronologique. L'hysteresis conserve la zone precedente tant que le point
-    reste dans le polygone dilate.
-    """
-    previous: dict[int, dict[str, int | None]] = defaultdict(
-        lambda: {"functional": None, "commercial": None}
-    )
-    observations: list[Observation] = []
-
-    for frame_idx, ts, points in frames:
-        for track_id, x, y in points:
-            resolved: dict[str, int | None] = {}
-            for layer in LAYERS:
-                resolved[layer] = zone_set.resolve(
-                    x,
-                    y,
-                    layer,
-                    previous_id=previous[track_id][layer],
-                    hysteresis_px=hysteresis_px,
-                )
-            previous[track_id] = resolved
-            observations.append(
-                Observation(
-                    frame_idx=frame_idx,
-                    ts=ts,
-                    track_id=track_id,
-                    x=x,
-                    y=y,
-                    functional_zone_id=resolved["functional"],
-                    commercial_zone_id=resolved["commercial"],
-                )
-            )
-    return observations
 
 
 def build_segments(
@@ -238,6 +183,128 @@ def zone_transitions(segments: list[Segment], layer: Layer) -> list[dict[str, ob
         for (src, dst), count in counts.items()
     ]
     rows.sort(key=lambda row: (-int(row["count"]), str(row["from_zone"]), int(row["to_zone"])))
+    return rows
+
+
+def flow_matrix(
+    segments: list[Segment],
+    layer: Layer,
+    zone_set: ZoneSet,
+) -> list[dict[str, object]]:
+    """Matrice de flux zone -> zone, en format long et nomme.
+
+    Chaque ligne est une arete observee : ``from_zone`` vaut ``None`` pour une
+    entree depuis l'exterieur. ``share_from_origin`` est la part de cette arete
+    dans les sorties de la zone d'origine (0 quand l'origine n'a aucune sortie).
+    Le format long est prefere a une matrice large parce qu'il reste lisible et
+    testable quand une zone n'a aucun flux.
+    """
+    rows: list[dict[str, object]] = []
+    for transition in zone_transitions(segments, layer):
+        source = transition["from_zone"]
+        destination = transition["to_zone"]
+        rows.append(
+            {
+                "layer": layer,
+                "from_zone": source,
+                "from_zone_name": (
+                    "OUTSIDE" if source is None else zone_set.get(layer, int(source)).name
+                ),
+                "to_zone": destination,
+                "to_zone_name": zone_set.get(layer, int(destination)).name,
+                "count": int(transition["count"]),
+            }
+        )
+
+    totals: dict[int | None, int] = defaultdict(int)
+    for row in rows:
+        totals[row["from_zone"]] += int(row["count"])
+    for row in rows:
+        origin_total = totals[row["from_zone"]]
+        row["share_from_origin"] = (
+            round(int(row["count"]) / origin_total, 6) if origin_total else 0.0
+        )
+    return rows
+
+
+def zone_events(
+    observations: list[Observation],
+    segments: list[Segment],
+    zone_set: ZoneSet,
+    layer: Layer,
+) -> list[dict[str, object]]:
+    """Evenements de zone deduits des segments, sans inventer de sortie.
+
+    - ``enter`` a la premiere frame du segment ;
+    - ``exit`` a la derniere frame du segment quand le track est encore observe
+      ensuite et a change d'etat pour cette couche ;
+    - ``gap`` quand le track reapparait dans la **meme** zone apres une
+      interruption : ce n'est pas une sortie observee ;
+    - ``end_of_clip`` quand le track n'est plus observe apres le segment : la
+      visite reste ouverte, aucune sortie n'est affirmee.
+
+    La frame de ``exit`` est la derniere frame observee dans la zone. Le dwell
+    d'un segment vaut donc ``(exit_frame - enter_frame + 1) / fps``.
+    """
+    by_track: dict[int, list[Observation]] = defaultdict(list)
+    for observation in observations:
+        by_track[observation.track_id].append(observation)
+    for items in by_track.values():
+        items.sort(key=lambda item: item.frame_idx)
+
+    rows: list[dict[str, object]] = []
+    for segment in sorted(
+        (item for item in segments if item.layer == layer),
+        key=lambda item: (item.track_id, item.start_frame),
+    ):
+        zone_name = zone_set.get(layer, segment.zone_id).name
+        rows.append(
+            {
+                "layer": layer,
+                "track_id": segment.track_id,
+                "zone_id": segment.zone_id,
+                "zone_name": zone_name,
+                "event": "enter",
+                "frame_idx": segment.start_frame,
+                "ts": segment.start_ts,
+            }
+        )
+
+        later = next(
+            (
+                observation
+                for observation in by_track[segment.track_id]
+                if observation.frame_idx > segment.end_frame
+            ),
+            None,
+        )
+        if later is None:
+            event = "end_of_clip"
+        elif later.zone_for(layer) == segment.zone_id:
+            event = "gap"
+        else:
+            event = "exit"
+        rows.append(
+            {
+                "layer": layer,
+                "track_id": segment.track_id,
+                "zone_id": segment.zone_id,
+                "zone_name": zone_name,
+                "event": event,
+                "frame_idx": segment.end_frame,
+                "ts": segment.end_ts,
+            }
+        )
+
+    order = {name: index for index, name in enumerate(EVENT_TYPES)}
+    rows.sort(
+        key=lambda row: (
+            str(row["layer"]),
+            int(row["track_id"]),
+            int(row["frame_idx"]),
+            order[str(row["event"])],
+        )
+    )
     return rows
 
 

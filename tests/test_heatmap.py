@@ -60,6 +60,8 @@ def test_save_and_reload_roundtrip(tmp_path) -> None:
     assert n_points == 16
     assert reloaded.shape == (12, 16)
     assert reloaded.sum() == pytest.approx(accumulator.raw().sum())
+    # Invariant MS4 : la somme brute egale le nombre de points de pied accumules.
+    assert reloaded.sum() == pytest.approx(n_points)
     assert (tmp_path / "hm.png").is_file()
 
 

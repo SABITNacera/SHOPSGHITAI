@@ -1,6 +1,6 @@
 # PROJECT_MAP — ShopSight AI
 
-> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6) ; re-split `dataset_v2` audité le 2026-11-07 (§1.8, D-15) ; split par vidéo reproductible et mesuré le 2026-11-07 (§1.9, D-16) ; modèle externe `yolo11n_person_conf050.pt` audité le 2026-11-12 avec son export d'entraînement et **non adopté** (§1.10, D-17) ; split §1.9 dérivé de cet export construit et mesuré, 135/19/139 (§1.11, D-18) ; réentraînement de ce split exécuté le 2026-11-13 sur T4 et **non adopté** (§1.12, D-19) ; **MS2 validé par l'auteur le 2026-11-13** ; **MS3 livré le 2026-11-13** (tracker épinglé et hashé dans le manifeste, métriques MOT outillées, reproductibilité ±1 % atteinte), sa porte IDF1/MOTA/IDSW restant **`PENDING`** faute de vérité terrain MOT (§1.13, D-20).
+> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6) ; re-split `dataset_v2` audité le 2026-11-07 (§1.8, D-15) ; split par vidéo reproductible et mesuré le 2026-11-07 (§1.9, D-16) ; modèle externe `yolo11n_person_conf050.pt` audité le 2026-11-12 avec son export d'entraînement et **non adopté** (§1.10, D-17) ; split §1.9 dérivé de cet export construit et mesuré, 135/19/139 (§1.11, D-18) ; réentraînement de ce split exécuté le 2026-11-13 sur T4 et **non adopté** (§1.12, D-19) ; **MS2 validé par l'auteur le 2026-11-13** ; **MS3 livré le 2026-11-13** (tracker épinglé et hashé dans le manifeste, métriques MOT outillées, reproductibilité ±1 % atteinte), sa porte IDF1/MOTA/IDSW restant **`PENDING`** faute de vérité terrain MOT (§1.13, D-20) ; **MS4 livré le 2026-11-13** (spatial en paquet, `events.parquet` et `flow_matrix.parquet`, invariants de dwell/flux/heatmap vérifiés), son contrôle manuel de 5 min restant **`PENDING`** faute de comptage humain (§1.14, D-21).
 > **Date de référence système :** 2026-11-13 (Europe/Paris).
 > **Périmètre :** prototype de recherche mono-magasin, mono-caméra, traitement offline de vidéos CCTV.
 > **Règle :** toute déviation de ce document doit être approuvée explicitement (pas de feature creep).
@@ -673,6 +673,48 @@ Une fois la GT fournie, la même commande calcule IDF1/MOTA/IDSW/Frag et appliqu
 
 **Décision (D-20) :** le tracking est évalué uniquement contre une GT MOT explicite ; sans elle, aucun score n'est produit. La reproductibilité ±1 % est vérifiée sur les compteurs, les paramètres du tracker sont hashés dans chaque manifeste, et HOTA reste `PENDING` (non requis par la porte).
 
+### 1.14 MS4 — indicateurs spatiaux vérifiés (2026-11-13)
+
+**Objet.** MS3 est livré. MS4 demande dwell, revisites, flux, footfall et heatmap avec une **sémantique vérifiée**. Les calculs existaient déjà ; cette étape les rend auditables, ajoute les deux artefacts manquants (`events.parquet`, `flow_matrix.parquet`) et outille le contrôle manuel.
+
+**Livré.**
+
+- `src/shopsight/spatial/` remplace `spatial.py`, comme `perception/` en MS3 : `zones.py` (`Observation`, `assign_zones`, hystérésis par couche) et `indicators.py` (`Segment`, `build_segments`, `zone_metrics`, `zone_transitions`, `flow_matrix`, `zone_events`, `segment_evidence`, `total_tracks`). `from shopsight.spatial import …` reste inchangé.
+- **`events.parquet`** : une ligne par événement de zone, colonnes `layer, track_id, zone_id, zone_name, event, frame_idx, ts`. Quatre types seulement : `enter`, `exit`, `gap`, `end_of_clip`.
+  - `enter` = première frame d'un segment ; **un seul `enter` par visite**, donc `Σ enter = n_visits`.
+  - `exit` = dernière frame du segment **si** le track est encore observé ensuite et a changé d'état pour cette couche.
+  - `gap` = le track réapparaît dans la **même** zone après une interruption : ce n'est pas une sortie observée.
+  - `end_of_clip` = plus aucune observation du track après le segment : la visite reste ouverte, **aucune sortie n'est affirmée**.
+  - La frame d'`exit` est la dernière frame observée dans la zone : `dwell = (exit_frame − enter_frame + 1) / fps_effectif`.
+- **`flow_matrix.parquet`** : matrice de flux en **format long** (`layer, from_zone, from_zone_name, to_zone, to_zone_name, count, share_from_origin`). `from_zone = None` devient `OUTSIDE` ; `share_from_origin` est la part de l'arête dans les sorties de l'origine. Une arête `0 → 0` est une **revisite** après interruption, pas un déplacement. Le format long est préféré à une matrice large parce qu'il reste lisible et testable quand une zone n'a aucun flux. `transitions.csv` reste écrit pour le dashboard.
+- `scripts/audit_spatial.py` recalcule les invariants **depuis les artefacts**, puis compare éventuellement un CSV de comptage manuel (`layer,zone_id,entries`) avec une tolérance de **5 %** et une durée minimale de **300 s**. Sans CSV : rapport `PENDING`, `manual_control = null` côté écart, code de sortie 2. Clip trop court, CSV incomplet ou zone inconnue : `ERROR` explicite, jamais un `PASS` de complaisance.
+- 15 tests ajoutés (159 au total), Ruff propre.
+
+**Invariants vérifiés sur un run réel** (V01, 120 frames, `runs/ms4_audit/20261113T082452Z_7c7c61`, hors dépôt) :
+
+| Invariant | Valeur mesurée |
+|---|---|
+| `Σ enter` = `Σ n_visits` par couche | **23 = 23** (fonctionnelle et commerciale) |
+| Flux total par couche = nombre de segments | **23 = 23** |
+| Dwell d'un track ≤ durée du track + 1 frame | **0 violation** |
+| Somme brute de la heatmap = `n_points` = `n_observations` | **1 497 = 1 497 = 1 497** |
+| `Σ share_from_origin` = 1 par origine | **0 violation** |
+
+Le run reproduit exactement les compteurs MS3 (19 tracks, 1 497 observations, 23 + 23 segments, 2 engagés / 32 décidés) : la refactorisation ne change pas les résultats.
+
+**Contrôle manuel 5 min — `PENDING`, pas inventé.** Aucun comptage humain n'existe. Le protocole pour clore la porte est publié dans le rapport et dans `scripts/audit_spatial.py` :
+
+- clip **continu d'au moins 5 minutes** (300 s) ;
+- compter à la main les entrées de **chaque zone**, par couche indépendante ;
+- une entrée = passage observé de l'extérieur vers la zone ; une revisite après sortie observable compte comme une nouvelle entrée ;
+- une ligne par `(layer, zone_id)`, zones à zéro incluses ;
+- **ne jamais déduire le comptage du tracking** : le comptage manuel est la référence ;
+- commande : `python scripts/audit_spatial.py --run runs/<id> --manual annotations/entries.csv` ; `PASS` seulement si **tous** les écarts sont ≤ 5 %.
+
+Tant que ce CSV manque, MS4 est livré côté artefacts et invariants, et **`PENDING`** côté contrôle manuel. Aucune distance n'est exprimée en mètres : le produit n'a pas de calibration métrique.
+
+**Décision (D-21) :** les artefacts spatiaux ont une sémantique explicite et testée ; un `enter` par visite, une sortie seulement si elle est observée, une fin de clip jamais transformée en sortie. Les invariants dwell/flux/heatmap sont recalculés par `scripts/audit_spatial.py`. Le contrôle manuel de 5 min reste `PENDING` jusqu'à fourniture d'un comptage humain indépendant ; aucune métrique métrique n'est produite.
+
 ---
 
 ## 2. [SYSTEM_FLOW]
@@ -769,6 +811,7 @@ PFE_STRARTUP_RETAIL2027/
 ├─ scripts/
 │  ├─ evaluate.py                 # E1-E5 (coherence, ablation, comparaison)
 │  ├─ evaluate_tracking.py        # MS3 : CLEAR-MOT/IDF1, PENDING sans GT, repro ±1 %
+│  ├─ audit_spatial.py            # MS4 : invariants spatiaux + controle manuel 5 min
 │  ├─ prepare_dataset.py          # LabelMe -> YOLO
 │  └─ build_video_split.py        # split par video (train V01+V02 / val V01 / test V03)
 ├─ src/shopsight/
@@ -779,7 +822,10 @@ PFE_STRARTUP_RETAIL2027/
 │  ├─ video.py                    # probe, iter_frames, sha256
 │  ├─ logging_setup.py            # JSONL asynchrone (QueueHandler + QueueListener)
 │  ├─ artifacts.py                # JSON/Parquet/CSV, hashes, versions
-│  ├─ spatial.py                  # observations, segments, metriques, transitions, evidences
+│  ├─ spatial/
+│  │  ├─ __init__.py               # contrat public : Observation, segments, flux
+│  │  ├─ zones.py                  # affectation point -> zone, hysteresis
+│  │  └─ indicators.py             # segments, dwell, flux, evenements, evidences
 │  ├─ heatmap.py                  # accumulateur de points de pied + rendu
 │  ├─ fusion.py                   # M3 : score pondere + Dempster-Shafer
 │  ├─ perception/
@@ -796,6 +842,7 @@ PFE_STRARTUP_RETAIL2027/
    ├─ test_zones.py
    ├─ test_video.py
    ├─ test_spatial.py
+   ├─ test_audit_spatial.py        # invariants et controle manuel MS4
    ├─ test_heatmap.py
    ├─ test_fusion.py
    ├─ test_artifacts.py
@@ -1064,16 +1111,18 @@ Critères de sortie (conditionnels à la disponibilité des annotations) :
 ### MS4 — Indicateurs spatiaux
 **Objectif :** extraire dwell, revisites, flux, footfall et heatmap avec une sémantique vérifiée.
 
-Livrables :
-- `spatial/zones.py`, `spatial/indicators.py`.
-- Artefacts `events.parquet`, `zone_metrics.parquet`, `flow_matrix.parquet`, `heatmap.npz`.
+**État au 2026-11-13 : livré côté artefacts et invariants, contrôle manuel `PENDING`.** Détail et protocole : §1.14, décision D-21.
 
-Critères de sortie :
-- Tests synthétiques : entrée/sortie avec hystérésis, zone imbriquée, point sur arête, track perdu en fin de vidéo.
-- Somme des dwell par zone ≤ durée du track + tolérance de 1 frame.
-- Heatmap : somme des cellules = nombre de points de pied accumulés (avant normalisation).
-- Contrôle manuel sur un clip de 5 min : écart ≤ 5 % sur les comptages d'entrées.
-- Aucune métrique en mètres ; tout est en pixels/secondes.
+| Livrable / critère | État | Preuve |
+|---|---|---|
+| `spatial/zones.py`, `spatial/indicators.py` | **fait** | paquet `src/shopsight/spatial/`, contrat public inchangé |
+| `events.parquet`, `zone_metrics.parquet`, `flow_matrix.parquet`, `heatmap.npz` | **fait** | écrits par le pipeline et déclarés dans le manifeste |
+| Tests synthétiques : hystérésis, zone imbriquée, point sur arête, track perdu en fin de clip | **fait** | `tests/test_spatial.py`, `tests/test_audit_spatial.py` |
+| Somme des dwell ≤ durée du track + 1 frame | **fait** | invariant recalculé, 0 violation sur le run réel |
+| Heatmap : somme des cellules = points de pied accumulés | **fait** | 1 497 = 1 497 sur le run réel ; test unitaire dédié |
+| Flux : un `enter` par visite, un flux total égal aux segments | **fait** | 23 = 23 par couche, `share_from_origin` somme à 1 |
+| Contrôle manuel 5 min, écart ≤ 5 % sur les entrées | **`PENDING`** | aucun comptage humain ; outil et protocole prêts (`scripts/audit_spatial.py`) |
+| Aucune métrique en mètres | **fait** | pixels et secondes vidéo uniquement ; `H-10` |
 
 ### MS5 — Re-ID same-camera et Post-hoc Linkage
 **Objectif :** reconstruire des visites à partir de tracklets fragmentés, avec preuve et limites.
@@ -1140,13 +1189,15 @@ Critères de sortie :
 
 **Périmètre du sprint : aucun élément ouvert.** Chaque ancien `PENDING`/`ORPHAN` est clos par une décision, une mesure ou un renvoi explicite vers les dépendances externes (§7.3). Le registre de clôture est conservé en **annexe A** pour la traçabilité ; les risques résiduels restent en §8.
 
-**Hors sprint — MS3 : un `PENDING` documenté, non contournable sans annotation.** Il ne bloque ni la démonstration ni les livrables déjà mesurés, mais il interdit toute revendication de qualité de tracking.
+**Hors sprint — MS3/MS4 : deux `PENDING` documentés, non contournables sans annotation.** Ils ne bloquent ni la démonstration ni les livrables déjà mesurés, mais ils interdisent toute revendication de qualité de tracking ou de justesse des comptages.
 
 | Élément | Statut | Condition de clôture |
 |---|---|---|
 | IDF1, MOTA, IDSW, Frag du tracking | **`PENDING`** | Fournir une GT MOTChallenge complète sur le clip (5 min / ~3 000 frames, ≥ 2 personnes simultanées, identités stables) puis lancer `scripts/evaluate_tracking.py --gt <gt.txt> --pred <run>` ; seuils `IDF1 ≥ 0,65`, `MOTA ≥ 0,60`, `IDSW ≤ 15 %` (§1.13, D-20). |
 | HOTA | **`PENDING`** | Implémenter et tester HOTA, ou maintenir son absence explicite ; non requis par la porte MS3. |
 | Reproductibilité du tracking | **clos** | Deux paires de runs, écart max **0,0 %** sur les compteurs, verdict `PASS` (§1.13). |
+| Contrôle manuel des entrées (5 min, ≤ 5 %) | **`PENDING`** | Fournir `annotations/entries.csv` (`layer,zone_id,entries`) sur un clip continu ≥ 300 s, puis lancer `scripts/audit_spatial.py --run <run> --manual <csv>` ; `PASS` seulement si tous les écarts sont ≤ 5 % (§1.14, D-21). |
+| Invariants spatiaux internes | **clos** | `enter = visites`, flux = segments, dwell ≤ durée + 1 frame, heatmap = observations : 0 violation sur le run réel (§1.14). |
 
 ---
 
@@ -1225,6 +1276,7 @@ Critères de sortie :
 | D-18 | **Protocole d'adoption du modèle externe (2026-11-12)** : le split §1.9 dérivé des 293 images de l'export (`data/processed/yolo_video_split_293`, 135/19/139, images ramenées à 640×360) est le seul jeu de comparaison. Le réentraînement reprend les hyperparamètres résolus de `yolo11n_T4_T44` (yolo11n COCO, 50 epochs, AdamW, `lr0 0,002`, `lrf 0,01`, `seed 0`, `close_mosaic 10`), et les deux modèles sont évalués sur **les mêmes 139 images et les mêmes labels**. | Seuil : mAP50 **> 0,911** et mAP50-95 **> 0,594** (baseline `best.pt` mesurée sur ce test, §1.11), sans régression sur `val` (19 images, 0,731 / 0,479). En dessous, `best.pt` reste en production. Le réentraînement a été exécuté le 2026-11-13 et rejeté (D-19, §1.12). |
 | D-19 | **Réentraînement du split 293 exécuté le 2026-11-13 sur T4 et non adopté** : 48/50 epochs (arrêt anticipé, meilleur epoch 28, 123 s). Sur `val` le nouveau modèle progresse (0,803 / 0,540 contre 0,731 / 0,479), mais sur `test` V03 il régresse à **0,852 / 0,372** contre **0,911 / 0,594** pour `best.pt`. `models/best.pt` reste le modèle de production ; les poids du run ne sont pas adoptés. | Le seuil de D-18 n'est atteint sur aucune des deux métriques de test, l'écart principal étant la localisation (mAP50-95 −37 %) : décalage de domaine V03 que 135 images de V01/V02 ne couvrent pas. Le run explique aussi le 0,994 / 0,758 du modèle externe : c'était de la mémorisation. Détail et artefacts : §1.12. |
 | D-20 | **Protocole d'évaluation du tracking MS3 (2026-11-13)** : la configuration ByteTrack est épinglée et son SHA-256 est consigné dans chaque manifeste ; les métriques CLEAR-MOT/IDF1 ne sont produites que contre une GT MOT explicite (MOTChallenge, identités stables), jamais déduites des boîtes de détection seules. Sans GT, `metrics = null`, statut `PENDING`, code de sortie 2. La reproductibilité ±1 % est vérifiée sur deux paires de runs (écart max **0,0 %**). HOTA reste non implémenté et déclaré `PENDING`. | Le produit ne revendique aucune qualité de tracking tant que la GT n'existe pas. La porte MS3 est franchie côté outillage, manifeste et reproductibilité ; IDF1/MOTA/IDSW restent ouverts. Spécification d'annotation et commandes : §1.13. |
+| D-21 | **Sémantique spatiale MS4 (2026-11-13)** : un `enter` par visite ; `exit` seulement si le track est observé ensuite dans un autre état ; `gap` pour une réapparition dans la même zone ; `end_of_clip` pour un track encore présent à sa dernière observation, jamais transformé en sortie. `dwell = (exit_frame − enter_frame + 1) / fps_effectif`. Les invariants `enter = visites`, flux = segments, dwell ≤ durée + 1 frame, heatmap = observations et `Σ share = 1` sont recalculés par `scripts/audit_spatial.py`. Le contrôle manuel de 5 min (≤ 5 % sur les entrées) reste `PENDING` sans comptage humain indépendant ; aucune métrique en mètres. | Les artefacts spatiaux sont auditables et cohérents entre eux, sans prétendre à une justesse terrain non mesurée. `events.parquet` et `flow_matrix.parquet` deviennent les références ; `transitions.csv` reste une vue compatibilité pour le dashboard. Détail : §1.14. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 
@@ -1239,8 +1291,9 @@ Critères de sortie :
 | 5 | **Pas de frames positives vierges pour le modèle fourni** | 127 des 197 images de test V03 sont dans son export d'entraînement ; les 70 restantes ne portent que 6 boîtes (§1.10, D-17) | Auteur |
 | 6 | **Écart de domaine V03 confirmé par le réentraînement** | Le modèle réentraîné sur 135 images fait 0,852 / 0,372 sur V03 contre 0,911 / 0,594 pour `best.pt` (§1.12, D-19) ; toute amélioration exigerait des annotations V03, hors périmètre | Auteur |
 | 7 | **Vérité terrain MOT pour MS3** | IDF1/MOTA/IDSW/Frag restent `PENDING` ; l'outillage, le manifeste et la reproductibilité ±1 % sont livrés (§1.13, D-20) | Auteur |
+| 8 | **Comptage manuel des entrées pour MS4** | Le contrôle 5 min / ≤ 5 % reste `PENDING` ; les artefacts, invariants et l'outil de comparaison sont livrés (§1.14, D-21) | Auteur |
 
-Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmètre legacy (D-06), planning (D-08), environnement (D-09), dataset mono-vidéo (D-10), périmètre `same_clip` (D-11), Anaconda (D-12), Git (D-13), benchmark externe de détection (D-14), re-split `dataset_v2` en distribution (D-15), split par vidéo (D-16), modèle externe non adopté (D-17), protocole d'adoption (D-18), réentraînement rejeté (D-19), protocole d'évaluation tracking (D-20), poids `best.pt` et zones duales (constatés le 2026-11-05).
+Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmètre legacy (D-06), planning (D-08), environnement (D-09), dataset mono-vidéo (D-10), périmètre `same_clip` (D-11), Anaconda (D-12), Git (D-13), benchmark externe de détection (D-14), re-split `dataset_v2` en distribution (D-15), split par vidéo (D-16), modèle externe non adopté (D-17), protocole d'adoption (D-18), réentraînement rejeté (D-19), protocole d'évaluation tracking (D-20), sémantique spatiale MS4 (D-21), poids `best.pt` et zones duales (constatés le 2026-11-05).
 
 ---
 
