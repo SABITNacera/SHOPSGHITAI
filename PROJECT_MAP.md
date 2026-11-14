@@ -742,6 +742,31 @@ Sur le clip complet, les 15 liens vont de similarité **0,767** à **0,970**, de
 
 **Décision (D-22) :** le linkage same-camera est livré comme **extension documentée** avec descripteurs HSV, portes temporelles/spatiales/apparence et visites auditables ; il ne devient pas une revendication d'identité v1. L'évaluation par paires et le cross-camera restent `PENDING`, sans score inventé.
 
+### 1.16 MS6 — M3 : score pondéré vs Dempster-Shafer (2026-11-14)
+
+**Objet.** MS5 est livré. MS6 demande d'implémenter et de comparer deux lectures construites sur les **mêmes** évidences, avec gestion explicite de l'incertitude : score pondéré de référence et fusion Dempster-Shafer. Le livrable central est `observations.parquet`, secondé par un rapport d'accord et une calibration conditionnelle.
+
+**Livré.**
+
+- `src/shopsight/fusion/` : l'ancien module plat devient un paquet. `fusion/m3.py` porte les masses, la combinaison de Dempster, les décisions tri-état, `weighted_decision` (référence additive) et `agreement` ; `fusion/__init__.py` conserve le contrat public `from shopsight.fusion import ...`.
+- Garde d'indétermination **`u_max = 0,50`** (`FusionConfig.u_max`, validé dans `[0,1]`) : aucune décision ferme (`E` **ou** `not_E`) n'est produite quand `U > u_max`. Le seuil est symétrique et l'incertitude reste exposée.
+- `observations.parquet` : une ligne par couple `(couche, zone, track)` avec **24 colonnes** — identifiant stable `layer:zone_id:track_uid`, visite rattachée (`visit_id`), indices `T/D/V`, score pondéré et sa décision, masses `m_e/m_n/m_u`, `Bel/Pl/U/K` DST, décision compacte `E/not_E/undecided`, accord `agree/partial/disagree`. `engagement.parquet` reste écrit pour la compatibilité du dashboard et de l'ablation E5.
+- `src/shopsight/m3_metrics.py` + `scripts/evaluate_m3.py` : 17 invariants (masses normalisées, `Bel = m(E)`, `U = m(Θ)`, `Pl = Bel + U`, `K` et score dans `[0,1]`, domaines de décision, aucune décision `E` au-delà de `u_max`, identifiants uniques, visite rattachée), compteurs d'accord et taux d'indétermination. Avec un CSV `observation_id,label` (≥ 50 étiquettes, deux classes), le rapport ajoute AUC et Brier pour le score pondéré et `Bel(E)` ; sans labels, `metrics = null` et calibration `PENDING`, code de sortie 0 tant que les invariants passent.
+- Le manifeste porte un bloc `m3` : seuils, poids normalisés, fiabilités, compteurs d'accord, `n_high_uncertainty`, `indeterminacy_rate`, `calibration_status = PENDING` et son motif.
+
+**Résultats sur runs réels** (hors dépôt, `u_max = 0,50`) :
+
+| Run | Observations | DST `E / not_E / indécises` | Score pondéré `E / not_E / indécises` | Accord | `U` max | Décisions changées par `u_max` |
+|---|---:|---|---|---:|---:|---:|
+| V01, 120 frames (`20261114T054801Z_c2584c`) | 38 | 2 / 30 / 6 | 0 / 34 / 4 | 32 `agree`, 6 `partial`, 0 `disagree` (0,8421) | 0,0557 | **0** |
+| V01, clip complet (`20261114T054847Z_5e2d12`) | 220 | 68 / 128 / 24 | 50 / 136 / 34 | 196 `agree`, 22 `partial`, 2 `disagree` (0,8909) | 0,0689 | **0** |
+
+Sur le clip complet, l'ignorance moyenne est **0,0376** (max 0,0689) et le conflit moyen **0,4209** (max 0,6579). Les 22 accords partiels sont mécaniques : 16 observations où le score pondéré est indécis alors que DST décide `E`, et 6 où le score dit `not_E` alors que DST reste indécis. Les 2 désaccords francs sont des cas où le score pondéré dit `not_E` alors que DST décide `E`. `u_max = 0,50` ne modifie **aucune** décision : l'ignorance observée reste très inférieure au seuil. Les invariants passent **17/17** et l'ablation E5 reste identique (accord pondéré/DST 0,891 ; accord consensus/DST 0,918 ; indécis 15,5 % / 19,1 %). Les compteurs MS3/MS4/MS5 sont inchangés (68 engagés / 196 décidés, taux 0,3469 ; 15 liens / 82 visites).
+
+**Ce que MS6 ne prouve pas.** Aucune étiquette d'engagement n'existe : le rapport réel écrit par `scripts/evaluate_m3.py` laisse `metrics = null` et la calibration **`PENDING`**. L'accord score/DST mesure la **cohérence interne** de deux heuristiques, pas leur justesse. Un AUC ou un Brier ne pourra être revendiqué qu'après annotation d'observations des deux classes, avec le protocole `observation_id,label` ; MS6 ne définit d'ailleurs aucune porte de qualité sur ces mesures.
+
+**Décision (D-23) :** la fusion M3 est livrée comme **paquet `fusion/`** avec `observations.parquet` canonique, garde `u_max`, rapport d'accord et calibration conditionnelle. Le score pondéré reste la référence additive ; DST expose l'incertitude. La calibration et les métriques de justesse restent `PENDING` sans labels, sans score inventé.
+
 ---
 
 ## 2. [SYSTEM_FLOW]
@@ -773,7 +798,7 @@ CCTV MP4
   │
   ├─[5] indicators.py ──> zone_metrics.parquet, flow_matrix.parquet, heatmap.npz
   │
-  ├─[6] m3.py ──> observations.parquet (score pondéré vs DST)
+  ├─[6] fusion/m3.py ──> engagement.parquet + observations.parquet (score pondéré vs DST)
   │
   └─[7] dashboard.py (Streamlit, lecture seule) ──> GUI
 ```
@@ -841,6 +866,7 @@ PFE_STRARTUP_RETAIL2027/
 │  ├─ evaluate_tracking.py        # MS3 : CLEAR-MOT/IDF1, PENDING sans GT, repro ±1 %
 │  ├─ audit_spatial.py            # MS4 : invariants spatiaux + controle manuel 5 min
 │  ├─ evaluate_reid.py            # MS5 : paires annotees, PENDING sans paires
+│  ├─ evaluate_m3.py              # MS6 : invariants M3, accord, AUC/Brier conditionnels
 │  ├─ prepare_dataset.py          # LabelMe -> YOLO
 │  └─ build_video_split.py        # split par video (train V01+V02 / val V01 / test V03)
 ├─ src/shopsight/
@@ -856,7 +882,9 @@ PFE_STRARTUP_RETAIL2027/
 │  │  ├─ zones.py                  # affectation point -> zone, hysteresis
 │  │  └─ indicators.py             # segments, dwell, flux, evenements, evidences
 │  ├─ heatmap.py                  # accumulateur de points de pied + rendu
-│  ├─ fusion.py                   # M3 : score pondere + Dempster-Shafer
+│  ├─ fusion/
+│  │  ├─ __init__.py               # contrat public : masses, decisions, accord
+│  │  └─ m3.py                     # score pondere + Dempster-Shafer + u_max
 │  ├─ perception/
 │  │  ├─ __init__.py               # contrat public : Detection, PersonDetector
 │  │  ├─ detector.py               # YOLO11 + ByteTrack, resolution des poids
@@ -865,6 +893,7 @@ PFE_STRARTUP_RETAIL2027/
 │  │  └─ linkage.py                # tracklets, portes, matching glouton, visites
 │  ├─ tracking_metrics.py          # CLEAR-MOT + IDF1 (sans GT = PENDING)
 │  ├─ reid_metrics.py              # Rank-1, mAP, precision/rappel (sans paires = PENDING)
+│  ├─ m3_metrics.py                # invariants M3, accord, AUC/Brier conditionnels
 │  ├─ pipeline.py                 # orchestration bout en bout + manifeste
 │  ├─ cli.py                      # run, validate-zones, bench-logging
 │  └─ dashboard/app.py            # Streamlit, 5 onglets, lecture seule
@@ -877,6 +906,8 @@ PFE_STRARTUP_RETAIL2027/
    ├─ test_audit_spatial.py        # invariants et controle manuel MS4
    ├─ test_heatmap.py
    ├─ test_fusion.py
+   ├─ test_m3_metrics.py          # invariants M3, accord, calibration PENDING
+   ├─ test_evaluate_m3.py         # CLI PASS/FAIL/ERROR et labels conditionnels
    ├─ test_artifacts.py
    ├─ test_logging_setup.py
    ├─ test_perception.py
@@ -968,7 +999,15 @@ Contraintes validées par Pydantic :
 
 #### `observations.parquet` (M3)
 
-`observation_id`, `visit_id`, `track_uid`, `zone_id`, `cues` (struct), `weighted_score`, `dst_belief`, `dst_plausibility`, `dst_uncertainty`, `dst_conflict`, `decision ∈ {E, not_E, undecided}`, `agreement`.
+Une ligne par couple `(couche, zone, track)` — **24 colonnes** :
+
+- identité et rattachement : `observation_id` (`layer:zone_id:track_uid`, stable), `layer`, `zone_id`, `zone_name`, `track_uid`, `visit_id` (visite MS5 contenant le tracklet) ;
+- indices observés : `n_visits`, `revisits`, `dwell_s`, `mean_dist_norm`, `v_T`, `v_D`, `v_V` ;
+- lecture additive : `weighted_score`, `weighted_decision ∈ {E, not_E, undecided}` ;
+- lecture DST : `m_e`, `m_n`, `m_u`, `dst_belief`, `dst_plausibility`, `dst_uncertainty`, `dst_conflict`, `decision ∈ {E, not_E, undecided}` ;
+- comparaison : `agreement ∈ {agree, partial, disagree}` (`partial` = une seule lecture indécise).
+
+`engagement.parquet` reste écrit avec les libellés longs (`engaged`, `not_engaged`, `undecided`) pour la compatibilité du dashboard et de l'ablation E5 ; `observations.parquet` est le contrat M3 canonique et porte les codes compacts imposés ci-dessus.
 
 #### Artefacts agrégés
 
@@ -1009,7 +1048,11 @@ m(A)  = (1 / (1 - K)) · Σ_{B∩C=A} m_1(B)·m_2(C)
 
 Sorties : `Bel(E) = m(E)`, `Pl(E) = Bel(E) + m(Θ)`, `U = m(Θ)`, `K`. Si `K = 1`, la combinaison est indéterminée : on retourne l'ignorance totale et le run continue (pas de crash).
 
-**Décision tri-état** : `engaged` si `Bel(E) ≥ 0,50` **et** `Bel(E) - Bel(N) ≥ 0,10` ; `not_engaged` si le symétrique est vrai ; sinon `undecided`. L'incertitude est exposée, pas masquée.
+**Décision tri-état** : `engaged` si `Bel(E) ≥ 0,50` **et** `Bel(E) - Bel(N) ≥ 0,10` ; `not_engaged` si le symétrique est vrai ; sinon `undecided`. L'incertitude est exposée, pas masquée. Le score pondéré est décidé par la **même règle** appliquée à `S` et `1-S` (`weighted_decision`), ce qui rend l'ablation E5 reproductible avec une implémentation unique.
+
+**Garde d'indétermination `u_max = 0,50`** : si `U > u_max`, aucune décision ferme n'est produite (`undecided`), même si `Bel(E)` dépasse le seuil. Sur le clip complet, `U` plafonne à **0,0689** : la garde ne change **aucune** décision, elle interdit seulement une conclusion téméraire sur un futur clip plus incertain.
+
+**Accord et calibration :** `agreement` compare les deux décisions (`agree`, `partial` si une seule est indécise, `disagree` sinon). Sur le clip complet : 196 `agree`, 22 `partial`, 2 `disagree` (taux 0,8909). Sans étiquettes `observation_id,label`, AUC et Brier ne sont **pas** calculés et la calibration reste `PENDING` ; MS6 ne définit aucune porte de qualité sur ces mesures.
 
 **Agrégation de zone :** le produit expose `engagement_rate = n_engaged / (n_engaged + n_not_engaged)` (visites indécises exclues du dénominateur). Une étiquette binaire majoritaire est conservée à titre indicatif, mais le taux est le KPI : sur le run complet, `caisse` = 42,6 %, `centre` = 28,6 %, `entrée` = 11,1 %, ce qui discrimine correctement les zones. Le score pondéré et la décision DST sont comparés dans l'ablation E5.
 
@@ -1198,16 +1241,18 @@ Critères de sortie :
 ### MS6 — M3 : score pondéré vs Dempster-Shafer
 **Objectif :** implémenter et comparer les deux approches, avec gestion explicite de l'incertitude.
 
-Livrables :
-- `fusion/m3.py`.
-- `observations.parquet`, rapport d'accord/désaccord, calibration.
+**État au 2026-11-14 : livré côté invariants et accord, calibration `PENDING`.** Détail et résultats réels : §1.16, décision D-23.
 
-Critères de sortie :
-- Tests : normalisation des masses, vacuité, `K → 1`, combinaison associative, seuils de décision.
-- 100 % des observations ont `Bel`, `Pl`, `U`, `K` finis et dans `[0,1]`.
-- Rapport du taux d'accord score/DST et du taux d'indécision.
-- Si labels disponibles : AUC et Brier score rapportés ; sinon, calibration explicitement non revendiquée.
-- Aucune décision `E` si `U > U_max`.
+| Livrable / critère | État | Preuve |
+|---|---|---|
+| `fusion/m3.py` + contrat public conservé | **fait** | paquet `src/shopsight/fusion/` ; `from shopsight.fusion import ...` inchangé |
+| `observations.parquet` (24 colonnes) | **fait** | écrit par le pipeline, déclaré dans le manifeste ; 220 observations sur le clip complet |
+| Rapport d'accord/désaccord et taux d'indécision | **fait** | `scripts/evaluate_m3.py` ; 196 `agree` / 22 `partial` / 2 `disagree` (0,8909) |
+| Normalisation des masses, vacuité, `K → 1`, combinaison associative, seuils | **fait** | `tests/test_fusion.py` ; 232 tests au total, Ruff 0 erreur |
+| `Bel`, `Pl`, `U`, `K` finis et dans `[0,1]` sur 100 % des observations | **fait** | 17/17 invariants sur les deux runs réels ; `Pl = Bel + U` vérifié |
+| Aucune décision `E` si `U > U_max` | **fait** | `u_max = 0,50` ; `U` max 0,0689, **0** décision changée ; test dédié |
+| AUC et Brier si labels disponibles | **outillé, `PENDING`** | sans `observation_id,label`, `metrics = null` ; aucune calibration revendiquée |
+| Justesse terrain de l'engagement | **`PENDING`** | aucune étiquette annotée ; l'accord mesure la cohérence interne, pas la vérité |
 
 ### MS7 — Dashboard analytique
 **Objectif :** restituer les artefacts via une GUI locale stable.
@@ -1245,7 +1290,7 @@ Critères de sortie :
 
 **Périmètre du sprint : aucun élément ouvert.** Chaque ancien `PENDING`/`ORPHAN` est clos par une décision, une mesure ou un renvoi explicite vers les dépendances externes (§7.3). Le registre de clôture est conservé en **annexe A** pour la traçabilité ; les risques résiduels restent en §8.
 
-**Hors sprint — MS3/MS4/MS5 : `PENDING` documentés, non contournables sans annotation.** Ils ne bloquent ni la démonstration ni les livrables déjà mesurés, mais ils interdisent toute revendication de qualité de tracking, de justesse des comptages ou d'identité Re-ID.
+**Hors sprint — MS3/MS4/MS5/MS6 : `PENDING` documentés, non contournables sans annotation.** Ils ne bloquent ni la démonstration ni les livrables déjà mesurés, mais ils interdisent toute revendication de qualité de tracking, de justesse des comptages, d'identité Re-ID ou de calibration M3.
 
 | Élément | Statut | Condition de clôture |
 |---|---|---|
@@ -1257,6 +1302,8 @@ Critères de sortie :
 | Paires Re-ID same-camera annotées | **`PENDING`** | Fournir `annotations/reid_pairs.csv` (`track_a,track_b,label`, ≥ 100 paires avec positifs et négatifs), puis lancer `scripts/evaluate_reid.py --run <run> --pairs <csv>` ; `PASS` seulement si précision ≥ 0,90 et rappel ≥ 0,60 (§1.15, D-22). |
 | Re-ID cross-camera | **`PENDING`** | Hors périmètre v1 : aucun dataset inter-caméras ; aucune revendication possible. |
 | Invariants de linkage et visites | **clos** | Zéro cycle, zéro chevauchement temporel, un successeur/prédécesseur au plus, couverture complète, `Σ n_observations` conservé ; 15 liens / 82 visites sur le run complet (§1.15). |
+| Invariants M3 (`Bel/Pl/U/K`, `u_max`, accord) | **clos** | 17/17 contrôles sur les deux runs réels ; masses normalisées, `Pl = Bel + U`, aucune décision `E` au-delà de `u_max`, 196 `agree` / 22 `partial` / 2 `disagree` (§1.16, D-23). |
+| Calibration M3 (AUC, Brier) | **`PENDING`** | Fournir `annotations/m3_labels.csv` (`observation_id,label`, ≥ 50 étiquettes avec les deux classes), puis lancer `scripts/evaluate_m3.py --run <run> --labels <csv>` ; sans labels, `metrics = null` et aucune calibration n'est revendiquée (§1.16, D-23). |
 
 ---
 
@@ -1337,6 +1384,7 @@ Critères de sortie :
 | D-20 | **Protocole d'évaluation du tracking MS3 (2026-11-13)** : la configuration ByteTrack est épinglée et son SHA-256 est consigné dans chaque manifeste ; les métriques CLEAR-MOT/IDF1 ne sont produites que contre une GT MOT explicite (MOTChallenge, identités stables), jamais déduites des boîtes de détection seules. Sans GT, `metrics = null`, statut `PENDING`, code de sortie 2. La reproductibilité ±1 % est vérifiée sur deux paires de runs (écart max **0,0 %**). HOTA reste non implémenté et déclaré `PENDING`. | Le produit ne revendique aucune qualité de tracking tant que la GT n'existe pas. La porte MS3 est franchie côté outillage, manifeste et reproductibilité ; IDF1/MOTA/IDSW restent ouverts. Spécification d'annotation et commandes : §1.13. |
 | D-21 | **Sémantique spatiale MS4 (2026-11-13)** : un `enter` par visite ; `exit` seulement si le track est observé ensuite dans un autre état ; `gap` pour une réapparition dans la même zone ; `end_of_clip` pour un track encore présent à sa dernière observation, jamais transformé en sortie. `dwell = (exit_frame − enter_frame + 1) / fps_effectif`. Les invariants `enter = visites`, flux = segments, dwell ≤ durée + 1 frame, heatmap = observations et `Σ share = 1` sont recalculés par `scripts/audit_spatial.py`. Le contrôle manuel de 5 min (≤ 5 % sur les entrées) reste `PENDING` sans comptage humain indépendant ; aucune métrique en mètres. | Les artefacts spatiaux sont auditables et cohérents entre eux, sans prétendre à une justesse terrain non mesurée. `events.parquet` et `flow_matrix.parquet` deviennent les références ; `transitions.csv` reste une vue compatibilité pour le dashboard. Détail : §1.14. |
 | D-22 | **Re-ID same-camera et linkage post-hoc MS5 (2026-11-14)** : descripteur **HSV déterministe** (3 bandes × 12×8×4 = 1 152 dims, L2-normalisé), sans poids téléchargé ni biométrie ; portes `gap ∈ [0,5 s ; 600 s]`, distance normalisée ≤ 0,5, cosinus ≥ 0,75 ; matching glouton avec un successeur/prédécesseur au plus, sans cycle ni chevauchement temporel ; score `0,7 sim + 0,2 exp(−gap/60) + 0,1 (1 − dist)`. Le pipeline écrit `reid.parquet`, `links.parquet`, `visits.parquet` et un bloc `reid` dans le manifeste. L'évaluation par paires exige ≥ 100 paires annotées (précision ≥ 0,90, rappel ≥ 0,60) ; sans paires, `metrics = null` et `PENDING`. | Le linkage est livré comme **extension documentée**, jamais comme identité v1 : `link_rate` mesure la fragmentation reconstituée (15 liens / 82 visites sur le clip complet), pas une précision. L'évaluation par paires et le cross-camera restent `PENDING` ; aucun score n'est inventé. Détail : §1.15. |
+| D-23 | **M3 livré comme paquet `fusion/` avec `observations.parquet` canonique (2026-11-14)** : `fusion/m3.py` conserve les masses, Dempster, les décisions tri-état et ajoute `weighted_decision` (référence additive) et `agreement` ; `fusion/__init__.py` préserve `from shopsight.fusion import ...`. `observations.parquet` porte 24 colonnes, dont `visit_id`, les indices `T/D/V`, les masses, `Bel/Pl/U/K`, les deux décisions compactes `E/not_E/undecided` et l'accord. Garde **`u_max = 0,50`** : aucune décision ferme au-delà ; sur le clip complet `U` max = 0,0689, donc **0** décision changée. `scripts/evaluate_m3.py` vérifie 17 invariants et mesure l'accord ; AUC/Brier ne sont calculés qu'avec ≥ 50 étiquettes des deux classes. | Le score pondéré reste la référence ; DST expose l'incertitude. Résultats du clip complet : 220 observations, DST 68 `E` / 128 `not_E` / 24 indécises, score 50 / 136 / 34, 196 `agree` / 22 `partial` / 2 `disagree` (0,8909), 17/17 invariants. L'ablation E5 reste identique (0,891 / 0,918). Sans labels, calibration `PENDING`, aucun score inventé. Détail : §1.16. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 
@@ -1353,8 +1401,9 @@ Critères de sortie :
 | 7 | **Vérité terrain MOT pour MS3** | IDF1/MOTA/IDSW/Frag restent `PENDING` ; l'outillage, le manifeste et la reproductibilité ±1 % sont livrés (§1.13, D-20) | Auteur |
 | 8 | **Comptage manuel des entrées pour MS4** | Le contrôle 5 min / ≤ 5 % reste `PENDING` ; les artefacts, invariants et l'outil de comparaison sont livrés (§1.14, D-21) | Auteur |
 | 9 | **Paires Re-ID same-camera annotées pour MS5** | Rank-1/mAP/précision/rappel restent `PENDING` ; descripteurs, linkage, visites et outil d'évaluation sont livrés (§1.15, D-22) | Auteur |
+| 10 | **Étiquettes d'engagement M3 pour MS6** | AUC et Brier restent `PENDING` ; `observations.parquet`, les 17 invariants, l'accord et l'outil de calibration sont livrés (§1.16, D-23) | Auteur |
 
-Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmètre legacy (D-06), planning (D-08), environnement (D-09), dataset mono-vidéo (D-10), périmètre `same_clip` (D-11), Anaconda (D-12), Git (D-13), benchmark externe de détection (D-14), re-split `dataset_v2` en distribution (D-15), split par vidéo (D-16), modèle externe non adopté (D-17), protocole d'adoption (D-18), réentraînement rejeté (D-19), protocole d'évaluation tracking (D-20), sémantique spatiale MS4 (D-21), Re-ID same-camera comme extension (D-22), poids `best.pt` et zones duales (constatés le 2026-11-05).
+Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmètre legacy (D-06), planning (D-08), environnement (D-09), dataset mono-vidéo (D-10), périmètre `same_clip` (D-11), Anaconda (D-12), Git (D-13), benchmark externe de détection (D-14), re-split `dataset_v2` en distribution (D-15), split par vidéo (D-16), modèle externe non adopté (D-17), protocole d'adoption (D-18), réentraînement rejeté (D-19), protocole d'évaluation tracking (D-20), sémantique spatiale MS4 (D-21), Re-ID same-camera comme extension (D-22), M3 `observations.parquet` et garde `u_max` (D-23), poids `best.pt` et zones duales (constatés le 2026-11-05).
 
 ---
 
@@ -1368,7 +1417,7 @@ Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmè
 | Dette du prototype legacy (bugs, absence de tests, Re-ID non reproductible) | Élevée | Élevé | Baseline MS0 ; portage sélectif §3.7 ; tests unitaires ; ne pas corriger en place. |
 | Dérive de périmètre (LRP, RTSP/webcam) | Moyenne | Moyen | Retrait du produit, conservation dans `legacy/` ; scope §6 opposable. |
 | Re-ID cross-camera impossible | Certaine | Moyen | Périmètre same-camera explicite ; `PENDING` tracé. |
-| M3 mal spécifié | Moyenne | Élevé | Figer la spec et les formules avant MS6 ; tests unitaires. |
+| M3 mal spécifié | **Faible** | Moyen | Spec et formules figées (D-07), implémentées et testées (D-23) : 17 invariants, `u_max`, accord mesuré. Risque résiduel : calibration AUC/Brier `PENDING` sans étiquettes. |
 | Dérive de versions | Moyenne | Moyen | `conda list --explicit` + `pip freeze`, manifeste, poids hashés. |
 | Licence AGPL | Moyenne | Élevé | Décision juridique avant industrialisation ; prototype recherche assumé. |
 | Confidentialité CCTV | Moyenne | Élevé | Pas de visage/démographie ; pseudonymisation ; pas de crops persistés ; DPIA. |

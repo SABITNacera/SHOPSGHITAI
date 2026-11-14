@@ -49,6 +49,7 @@ Prototype de soutenance (Master 2). Il remplace le prototype legacy
 | Coherence interne (E2) | **17/17** controles verts, ecart dwell agrege 0,00 s |
 | Reproductibilite (E3) | **9/9** artefacts identiques entre deux runs, 0 ecart |
 | Ablation M3 (E5) | accord pondere/DST 0,891 ; accord consensus/DST 0,918 ; indecis 15,5 % / 19,1 % |
+| Garde M3 `u_max` | 0,50 ; ignorance max observee 0,0689 ; **0** decision changee |
 | Baseline legacy | 85 min 05 s pour le meme clip, soit **~18x plus lent** |
 
 Le detail des experiences E1-E5 et le manifeste sont dans `runs/<run_id>/`
@@ -322,6 +323,36 @@ aucune precision d'identite n'est revendiquee. Le `link_rate` mesure la
 fragmentation reconstituee. Le cross-camera reste hors perimetre v1 et
 **`PENDING`**. Protocole : `PROJECT_MAP.md` §1.15, D-22.
 
+### 1.11 M3 : score pondere vs Dempster-Shafer (2026-11-14)
+
+MS5 est livre. MS6 compare deux lectures sur les **memes** evidences et expose
+l'incertitude au lieu de la masquer.
+
+- `fusion/` remplace le module plat : `m3.py` porte masses, Dempster et
+  decisions ; `__init__.py` conserve `from shopsight.fusion import ...`.
+- `observations.parquet` (24 colonnes) devient le contrat M3 canonique :
+  `observation_id` stable, `visit_id`, indices `T/D/V`, score pondere et sa
+  decision, masses, `Bel/Pl/U/K`, decisions `E/not_E/undecided`, accord.
+  `engagement.parquet` reste ecrit pour le dashboard et l'ablation E5.
+- Garde `u_max = 0,50` : aucune decision ferme si `U > u_max`. Sur le clip
+  complet, `U` plafonne a 0,0689, donc **aucune** decision n'est modifiee.
+- `scripts/evaluate_m3.py` verifie **17 invariants** et mesure l'accord. Sans
+  CSV `observation_id,label`, AUC et Brier restent `null` et la calibration
+  est **`PENDING`** ; avec >= 50 etiquettes des deux classes, les deux mesures
+  sont rapportees, sans porte de qualite inventee.
+
+Runs reels V01 (non versionnes) :
+
+| Run | Observations | DST `E / not_E / indecises` | Score pondere `E / not_E / indecises` | Accord | `U` max |
+|---|---:|---|---|---:|---:|
+| 120 frames | 38 | 2 / 30 / 6 | 0 / 34 / 4 | 0,8421 | 0,0557 |
+| clip complet | 220 | 68 / 128 / 24 | 50 / 136 / 34 | **0,8909** | 0,0689 |
+
+Sur le clip complet : 196 `agree`, 22 `partial`, 2 `disagree`, conflit moyen
+0,4209 (max 0,6579), 17/17 invariants. Ces chiffres mesurent la **coherence
+interne** de deux heuristiques, pas leur justesse terrain. Protocole :
+`PROJECT_MAP.md` §1.16, D-23.
+
 ---
 
 ## 2. Installation (Windows, sans ecrire sur C:)
@@ -394,7 +425,7 @@ le run le plus recent ; pour en imposer un :
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
 
-Etat au 2026-11-14 : **195 tests, 0 echec**, Ruff 0 erreur.
+Etat au 2026-11-14 : **232 tests, 0 echec**, Ruff 0 erreur.
 
 ### 3.5 Datasets et evaluation de detection
 
@@ -501,7 +532,35 @@ Le rapport contient Rank-1, mAP, precision et rappel au seuil de similarite, et
 applique la porte **precision >= 0,90 et rappel >= 0,60**. Les labels ne doivent
 jamais etre deduits du tracking ni de la similarite.
 
-### 3.9 Baseline legacy (comparaison)
+### 3.9 Evaluation M3 (MS6)
+
+Le script lit `observations.parquet`, verifie **17 invariants** (masses
+normalisees, `Bel = m(E)`, `U = m(Theta)`, `Pl = Bel + U`, `K` et score dans
+`[0,1]`, domaines de decision, aucune decision `E` au-dela de `u_max`,
+identifiants uniques, visite rattachee) et mesure l'accord score pondere / DST.
+
+```powershell
+& '.\.venv\python.exe' scripts\evaluate_m3.py --run runs\<id>
+```
+
+Sans fichier de labels, le rapport ecrit `calibration.status = "PENDING"` et
+`calibration.metrics = null` : aucun AUC ni Brier n'est invente. Le code de
+sortie vaut 0 tant que les invariants passent, 3 sur echec d'invariant, 4 sur
+entree invalide.
+
+Avec un CSV `observation_id,label` (1 = engagement observe, 0 = non engagement,
+>= 50 etiquettes avec les deux classes) :
+
+```powershell
+& '.\.venv\python.exe' scripts\evaluate_m3.py --run runs\<id> --labels annotations\m3_labels.csv
+```
+
+Le rapport ajoute alors AUC et Brier pour le score pondere et pour `Bel(E)`.
+MS6 ne definit **aucune porte de qualite** sur ces mesures : elles sont
+rapportees, pas transformees en certification terrain. Le label ne doit jamais
+etre deduit du score ni de la decision du modele.
+
+### 3.10 Baseline legacy (comparaison)
 
 Le prototype d'origine est conserve intact dans `legacy/cctv_heatmap/`. Il se lance en
 mode headless, mais trois precautions sont necessaires : encodage UTF-8, configuration
@@ -549,6 +608,7 @@ runs/<run_id>/
   visits.parquet         # chaines de tracklets : track_uids, zones, revisites
   transitions.csv        # transitions entre zones consecutives (vue dashboard)
   engagement.parquet     # evidences T/D/V + fusion DST par (track, zone)
+  observations.parquet   # contrat M3 : 24 colonnes, score + DST + accord
   zone_engagement.csv    # agregation M3 par zone + decision
   heatmap.npz            # matrice brute des points de pied (donnee)
   heatmap.png            # rendu gaussien colore (vue)
@@ -565,7 +625,11 @@ par visite, une sortie seulement si elle est observee, et une fin de clip jamais
 transformee en sortie. Le bloc `reid` documente le backend HSV, les seuils, les
 poids, `n_tracklets`, `n_links`, `n_visits` et `link_rate`, avec
 `metrics_status = "PENDING"` et `cross_camera_status = "PENDING"` : le produit ne
-revendique aucune identite, seulement des visites reconstituees.
+revendique aucune identite, seulement des visites reconstituees. Le bloc `m3`
+consigne `u_max`, les seuils, les poids normalises, les fiabilites, les
+compteurs d'accord (`dst_*`, `weighted_*`, `agree`/`partial`/`disagree`),
+`n_high_uncertainty`, `indeterminacy_rate` et `calibration_status = "PENDING"`
+avec son motif, tant qu'aucune etiquette `observation_id,label` n'existe.
 
 ---
 
@@ -598,6 +662,21 @@ masquee. Au niveau d'une zone, le produit expose le **taux d'engagement** :
 `n_engaged / (n_engaged + n_not_engaged)` (les visites indecises sont exclues du
 denominateur), et non une etiquette binaire qui masquerait une minorite engagee.
 
+Les deux lectures sont decidees par la **meme regle** : le score pondere est
+traite comme une croyance `S` sur `E` et `1-S` sur `N` (`weighted_decision`),
+ce qui rend l'ablation E5 reproductible avec une implementation unique.
+
+**Garde d'indetermination `u_max = 0,50`** : si `U > u_max`, aucune decision
+ferme n'est produite, meme si `Bel(E)` depasse le seuil. Sur le clip complet,
+`U` plafonne a 0,0689 : la garde ne change **aucune** decision, elle interdit
+seulement une conclusion temeraire sur un clip plus incertain.
+
+`observations.parquet` porte, par couple `(couche, zone, track)`, les deux
+decisions compactes (`E`, `not_E`, `undecided`) et l'accord (`agree`,
+`partial` si une seule lecture est indecise, `disagree` sinon). Sans
+etiquettes `observation_id,label`, AUC et Brier ne sont pas calcules : la
+calibration reste **`PENDING`** et MS6 ne revendique aucune justesse terrain.
+
 ---
 
 ## 6. Zones
@@ -620,7 +699,9 @@ hysteresis de 6 px pour eviter le clignotement aux frontieres.
 config/            zones.json, bytetrack.yaml
 models/            yolo11n.pt (fallback COCO), best.pt (modele fine-tune)
 src/shopsight/     package applicatif (config, zones, video, spatial, heatmap,
-                   fusion, tracking_metrics, pipeline, cli, dashboard)
+                   m3_metrics, pipeline, cli, dashboard)
+src/shopsight/fusion/       __init__.py (contrat public), m3.py (score pondere,
+                            Dempster-Shafer, decisions, garde u_max)
 src/shopsight/perception/   detector.py (YOLO11 + ByteTrack), tracker.py
                             (config epinglee, validation, SHA-256),
                             reid.py (descripteur HSV), linkage.py (tracklets,
@@ -631,8 +712,10 @@ tests/             tests unitaires + integration (detecteur simule)
 scripts/           evaluate.py (E1-E5), evaluate_tracking.py (MS3 : CLEAR-MOT,
                    IDF1, PENDING sans GT, repro ±1 %), audit_spatial.py (MS4 :
                    invariants + controle manuel 5 min), evaluate_reid.py (MS5 :
-                   paires annotees, PENDING sans paires), prepare_dataset.py
-                   (LabelMe -> YOLO), build_video_split.py (split par video)
+                   paires annotees, PENDING sans paires), evaluate_m3.py (MS6 :
+                   17 invariants, accord, AUC/Brier conditionnels),
+                   prepare_dataset.py (LabelMe -> YOLO), build_video_split.py
+                   (split par video)
 dataset_v2/        dataset YOLO re-split (non versionne)
 videos/            V01/V02/V03 brutes (non versionnees)
 legacy/            prototype d'origine, intact

@@ -52,6 +52,11 @@ class FusionConfig(BaseModel):
     )
     engaged_belief: float = Field(default=0.50, ge=0.0, le=1.0)
     decision_margin: float = Field(default=0.10, ge=0.0, le=1.0)
+    #: Garde d'indetermination : au-dela de cette ignorance, aucune decision
+    #: ferme n'est produite. La valeur par defaut (0,50) est tres au-dessus de
+    #: l'ignorance observee sur le clip (max 0,0689), donc elle ne modifie pas
+    #: les compteurs : elle interdit seulement les decisions temeraires.
+    u_max: float = Field(default=0.50, ge=0.0, le=1.0)
 
     @model_validator(mode="after")
     def _check_evidence(self) -> FusionConfig:

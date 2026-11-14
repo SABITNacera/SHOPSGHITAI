@@ -31,9 +31,10 @@ from shopsight.artifacts import (
     write_table,
 )
 from shopsight.config import PipelineConfig
-from shopsight.fusion import fuse
+from shopsight.fusion import agreement, fuse, short_decision, weighted_decision
 from shopsight.heatmap import HeatmapAccumulator
 from shopsight.logging_setup import LogHandle, configure_logging
+from shopsight.m3_metrics import summarize_observations
 from shopsight.perception import (
     Detection,
     PersonDetector,
@@ -67,6 +68,7 @@ LIMITATIONS = [
     "Evaluation en distribution (meme clip) : voir evaluation_scope.",
     "Aucune calibration metrique : toutes les distances sont en pixels.",
     "Aucune annotation MOT : pas de MOTA/IDF1/HOTA.",
+    "Aucune etiquette d'engagement annotee : AUC et Brier M3 restent PENDING.",
     "Aucune analyse demographique ni reconnaissance faciale.",
 ]
 
@@ -102,6 +104,15 @@ ENGAGEMENT_COLUMNS = [
     "layer", "zone_id", "zone_name", "track_id", "dwell_s", "n_visits", "revisits",
     "mean_dist_norm", "v_T", "v_D", "v_V", "m_e", "m_n", "m_u", "belief_e",
     "plausibility_e", "uncertainty", "conflict", "weighted_score", "decision",
+]
+OBSERVATION_COLUMNS = [
+    "observation_id", "layer", "zone_id", "zone_name", "track_uid", "visit_id",
+    "n_visits", "revisits", "dwell_s", "mean_dist_norm",
+    "v_T", "v_D", "v_V",
+    "weighted_score", "weighted_decision",
+    "m_e", "m_n", "m_u",
+    "dst_belief", "dst_plausibility", "dst_uncertainty", "dst_conflict",
+    "decision", "agreement",
 ]
 
 
@@ -463,7 +474,13 @@ def run(
         stage_spatial_s = time.perf_counter() - stage_start
 
         stage_start = time.perf_counter()
+        visit_id_by_track = {
+            int(track_id): str(visit["visit_id"])
+            for visit in visits
+            for track_id in visit["track_uids"]
+        }
         engagement_rows: list[dict[str, Any]] = []
+        observation_rows: list[dict[str, Any]] = []
         for layer in LAYERS:
             for evidence_row in segment_evidence(
                 segments_by_layer[layer],
@@ -488,11 +505,50 @@ def run(
                     weights=cfg.fusion.weights,
                     engaged_threshold=cfg.fusion.engaged_belief,
                     margin=cfg.fusion.decision_margin,
+                    u_max=cfg.fusion.u_max,
                 )
                 engagement_rows.append({**evidence_row, **result.to_dict()})
 
+                weighted = weighted_decision(
+                    result.weighted_score,
+                    cfg.fusion.engaged_belief,
+                    cfg.fusion.decision_margin,
+                )
+                track_id = int(evidence_row["track_id"])
+                zone_id = int(evidence_row["zone_id"])
+                observation_rows.append(
+                    {
+                        "observation_id": f"{layer}:{zone_id}:{track_id}",
+                        "layer": layer,
+                        "zone_id": zone_id,
+                        "zone_name": evidence_row["zone_name"],
+                        "track_uid": track_id,
+                        "visit_id": visit_id_by_track.get(track_id),
+                        "n_visits": int(evidence_row["n_visits"]),
+                        "revisits": int(evidence_row["revisits"]),
+                        "dwell_s": float(evidence_row["dwell_s"]),
+                        "mean_dist_norm": float(evidence_row["mean_dist_norm"]),
+                        "v_T": float(evidence_row["v_T"]),
+                        "v_D": float(evidence_row["v_D"]),
+                        "v_V": float(evidence_row["v_V"]),
+                        "weighted_score": result.weighted_score,
+                        "weighted_decision": short_decision(weighted),
+                        "m_e": result.m_e,
+                        "m_n": result.m_n,
+                        "m_u": result.m_u,
+                        "dst_belief": result.belief_e,
+                        "dst_plausibility": result.plausibility_e,
+                        "dst_uncertainty": result.uncertainty,
+                        "dst_conflict": result.conflict,
+                        "decision": short_decision(result.decision),
+                        "agreement": agreement(weighted, result.decision),
+                    }
+                )
+
         engagement_df = _frame_or_empty(engagement_rows, ENGAGEMENT_COLUMNS)
+        observations_df = _frame_or_empty(observation_rows, OBSERVATION_COLUMNS)
         zone_engagement_df = _aggregate_engagement(engagement_df, zone_metrics_df)
+        m3_summary = summarize_observations(observations_df, cfg.fusion.u_max)
         stage_fusion_s = time.perf_counter() - stage_start
 
         stage_start = time.perf_counter()
@@ -517,6 +573,7 @@ def run(
         write_table(links_df, run_dir / "links.parquet")
         write_table(visits_df, run_dir / "visits.parquet")
         write_table(engagement_df, run_dir / "engagement.parquet")
+        write_table(observations_df, run_dir / "observations.parquet")
         write_table(zone_engagement_df, run_dir / "zone_engagement.csv")
         stage_write_s = time.perf_counter() - stage_start
 
@@ -579,6 +636,26 @@ def run(
                     "scripts/evaluate_reid.py quand elle existe ; aucun score n'est invente"
                 ),
             },
+            "m3": {
+                "u_max": cfg.fusion.u_max,
+                "engaged_belief": cfg.fusion.engaged_belief,
+                "decision_margin": cfg.fusion.decision_margin,
+                "weights": {
+                    key: round(value, 6)
+                    for key, value in cfg.fusion.normalized_weights().items()
+                },
+                "reliability": {
+                    key: round(value, 6) for key, value in cfg.fusion.reliability.items()
+                },
+                **m3_summary,
+                "calibration_status": "PENDING",
+                "calibration_pending_reason": (
+                    "aucune etiquette observation_id,label : AUC et Brier ne sont "
+                    "pas mesures ; utiliser scripts/evaluate_m3.py --labels quand "
+                    "elle existe ; aucun score n'est invente"
+                ),
+                "evaluation_scope": "same_clip",
+            },
             "config": cfg.model_dump(),
             "config_sha256": hash_json(cfg.model_dump()),
             "processing": {
@@ -611,6 +688,10 @@ def run(
                 "engagement_rate": round(engagement_rate, 4),
                 "mean_belief_e": mean_belief_e,
                 "mean_conflict": mean_conflict,
+                "m3_observations": m3_summary["n_observations"],
+                "m3_agreement_rate": m3_summary["agreement_rate"],
+                "m3_indeterminacy_rate": m3_summary["indeterminacy_rate"],
+                "m3_high_uncertainty": m3_summary["n_high_uncertainty"],
             },
             "artifacts": {
                 "tracks": "tracks.parquet",
@@ -624,6 +705,7 @@ def run(
                 "links": "links.parquet",
                 "visits": "visits.parquet",
                 "engagement": "engagement.parquet",
+                "observations": "observations.parquet",
                 "zone_engagement": "zone_engagement.csv",
                 "heatmap_raw": Path(heatmap_paths["raw"]).name,
                 "heatmap_render": Path(heatmap_paths["render"]).name,

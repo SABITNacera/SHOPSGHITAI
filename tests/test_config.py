@@ -42,6 +42,15 @@ def test_zero_weight_sum_rejected() -> None:
         FusionConfig(weights={"T": 0.0, "D": 0.0, "V": 0.0})
 
 
+def test_u_max_default_and_bounds() -> None:
+    assert FusionConfig().u_max == pytest.approx(0.50)
+    assert FusionConfig(u_max=0.25).u_max == pytest.approx(0.25)
+    with pytest.raises(ValidationError):
+        FusionConfig(u_max=1.5)
+    with pytest.raises(ValidationError):
+        FusionConfig(u_max=-0.1)
+
+
 def test_extra_fields_forbidden() -> None:
     with pytest.raises(ValidationError):
         DetectorConfig(unexpected=1)  # type: ignore[call-arg]

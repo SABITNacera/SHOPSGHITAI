@@ -6,11 +6,14 @@ import pytest
 
 from shopsight.fusion import (
     Mass,
+    agreement,
     basic_probability_assignment,
     combine_all,
     decide,
     dempster_combine,
     fuse,
+    short_decision,
+    weighted_decision,
 )
 
 RELIABILITY = {"T": 0.85, "D": 0.75, "V": 0.70}
@@ -74,6 +77,53 @@ def test_decide_engaged_requires_threshold_and_margin() -> None:
     assert decide(0.55, 0.50) == "undecided"
     assert decide(0.20, 0.70) == "not_engaged"
     assert decide(0.40, 0.40) == "undecided"
+
+
+def test_decide_u_max_blocks_firm_decisions() -> None:
+    # Sans incertitude fournie, le seuil u_max ne s'applique pas.
+    assert decide(0.90, 0.05) == "engaged"
+    # Ignorance au-dessus de u_max : aucune etiquette ferme, meme avec Bel eleve.
+    assert decide(0.90, 0.05, uncertainty=0.90, u_max=0.50) == "undecided"
+    assert decide(0.92, 0.01, uncertainty=0.51, u_max=0.50) == "undecided"
+    # A la limite exacte, la garde ne se declenche pas.
+    assert decide(0.90, 0.05, uncertainty=0.50, u_max=0.50) == "engaged"
+    with pytest.raises(ValueError):
+        decide(0.90, 0.05, uncertainty=0.10, u_max=1.5)
+
+
+def test_weighted_decision_is_the_reference_rule() -> None:
+    assert weighted_decision(0.90) == "engaged"
+    assert weighted_decision(0.55) == "engaged"
+    assert weighted_decision(0.54) == "undecided"
+    assert weighted_decision(0.46) == "undecided"
+    assert weighted_decision(0.45) == "not_engaged"
+    assert weighted_decision(0.10) == "not_engaged"
+
+
+def test_agreement_and_short_decision_codes() -> None:
+    assert agreement("engaged", "engaged") == "agree"
+    assert agreement("engaged", "undecided") == "partial"
+    assert agreement("undecided", "not_engaged") == "partial"
+    assert agreement("engaged", "not_engaged") == "disagree"
+    assert short_decision("engaged") == "E"
+    assert short_decision("not_engaged") == "not_E"
+    assert short_decision("undecided") == "undecided"
+    with pytest.raises(ValueError):
+        short_decision("maybe")
+
+
+def test_fuse_applies_u_max_gate_and_can_change_decision() -> None:
+    evidence = {"T": 0.95, "D": 0.90, "V": 0.80}
+    permissive = fuse(evidence=evidence, reliability=RELIABILITY, weights=WEIGHTS)
+    strict = fuse(
+        evidence=evidence,
+        reliability={"T": 0.5, "D": 0.5, "V": 0.5},
+        weights=WEIGHTS,
+        u_max=0.10,
+    )
+    assert permissive.decision == "engaged"
+    assert strict.uncertainty > 0.10
+    assert strict.decision == "undecided"
 
 
 def test_fuse_high_evidence_yields_engaged() -> None:

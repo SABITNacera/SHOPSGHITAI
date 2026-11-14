@@ -16,6 +16,14 @@ Source       Valeur
 
 La source ``I`` (interaction) du prototype legacy est **abandonnee** : aucune
 donnee ne permet de l'observer.
+
+Deux decisions sont exposees, sur les **memes** evidences :
+
+- ``weighted_score`` / ``weighted_decision`` : reference additive ;
+- ``Bel/Pl/U/K`` / ``decision`` : fusion Dempster-Shafer.
+
+Une garde d'indetermination ``u_max`` interdit toute decision ferme quand
+l'ignorance depasse ce seuil : l'incertitude est exposee, jamais masquee.
 """
 
 from __future__ import annotations
@@ -26,6 +34,12 @@ import numpy as np
 
 EPSILON = 1e-12
 DECISIONS = ("engaged", "not_engaged", "undecided")
+
+#: Codes compacts utilises par ``observations.parquet`` (contrat §3.3).
+DECISION_CODES = {"engaged": "E", "not_engaged": "not_E", "undecided": "undecided"}
+OBSERVATION_DECISIONS = ("E", "not_E", "undecided")
+AGREEMENTS = ("agree", "partial", "disagree")
+DEFAULT_U_MAX = 0.50
 
 
 @dataclass(frozen=True)
@@ -105,18 +119,67 @@ def decide(
     belief_n: float,
     engaged_threshold: float = 0.5,
     margin: float = 0.10,
+    *,
+    uncertainty: float | None = None,
+    u_max: float = DEFAULT_U_MAX,
 ) -> str:
     """Decision tri-etat : ``engaged``, ``not_engaged`` ou ``undecided``.
 
     Une zone n'est declaree engagee que si la croyance depasse le seuil **et**
     depasse celle de la proposition contraire d'au moins ``margin``. Sinon on
     assume l'incertitude plutot que de forcer une etiquette.
+
+    Si ``uncertainty`` est fournie et depasse ``u_max``, aucune etiquette ferme
+    n'est produite : la decision devient ``undecided`` (garde d'indetermination).
+    Le seuil ``u_max`` vaut ``DEFAULT_U_MAX`` quand l'appelant ne le precise pas.
     """
+    if uncertainty is not None:
+        if not 0.0 <= u_max <= 1.0:
+            raise ValueError(f"u_max hors de [0, 1] : {u_max}")
+        if uncertainty > u_max:
+            return "undecided"
     if belief_e >= engaged_threshold and (belief_e - belief_n) >= margin:
         return "engaged"
     if belief_n >= engaged_threshold and (belief_n - belief_e) >= margin:
         return "not_engaged"
     return "undecided"
+
+
+def weighted_decision(
+    score: float,
+    threshold: float = 0.5,
+    margin: float = 0.10,
+) -> str:
+    """Decision tri-etat du score pondere seul (reference de l'ablation E5).
+
+    Le score est traite comme une croyance sur ``E`` et ``1 - score`` comme une
+    croyance sur ``N`` : la regle est donc exactement celle de ``decide``, sans
+    masse ni ignorance. Cette fonction est l'unique implementation de reference
+    utilisee par le pipeline et par ``scripts/evaluate.py``.
+    """
+    bounded = float(np.clip(score, 0.0, 1.0))
+    return decide(bounded, 1.0 - bounded, threshold, margin)
+
+
+def short_decision(decision: str) -> str:
+    """Convertit ``engaged``/``not_engaged``/``undecided`` en code M3."""
+    try:
+        return DECISION_CODES[decision]
+    except KeyError as error:
+        raise ValueError(f"decision inconnue : {decision}") from error
+
+
+def agreement(weighted: str, dst: str) -> str:
+    """Accord entre les deux lectures : ``agree``, ``partial`` ou ``disagree``.
+
+    ``partial`` couvre le cas ou une seule des deux lectures est indecise :
+    le desaccord n'est alors pas franc, mais il n'y a pas consensus.
+    """
+    if weighted == dst:
+        return "agree"
+    if "undecided" in (weighted, dst):
+        return "partial"
+    return "disagree"
 
 
 def fuse(
@@ -125,6 +188,8 @@ def fuse(
     weights: dict[str, float],
     engaged_threshold: float = 0.5,
     margin: float = 0.10,
+    *,
+    u_max: float = DEFAULT_U_MAX,
 ) -> FusionResult:
     """Applique le score pondere **et** la fusion DST sur les memes evidences."""
     keys = sorted(evidence)
@@ -150,5 +215,12 @@ def fuse(
         uncertainty=combined.u,
         conflict=conflict,
         weighted_score=weighted,
-        decision=decide(belief_e, combined.n, engaged_threshold, margin),
+        decision=decide(
+            belief_e,
+            combined.n,
+            engaged_threshold,
+            margin,
+            uncertainty=combined.u,
+            u_max=u_max,
+        ),
     )

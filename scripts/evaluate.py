@@ -29,6 +29,8 @@ import cv2
 import numpy as np
 import pandas as pd
 
+from shopsight.fusion import weighted_decision
+
 DECISIONS = {"engaged", "not_engaged", "undecided"}
 TOL = 1e-6
 EXCLUDED_FROM_HASH = {"run.log", "manifest.json", "overlay.mp4", "evaluation.md"}
@@ -181,14 +183,6 @@ def internal_checks(run_dir: Path) -> list[dict[str, object]]:
     return results
 
 
-def _weighted_decision(score: float, threshold: float = 0.5, margin: float = 0.1) -> str:
-    if score >= threshold and (score - (1.0 - score)) >= margin:
-        return "engaged"
-    if (1.0 - score) >= threshold and ((1.0 - score) - score) >= margin:
-        return "not_engaged"
-    return "undecided"
-
-
 def ablation(run_dir: Path) -> pd.DataFrame:
     engagement = pd.read_parquet(run_dir / "engagement.parquet")
     if engagement.empty:
@@ -197,7 +191,7 @@ def ablation(run_dir: Path) -> pd.DataFrame:
         )
 
     engagement = engagement.copy()
-    engagement["weighted_only"] = engagement["weighted_score"].map(_weighted_decision)
+    engagement["weighted_only"] = engagement["weighted_score"].map(weighted_decision)
     engagement["dst_only"] = engagement["decision"]
     engagement["consensus"] = [
         weighted if weighted == dst else "undecided"

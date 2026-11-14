@@ -141,6 +141,16 @@ def test_manifest_is_complete(run_artifacts) -> None:
     assert reid["cross_camera_status"] == "PENDING"
     assert reid["evaluation_scope"] == "same_clip"
 
+    m3 = manifest["m3"]
+    assert m3["u_max"] == pytest.approx(0.50)
+    assert m3["evaluation_scope"] == "same_clip"
+    assert m3["calibration_status"] == "PENDING"
+    assert m3["n_observations"] == manifest["summary"]["m3_observations"]
+    assert m3["n_observations"] > 0
+    assert m3["n_high_uncertainty"] == 0
+    assert 0.0 <= m3["agreement_rate"] <= 1.0
+    assert 0.0 <= m3["indeterminacy_rate"] <= 1.0
+
 
 def test_all_declared_artifacts_exist(run_artifacts) -> None:
     manifest, run_dir = run_artifacts
@@ -160,6 +170,8 @@ def test_tables_are_consistent(run_artifacts) -> None:
     segments = pd.read_parquet(run_dir / "segments.parquet")
     metrics = pd.read_parquet(run_dir / "zone_metrics.parquet")
     engagement = pd.read_parquet(run_dir / "engagement.parquet")
+    observations = pd.read_parquet(run_dir / "observations.parquet")
+    visits = pd.read_parquet(run_dir / "visits.parquet")
     events = pd.read_parquet(run_dir / "events.parquet")
     flow = pd.read_parquet(run_dir / "flow_matrix.parquet")
     zone_engagement = pd.read_csv(run_dir / "zone_engagement.csv")
@@ -196,6 +208,50 @@ def test_tables_are_consistent(run_artifacts) -> None:
     for column in ("belief_e", "plausibility_e", "uncertainty"):
         assert ((engagement[column] >= 0) & (engagement[column] <= 1)).all()
     assert (engagement["plausibility_e"] >= engagement["belief_e"]).all()
+
+    # MS6 : observations.parquet est le contrat M3 canonique, aligne sur engagement.
+    from shopsight.fusion import agreement, short_decision, weighted_decision
+
+    assert len(observations) == len(engagement)
+    assert set(observations["decision"]) <= {"E", "not_E", "undecided"}
+    assert set(observations["weighted_decision"]) <= {"E", "not_E", "undecided"}
+    assert set(observations["agreement"]) <= {"agree", "partial", "disagree"}
+    assert not observations["observation_id"].duplicated().any()
+    assert observations["visit_id"].notna().all()
+    assert set(observations["visit_id"]) <= set(visits["visit_id"])
+    assert (
+        observations["m_e"] + observations["m_n"] + observations["m_u"]
+    ).sub(1.0).abs().max() < 1e-9
+    assert (observations["dst_plausibility"] >= observations["dst_belief"]).all()
+    assert (observations["dst_conflict"].between(0, 1)).all()
+    # Aucune decision E au-dela de u_max.
+    assert not (
+        (observations["decision"] == "E") & (observations["dst_uncertainty"] > 0.50)
+    ).any()
+
+    # Les deux artefacts portent exactement les memes decisions, aux codes pres.
+    merged = observations.merge(
+        engagement,
+        left_on=["layer", "zone_id", "track_uid"],
+        right_on=["layer", "zone_id", "track_id"],
+        suffixes=("_obs", "_eng"),
+    )
+    assert len(merged) == len(observations)
+    assert (merged["decision_obs"] == merged["decision_eng"].map(short_decision)).all()
+    expected_weighted = merged["weighted_score_obs"].map(weighted_decision)
+    assert (
+        merged["weighted_decision"].astype(str).tolist()
+        == expected_weighted.map(short_decision).astype(str).tolist()
+    )
+    assert (
+        merged["agreement"].astype(str).tolist()
+        == [
+            agreement(weighted, dst)
+            for weighted, dst in zip(
+                expected_weighted, merged["decision_eng"], strict=True
+            )
+        ]
+    )
 
 
 def test_stage_timings_are_disjoint_and_reported(run_artifacts) -> None:
