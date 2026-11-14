@@ -74,6 +74,51 @@ class FusionConfig(BaseModel):
         return {key: value / total for key, value in self.weights.items()}
 
 
+class ReidConfig(BaseModel):
+    """Parametres de Re-ID same-camera et de linkage post-hoc (MS5).
+
+    Le backend par defaut est un histogramme HSV deterministe : il ne depend
+    d'aucun poids telecharge et reste reproductible hors ligne. Aucune
+    reconnaissance faciale n'est effectuee.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    backend: Literal["hsv_histogram"] = "hsv_histogram"
+    #: Qualite minimale des crops (specification §3.5).
+    min_width_px: int = Field(default=32, ge=8, le=1024)
+    min_conf: float = Field(default=0.5, ge=0.0, le=1.0)
+    #: Porte d'apparence et fenetre temporelle des paires candidates.
+    similarity_threshold: float = Field(default=0.75, ge=0.0, le=1.0)
+    min_gap_s: float = Field(default=0.5, ge=0.0)
+    max_gap_s: float = Field(default=600.0, gt=0.0)
+    #: Distance maximale entre sortie et reapparition, normalisee par la
+    #: diagonale de l'image (0 = desactive en pratique, 1 = cadre entier).
+    max_distance_norm: float = Field(default=0.5, ge=0.0, le=2.0)
+    #: Decroissance temporelle du score de liaison.
+    time_tau_s: float = Field(default=60.0, gt=0.0)
+    weight_similarity: float = Field(default=0.70, ge=0.0)
+    weight_time: float = Field(default=0.20, ge=0.0)
+    weight_distance: float = Field(default=0.10, ge=0.0)
+
+    @model_validator(mode="after")
+    def _check_gaps_and_weights(self) -> ReidConfig:
+        if self.min_gap_s >= self.max_gap_s:
+            raise ValueError("min_gap_s doit etre strictement inferieur a max_gap_s")
+        if self.weight_similarity + self.weight_time + self.weight_distance <= 0.0:
+            raise ValueError("la somme des poids de liaison doit etre strictement positive")
+        return self
+
+    def normalized_weights(self) -> dict[str, float]:
+        total = self.weight_similarity + self.weight_time + self.weight_distance
+        return {
+            "similarity": self.weight_similarity / total,
+            "time": self.weight_time / total,
+            "distance": self.weight_distance / total,
+        }
+
+
 class PipelineConfig(BaseModel):
     """Configuration complete d'un run."""
 
@@ -81,6 +126,7 @@ class PipelineConfig(BaseModel):
 
     detector: DetectorConfig = Field(default_factory=DetectorConfig)
     fusion: FusionConfig = Field(default_factory=FusionConfig)
+    reid: ReidConfig = Field(default_factory=ReidConfig)
     zone_hysteresis_px: float = Field(default=6.0, ge=0.0)
     sample_stride: int = Field(default=1, ge=1)
     max_frames: int | None = Field(default=None, ge=1)

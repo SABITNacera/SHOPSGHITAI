@@ -286,6 +286,42 @@ Le controle manuel **5 min / ecart <= 5 % sur les entrees** reste **`PENDING`** 
 aucun comptage humain n'existe. Protocole et commande : `PROJECT_MAP.md` §1.14,
 D-21. Aucune distance n'est exprimee en metres.
 
+### 1.10 Re-ID same-camera et linkage post-hoc (2026-11-14)
+
+MS4 est livre. MS5 chaine des tracklets fragmentes en visites, sans jamais
+revendiquer une identite de personne.
+
+- `perception/reid.py` : descripteur **histogramme HSV** sur 3 bandes
+  horizontales, 1 152 dimensions, L2-normalise. Seuls les crops de largeur
+  >= 32 px et de confiance >= 0,5 sont retenus ; aucun crop n'est stocke.
+- `perception/linkage.py` : une arete exige un ordre temporel strict, un gap
+  dans `[0,5 s ; 600 s]`, une distance normalisee <= 0,5 et un cosinus >= 0,75.
+  Le matching est glouton : un successeur et un predecesseur au plus, aucun
+  cycle, aucun chevauchement temporel.
+- Le pipeline ecrit `reid.parquet`, `links.parquet`, `visits.parquet` et un bloc
+  `reid` dans le manifeste (`n_links`, `n_visits`, `link_rate`,
+  `metrics_status = "PENDING"`, `cross_camera_status = "PENDING"`).
+- `scripts/evaluate_reid.py` produit Rank-1, mAP, precision et rappel sur un CSV
+  `track_a,track_b,label` (>= 100 paires, positifs et negatifs). Sans paires :
+  `PENDING`, `metrics = null`, code 2.
+
+Runs reels V01 (non versionnes) :
+
+| Run | Tracklets | Descripteurs | Liens | Visites | `link_rate` |
+|---|---:|---:|---:|---:|---:|
+| 120 frames | 19 | 17 | 0 | 19 | 0,0 |
+| clip complet | 97 | 77 | 15 | 82 | 0,154639 |
+
+Invariants du clip complet : couverture de toutes les tracklets, aucun
+chevauchement, un successeur/predecesseur au plus, aucun cycle, et
+`sum(n_observations) = 14 586`. Les compteurs M3 sont **identiques a MS3/MS4**
+(68 engages / 196 decides, taux 0,3469).
+
+L'evaluation par paires reste **`PENDING`** : aucune paire annotee n'existe, donc
+aucune precision d'identite n'est revendiquee. Le `link_rate` mesure la
+fragmentation reconstituee. Le cross-camera reste hors perimetre v1 et
+**`PENDING`**. Protocole : `PROJECT_MAP.md` §1.15, D-22.
+
 ---
 
 ## 2. Installation (Windows, sans ecrire sur C:)
@@ -358,7 +394,7 @@ le run le plus recent ; pour en imposer un :
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
 
-Etat au 2026-11-13 : **159 tests, 0 echec**, Ruff 0 erreur.
+Etat au 2026-11-14 : **195 tests, 0 echec**, Ruff 0 erreur.
 
 ### 3.5 Datasets et evaluation de detection
 
@@ -445,7 +481,27 @@ Avec un CSV `layer,zone_id,entries` sur un clip continu >= 5 min :
 `PASS` seulement si tous les ecarts sont <= 5 %. Un clip trop court, un CSV
 incomplet ou une zone inconnue produisent `ERROR`, jamais un `PASS` de complaisance.
 
-### 3.8 Baseline legacy (comparaison)
+### 3.8 Evaluation Re-ID same-camera (MS5)
+
+Sans paires annotees, le script ecrit un rapport `PENDING` (code 2) avec
+`metrics: null` : aucun score n'est invente.
+
+```powershell
+& '.\.venv\python.exe' scripts\evaluate_reid.py --run runs\<id>
+```
+
+Avec un CSV `track_a,track_b,label` (1 = meme personne, 0 = personnes
+differentes, >= 100 paires avec les deux classes) :
+
+```powershell
+& '.\.venv\python.exe' scripts\evaluate_reid.py --run runs\<id> --pairs annotations\reid_pairs.csv
+```
+
+Le rapport contient Rank-1, mAP, precision et rappel au seuil de similarite, et
+applique la porte **precision >= 0,90 et rappel >= 0,60**. Les labels ne doivent
+jamais etre deduits du tracking ni de la similarite.
+
+### 3.9 Baseline legacy (comparaison)
 
 Le prototype d'origine est conserve intact dans `legacy/cctv_heatmap/`. Il se lance en
 mode headless, mais trois precautions sont necessaires : encodage UTF-8, configuration
@@ -488,6 +544,9 @@ runs/<run_id>/
   zone_metrics.parquet   # indicateurs par zone (csv fourni aussi)
   flow_matrix.parquet    # flux zone -> zone, format long + part de l'origine
   events.parquet         # enter / exit / gap / end_of_clip par (track, zone)
+  reid.parquet           # descripteur HSV 1 152 dims par track (crops non stockes)
+  links.parquet          # aretes de linkage auditables (score, similarite, gap, zones)
+  visits.parquet         # chaines de tracklets : track_uids, zones, revisites
   transitions.csv        # transitions entre zones consecutives (vue dashboard)
   engagement.parquet     # evidences T/D/V + fusion DST par (track, zone)
   zone_engagement.csv    # agregation M3 par zone + decision
@@ -503,7 +562,10 @@ bloc `tracking` (configuration ByteTrack, SHA-256, parametres, buffer en seconde
 `metrics_status = "PENDING"` tant qu'aucune GT MOT n'existe). Les artefacts
 `events.parquet` et `flow_matrix.parquet` portent la semantique MS4 : un `enter`
 par visite, une sortie seulement si elle est observee, et une fin de clip jamais
-transformee en sortie.
+transformee en sortie. Le bloc `reid` documente le backend HSV, les seuils, les
+poids, `n_tracklets`, `n_links`, `n_visits` et `link_rate`, avec
+`metrics_status = "PENDING"` et `cross_camera_status = "PENDING"` : le produit ne
+revendique aucune identite, seulement des visites reconstituees.
 
 ---
 
@@ -560,13 +622,16 @@ models/            yolo11n.pt (fallback COCO), best.pt (modele fine-tune)
 src/shopsight/     package applicatif (config, zones, video, spatial, heatmap,
                    fusion, tracking_metrics, pipeline, cli, dashboard)
 src/shopsight/perception/   detector.py (YOLO11 + ByteTrack), tracker.py
-                            (config epinglee, validation, SHA-256)
+                            (config epinglee, validation, SHA-256),
+                            reid.py (descripteur HSV), linkage.py (tracklets,
+                            portes, matching glouton, visites)
 src/shopsight/spatial/      zones.py (affectation, hysteresis), indicators.py
                             (segments, dwell, flux, evenements, evidences)
 tests/             tests unitaires + integration (detecteur simule)
 scripts/           evaluate.py (E1-E5), evaluate_tracking.py (MS3 : CLEAR-MOT,
                    IDF1, PENDING sans GT, repro ±1 %), audit_spatial.py (MS4 :
-                   invariants + controle manuel 5 min), prepare_dataset.py
+                   invariants + controle manuel 5 min), evaluate_reid.py (MS5 :
+                   paires annotees, PENDING sans paires), prepare_dataset.py
                    (LabelMe -> YOLO), build_video_split.py (split par video)
 dataset_v2/        dataset YOLO re-split (non versionne)
 videos/            V01/V02/V03 brutes (non versionnees)

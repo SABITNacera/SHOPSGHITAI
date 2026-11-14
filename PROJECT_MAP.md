@@ -1,7 +1,7 @@
 # PROJECT_MAP — ShopSight AI
 
-> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6) ; re-split `dataset_v2` audité le 2026-11-07 (§1.8, D-15) ; split par vidéo reproductible et mesuré le 2026-11-07 (§1.9, D-16) ; modèle externe `yolo11n_person_conf050.pt` audité le 2026-11-12 avec son export d'entraînement et **non adopté** (§1.10, D-17) ; split §1.9 dérivé de cet export construit et mesuré, 135/19/139 (§1.11, D-18) ; réentraînement de ce split exécuté le 2026-11-13 sur T4 et **non adopté** (§1.12, D-19) ; **MS2 validé par l'auteur le 2026-11-13** ; **MS3 livré le 2026-11-13** (tracker épinglé et hashé dans le manifeste, métriques MOT outillées, reproductibilité ±1 % atteinte), sa porte IDF1/MOTA/IDSW restant **`PENDING`** faute de vérité terrain MOT (§1.13, D-20) ; **MS4 livré le 2026-11-13** (spatial en paquet, `events.parquet` et `flow_matrix.parquet`, invariants de dwell/flux/heatmap vérifiés), son contrôle manuel de 5 min restant **`PENDING`** faute de comptage humain (§1.14, D-21).
-> **Date de référence système :** 2026-11-13 (Europe/Paris).
+> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6) ; re-split `dataset_v2` audité le 2026-11-07 (§1.8, D-15) ; split par vidéo reproductible et mesuré le 2026-11-07 (§1.9, D-16) ; modèle externe `yolo11n_person_conf050.pt` audité le 2026-11-12 avec son export d'entraînement et **non adopté** (§1.10, D-17) ; split §1.9 dérivé de cet export construit et mesuré, 135/19/139 (§1.11, D-18) ; réentraînement de ce split exécuté le 2026-11-13 sur T4 et **non adopté** (§1.12, D-19) ; **MS2 validé par l'auteur le 2026-11-13** ; **MS3 livré le 2026-11-13** (tracker épinglé et hashé dans le manifeste, métriques MOT outillées, reproductibilité ±1 % atteinte), sa porte IDF1/MOTA/IDSW restant **`PENDING`** faute de vérité terrain MOT (§1.13, D-20) ; **MS4 livré le 2026-11-13** (spatial en paquet, `events.parquet` et `flow_matrix.parquet`, invariants de dwell/flux/heatmap vérifiés), son contrôle manuel de 5 min restant **`PENDING`** faute de comptage humain (§1.14, D-21) ; **MS5 livré le 2026-11-14** (descripteurs d'apparence HSV déterministes, linkage post-hoc, `visits.parquet` auditables, zéro cycle et zéro chevauchement), son évaluation par paires annotées et le cross-camera restant **`PENDING`** (§1.15, D-22).
+> **Date de référence système :** 2026-11-14 (Europe/Paris).
 > **Périmètre :** prototype de recherche mono-magasin, mono-caméra, traitement offline de vidéos CCTV.
 > **Règle :** toute déviation de ce document doit être approuvée explicitement (pas de feature creep).
 >
@@ -717,6 +717,33 @@ Tant que ce CSV manque, MS4 est livré côté artefacts et invariants, et **`PEN
 
 ---
 
+### 1.15 MS5 — Re-ID same-camera et linkage post-hoc (2026-11-14)
+
+**Objet.** MS4 est livré. MS5 demande de reconstruire des visites à partir de tracklets fragmentés, avec preuve et limites. Le choix retenu est un **descripteur d'apparence déterministe**, sans poids téléchargé, et un **linkage post-hoc** dont chaque arête est auditable. Aucune identité de personne n'est revendiquée : le produit chaîne des tracklets, il ne reconnaît pas des individus.
+
+**Livré.**
+
+- `src/shopsight/perception/reid.py` : descripteur **histogramme HSV** sur 3 bandes horizontales (tête, torse, jambes), 12 × 8 × 4 bins par bande, soit **1 152 dimensions**, L2-normalisé. `describe_crop` rejette les crops de largeur < 32 px ou de confiance < 0,5 ; aucun crop n'est persisté, seule la moyenne par track est écrite. Aucun visage, aucune biométrie, aucun téléchargement.
+- `src/shopsight/perception/linkage.py` : `build_tracklets` (résumé temporel/spatial par track brut), `candidate_links` (portes), `select_links` (matching glouton), `build_visits` (chaînage en visites). Une arête `a → b` exige `a.end_frame < b.start_frame`, un gap dans **[0,5 s ; 600 s]**, une distance de réapparition normalisée ≤ 0,5 et une similarité cosinus ≥ 0,75. Score : `0,7 × similarité + 0,2 × exp(−gap/60) + 0,1 × (1 − distance_norm)`.
+- Invariants par construction et vérifiés à l'exécution : **une arête va toujours du passé vers le futur** (donc aucun cycle), **un successeur et un prédécesseur au plus** par tracklet, **aucun chevauchement temporel** dans une visite, et **toutes les tracklets couvertes par exactement une visite**.
+- `src/shopsight/reid_metrics.py` + `scripts/evaluate_reid.py` : Rank-1, mAP, précision/rappel sur paires annotées. Sans paires, `metrics = null`, statut `PENDING`, code de sortie 2 ; jeu < 100 paires ou mono-classe : `PENDING` ; porte `précision ≥ 0,90` **et** `rappel ≥ 0,60` ; erreur d'entrée : code 4. Rapport par défaut dans `<run>/evaluation/reid_metrics.json`.
+- Le pipeline écrit **`reid.parquet`** (un descripteur par track), **`links.parquet`** (une arête acceptée par ligne) et **`visits.parquet`** (une visite par chaîne), et le manifeste porte un bloc `reid` : backend, dimensions, seuils, poids, `n_tracklets`, `n_tracks_with_descriptor`, `n_links`, `n_visits`, `link_rate`, `cross_camera_status = PENDING`, `metrics_status = PENDING` et le motif. Nouveau chrono `stage_seconds.reid_linkage` ; limites mises à jour.
+
+**Résultats sur runs réels** (hors dépôt) :
+
+| Run | Tracklets | Descripteurs | Liens | Visites | `link_rate` |
+|---|---:|---:|---:|---:|---:|
+| V01, 120 frames (`20261114T052824Z_631e42`) | 19 | 17 | **0** | 19 | 0,0 |
+| V01, clip complet (`20261114T052921Z_73527d`) | 97 | 77 | **15** | **82** | **0,154639** |
+
+Sur le clip complet, les 15 liens vont de similarité **0,767** à **0,970**, de gap **0,99 s** à **60,80 s**, de distance normalisée **0,001** à **0,414**, pour un score de **0,686** à **0,976** ; chaque ligne porte `from_track`, `to_track`, zones de départ/arrivée, similarité, gap, distance et score. Les invariants de visite passent : couverture complète, aucun chevauchement, un successeur/prédécesseur au plus, aucun cycle, et `Σ n_observations = 14 586`. Les compteurs M3 sont **identiques à MS3/MS4** (68 engagés / 196 décidés, taux 0,3469) : le linkage ne modifie pas les indicateurs existants.
+
+**Ce que MS5 ne prouve pas.** Aucune paire same-camera n'est annotée : le rapport réel écrit par `scripts/evaluate_reid.py` est **`PENDING`** avec `metrics = null` (code 2). Le `link_rate` de 15,5 % est un **taux de fragmentation reconstituée**, pas une précision d'identité. La porte de liaison (précision ≥ 0,90 @ rappel ≥ 0,60) reste **`PENDING`** jusqu'à un jeu ≥ 100 paires, positives et négatives, annotées visuellement. Le cross-camera reste **hors périmètre v1** et `PENDING`.
+
+**Décision (D-22) :** le linkage same-camera est livré comme **extension documentée** avec descripteurs HSV, portes temporelles/spatiales/apparence et visites auditables ; il ne devient pas une revendication d'identité v1. L'évaluation par paires et le cross-camera restent `PENDING`, sans score inventé.
+
+---
+
 ## 2. [SYSTEM_FLOW]
 
 ### 2.1 Flux de données (cible vérifiable)
@@ -731,10 +758,11 @@ CCTV MP4
   ├─[3] ByteTrack (Ultralytics) ──> tracks.parquet
   │                                   │
   │                                   ├─ crops temporaires (non persistés)
-  │                                   ├─ embeddings ResNet50 (optionnel M5)
+  │                                   ├─ descripteurs HSV 1 152 dims (MS5)
   │                                   ▼
   │                              reid.py + linkage.py
   │                                   │
+  │                                   ├─ reid.parquet, links.parquet
   │                                   ▼
   │                              visits.parquet
   │
@@ -812,12 +840,13 @@ PFE_STRARTUP_RETAIL2027/
 │  ├─ evaluate.py                 # E1-E5 (coherence, ablation, comparaison)
 │  ├─ evaluate_tracking.py        # MS3 : CLEAR-MOT/IDF1, PENDING sans GT, repro ±1 %
 │  ├─ audit_spatial.py            # MS4 : invariants spatiaux + controle manuel 5 min
+│  ├─ evaluate_reid.py            # MS5 : paires annotees, PENDING sans paires
 │  ├─ prepare_dataset.py          # LabelMe -> YOLO
 │  └─ build_video_split.py        # split par video (train V01+V02 / val V01 / test V03)
 ├─ src/shopsight/
 │  ├─ __init__.py                 # version du paquet
 │  ├─ __main__.py                 # python -m shopsight
-│  ├─ config.py                   # Pydantic : DetectorConfig, FusionConfig, PipelineConfig
+│  ├─ config.py                   # Pydantic : Detector, Fusion, Reid, PipelineConfig
 │  ├─ zones.py                    # Zone/ZoneSet, double couche, hysteresis, sha256
 │  ├─ video.py                    # probe, iter_frames, sha256
 │  ├─ logging_setup.py            # JSONL asynchrone (QueueHandler + QueueListener)
@@ -831,8 +860,11 @@ PFE_STRARTUP_RETAIL2027/
 │  ├─ perception/
 │  │  ├─ __init__.py               # contrat public : Detection, PersonDetector
 │  │  ├─ detector.py               # YOLO11 + ByteTrack, resolution des poids
-│  │  └─ tracker.py                # config ByteTrack, validation, SHA-256
+│  │  ├─ tracker.py                # config ByteTrack, validation, SHA-256
+│  │  ├─ reid.py                   # descripteur HSV 1 152 dims, qualite des crops
+│  │  └─ linkage.py                # tracklets, portes, matching glouton, visites
 │  ├─ tracking_metrics.py          # CLEAR-MOT + IDF1 (sans GT = PENDING)
+│  ├─ reid_metrics.py              # Rank-1, mAP, precision/rappel (sans paires = PENDING)
 │  ├─ pipeline.py                 # orchestration bout en bout + manifeste
 │  ├─ cli.py                      # run, validate-zones, bench-logging
 │  └─ dashboard/app.py            # Streamlit, 5 onglets, lecture seule
@@ -851,6 +883,10 @@ PFE_STRARTUP_RETAIL2027/
    ├─ test_tracker_config.py       # config ByteTrack epinglee
    ├─ test_tracking_metrics.py     # CLEAR-MOT/IDF1 sur cas synthetiques
    ├─ test_evaluate_tracking.py    # PENDING, mesure, reproductibilite
+   ├─ test_reid.py                 # descripteur HSV, qualite, normalisation
+   ├─ test_linkage.py              # portes temporelles, glouton, invariants de visite
+   ├─ test_reid_metrics.py         # Rank-1/mAP, porte precision/rappel, PENDING
+   ├─ test_evaluate_reid.py        # CLI PENDING/PASS/FAIL/ERROR
    └─ test_pipeline.py            # integration avec detecteur simule
 ```
 
@@ -918,9 +954,17 @@ Contraintes validées par Pydantic :
 
 `event_id`, `track_uid`, `zone_id`, `layer`, `category`, `enter_ts_ms`, `exit_ts_ms`, `dwell_ms`, `exit_reason ∈ {left, video_end, lost}`, `detection_coverage`, `mean_conf`.
 
-#### `visits.parquet`
+#### `reid.parquet` (MS5)
 
-`visit_id`, `track_uids` (liste), `start_ts_ms`, `end_ts_ms`, `zone_sequence`, `revisit_count`, `link_confidence`, `link_method ∈ {raw, reid_gates}`.
+`track_id`, `camera_id`, `backend` (`hsv_histogram`), `descriptor_dims` (1 152), `n_crops` (crops retenus par les portes de qualité), `descriptor` (liste L2-normalisée). Un track sans crop valide n'a pas de ligne : il reste non liable, jamais complété artificiellement.
+
+#### `links.parquet` (MS5)
+
+`link_id`, `camera_id`, `from_track`, `to_track`, `score`, `similarity`, `gap_frames`, `gap_s`, `distance_px`, `distance_norm`, `time_score`, `space_score`, `from_zone_id`, `from_zone_name`, `to_zone_id`, `to_zone_name`, `method` (`reid_gates`). Chaque arête acceptée va strictement du passé vers le futur ; `OUTSIDE` désigne l'absence de zone.
+
+#### `visits.parquet` (MS5)
+
+`visit_id`, `camera_id`, `track_uids` (liste ordonnée), `n_tracklets`, `n_observations`, `start_frame`, `end_frame`, `start_ts`, `end_ts`, `start_ts_ms`, `end_ts_ms`, `zone_sequence`, `revisit_count`, `link_confidence` (score minimal de la chaîne, `null` si un seul tracklet), `link_method ∈ {raw, reid_gates}`. `revisit_count = len(zone_sequence) − len(set(zone_sequence))`. Couverture complète des tracklets, aucun chevauchement temporel.
 
 #### `observations.parquet` (M3)
 
@@ -971,16 +1015,16 @@ Sorties : `Bel(E) = m(E)`, `Pl(E) = Bel(E) + m(Θ)`, `U = m(Θ)`, `K`. Si `K = 1
 
 **Ce que M3 ne prétend pas :** mesurer une intention d'achat, une émotion ou une interaction produit. Toute formulation en ce sens est exclue de la soutenance.
 
-### 3.5 Re-ID et linkage post-hoc — **hors périmètre v1**
+### 3.5 Re-ID et linkage post-hoc — extension livrée, **pas une identité v1**
 
-Le protocole ci-dessous est conservé comme **extension documentée**, pas comme livrable : aucune annotation de paires, donc aucune métrique Re-ID défendable, et le temps de sprint ne permet pas de l'évaluer.
+Le protocole ci-dessous est **implémenté** (MS5, §1.15). Il reste une **extension documentée** : aucune paire annotée n'existe, donc aucune métrique Re-ID n'est revendiquée, et le produit ne compte jamais des « visiteurs uniques ».
 
-- **Embedding :** ResNet50 torchvision, L2-normalisation ; pas de reconnaissance faciale.
-- **Qualité des crops :** rejeter les bbox < 32 px de large ou conf < 0,5 ; ne pas stocker les crops par défaut.
-- **Paires candidates :** même caméra, gap temporel `[0,5 s, 600 s]`, porte spatiale, similarité cosinus ≥ 0,75.
-- **Sélection :** matching glouton, union-find pour produire `visit_id`.
-- **Évaluation :** Rank-1 / mAP sur paires annotées ; **cross-camera = PENDING**.
-- **Limite :** aucune conclusion d'identité ; le linkage reconstruirait des séquences de visite, pas des personnes.
+- **Descripteur :** histogramme HSV déterministe sur 3 bandes horizontales, 1 152 dimensions, L2-normalisé ; aucun poids téléchargé, aucune reconnaissance faciale, aucun stockage de crops.
+- **Qualité des crops :** rejet des bbox < 32 px de large ou conf < 0,5 ; seuls les descripteurs agrégés par track sont écrits.
+- **Paires candidates :** même caméra, gap temporel `[0,5 s, 600 s]`, porte spatiale (distance normalisée ≤ 0,5), similarité cosinus ≥ 0,75.
+- **Sélection :** matching glouton par score décroissant ; un successeur et un prédécesseur au plus, aucun cycle, aucun chevauchement temporel.
+- **Évaluation :** Rank-1 / mAP / précision / rappel via `scripts/evaluate_reid.py` sur un CSV `track_a,track_b,label` (≥ 100 paires, deux classes) ; sans paires, `PENDING` et `metrics = null`. **Cross-camera = `PENDING`**, hors périmètre v1.
+- **Limite :** aucune conclusion d'identité ; le linkage reconstruit des séquences de visite, pas des personnes. `link_rate` mesure la fragmentation reconstituée, pas une précision.
 
 **Conséquence immédiate :** le compteur du produit s'appelle `n_tracks`, jamais « visiteurs uniques ».
 
@@ -1139,6 +1183,18 @@ Critères de sortie :
 - Toute liaison est auditable : score, similarité, gap, distance, zones.
 - Cross-camera : hors périmètre v1, documenté `PENDING`.
 
+**Statut au 2026-11-13 — livré côté mécanique, `PENDING` côté validation.**
+
+| Critère | Statut | Preuve |
+|---|---|---|
+| `perception/reid.py`, `perception/linkage.py` | **livré** | descripteur HSV 1 152 dims, portes, matching glouton, visites (§1.15) |
+| `visits.parquet` + audit de chaque lien | **livré** | 82 visites, 15 liens, score/similarité/gap/distance/zones par arête |
+| Zéro cycle, zéro chevauchement, un successeur max | **livré** | invariants vérifiés sur le run complet, 0 violation |
+| Rapport Rank-1/mAP/précision/rappel | **`PENDING`** | aucune paire annotée ; `metrics = null`, code 2 |
+| Jeu de paires ≥ 100 | **`PENDING`** | annotation humaine requise (CSV `track_a,track_b,label`) |
+| Précision ≥ 0,90 @ rappel ≥ 0,60 | **`PENDING`** | dépend du jeu ci-dessus ; aucun score inventé |
+| Cross-camera | **`PENDING`** | hors périmètre v1, aucun dataset inter-caméras |
+
 ### MS6 — M3 : score pondéré vs Dempster-Shafer
 **Objectif :** implémenter et comparer les deux approches, avec gestion explicite de l'incertitude.
 
@@ -1189,7 +1245,7 @@ Critères de sortie :
 
 **Périmètre du sprint : aucun élément ouvert.** Chaque ancien `PENDING`/`ORPHAN` est clos par une décision, une mesure ou un renvoi explicite vers les dépendances externes (§7.3). Le registre de clôture est conservé en **annexe A** pour la traçabilité ; les risques résiduels restent en §8.
 
-**Hors sprint — MS3/MS4 : deux `PENDING` documentés, non contournables sans annotation.** Ils ne bloquent ni la démonstration ni les livrables déjà mesurés, mais ils interdisent toute revendication de qualité de tracking ou de justesse des comptages.
+**Hors sprint — MS3/MS4/MS5 : `PENDING` documentés, non contournables sans annotation.** Ils ne bloquent ni la démonstration ni les livrables déjà mesurés, mais ils interdisent toute revendication de qualité de tracking, de justesse des comptages ou d'identité Re-ID.
 
 | Élément | Statut | Condition de clôture |
 |---|---|---|
@@ -1198,6 +1254,9 @@ Critères de sortie :
 | Reproductibilité du tracking | **clos** | Deux paires de runs, écart max **0,0 %** sur les compteurs, verdict `PASS` (§1.13). |
 | Contrôle manuel des entrées (5 min, ≤ 5 %) | **`PENDING`** | Fournir `annotations/entries.csv` (`layer,zone_id,entries`) sur un clip continu ≥ 300 s, puis lancer `scripts/audit_spatial.py --run <run> --manual <csv>` ; `PASS` seulement si tous les écarts sont ≤ 5 % (§1.14, D-21). |
 | Invariants spatiaux internes | **clos** | `enter = visites`, flux = segments, dwell ≤ durée + 1 frame, heatmap = observations : 0 violation sur le run réel (§1.14). |
+| Paires Re-ID same-camera annotées | **`PENDING`** | Fournir `annotations/reid_pairs.csv` (`track_a,track_b,label`, ≥ 100 paires avec positifs et négatifs), puis lancer `scripts/evaluate_reid.py --run <run> --pairs <csv>` ; `PASS` seulement si précision ≥ 0,90 et rappel ≥ 0,60 (§1.15, D-22). |
+| Re-ID cross-camera | **`PENDING`** | Hors périmètre v1 : aucun dataset inter-caméras ; aucune revendication possible. |
+| Invariants de linkage et visites | **clos** | Zéro cycle, zéro chevauchement temporel, un successeur/prédécesseur au plus, couverture complète, `Σ n_observations` conservé ; 15 liens / 82 visites sur le run complet (§1.15). |
 
 ---
 
@@ -1217,7 +1276,7 @@ Critères de sortie :
 
 - Temps réel / flux RTSP / edge deployment.
 - Multi-caméras et Re-ID cross-camera.
-- Re-ID same-camera et linkage post-hoc (hors v1, extension documentée §3.5).
+- Re-ID same-camera et linkage post-hoc (extension livrée §3.5/§1.15, jamais une identité v1 ni un compteur de visiteurs uniques).
 - Reconnaissance faciale, démographie, identification nominale.
 - Détection de produits, paniers, transactions, intentions d'achat.
 - Éditeur graphique de polygones dans le dashboard.
@@ -1252,7 +1311,7 @@ Critères de sortie :
 | H-13 | Le prototype `cctv_heatmap` est conservé **intact** comme baseline et matériau de reprise ; il n'est pas le produit livré. | Toute correction directe du legacy brouille la comparaison baseline/cible. |
 | H-14 | Aucun fichier legacy n'est supprimé ou écrasé sans accord explicite. | Risque de perte de la seule démo fonctionnelle. |
 
-### 7.2 Décisions actées (2026-11-04 → 2026-11-06)
+### 7.2 Décisions actées (2026-11-04 → 2026-11-14)
 
 | ID | Décision | Effet sur le plan |
 |---|---|---|
@@ -1277,6 +1336,7 @@ Critères de sortie :
 | D-19 | **Réentraînement du split 293 exécuté le 2026-11-13 sur T4 et non adopté** : 48/50 epochs (arrêt anticipé, meilleur epoch 28, 123 s). Sur `val` le nouveau modèle progresse (0,803 / 0,540 contre 0,731 / 0,479), mais sur `test` V03 il régresse à **0,852 / 0,372** contre **0,911 / 0,594** pour `best.pt`. `models/best.pt` reste le modèle de production ; les poids du run ne sont pas adoptés. | Le seuil de D-18 n'est atteint sur aucune des deux métriques de test, l'écart principal étant la localisation (mAP50-95 −37 %) : décalage de domaine V03 que 135 images de V01/V02 ne couvrent pas. Le run explique aussi le 0,994 / 0,758 du modèle externe : c'était de la mémorisation. Détail et artefacts : §1.12. |
 | D-20 | **Protocole d'évaluation du tracking MS3 (2026-11-13)** : la configuration ByteTrack est épinglée et son SHA-256 est consigné dans chaque manifeste ; les métriques CLEAR-MOT/IDF1 ne sont produites que contre une GT MOT explicite (MOTChallenge, identités stables), jamais déduites des boîtes de détection seules. Sans GT, `metrics = null`, statut `PENDING`, code de sortie 2. La reproductibilité ±1 % est vérifiée sur deux paires de runs (écart max **0,0 %**). HOTA reste non implémenté et déclaré `PENDING`. | Le produit ne revendique aucune qualité de tracking tant que la GT n'existe pas. La porte MS3 est franchie côté outillage, manifeste et reproductibilité ; IDF1/MOTA/IDSW restent ouverts. Spécification d'annotation et commandes : §1.13. |
 | D-21 | **Sémantique spatiale MS4 (2026-11-13)** : un `enter` par visite ; `exit` seulement si le track est observé ensuite dans un autre état ; `gap` pour une réapparition dans la même zone ; `end_of_clip` pour un track encore présent à sa dernière observation, jamais transformé en sortie. `dwell = (exit_frame − enter_frame + 1) / fps_effectif`. Les invariants `enter = visites`, flux = segments, dwell ≤ durée + 1 frame, heatmap = observations et `Σ share = 1` sont recalculés par `scripts/audit_spatial.py`. Le contrôle manuel de 5 min (≤ 5 % sur les entrées) reste `PENDING` sans comptage humain indépendant ; aucune métrique en mètres. | Les artefacts spatiaux sont auditables et cohérents entre eux, sans prétendre à une justesse terrain non mesurée. `events.parquet` et `flow_matrix.parquet` deviennent les références ; `transitions.csv` reste une vue compatibilité pour le dashboard. Détail : §1.14. |
+| D-22 | **Re-ID same-camera et linkage post-hoc MS5 (2026-11-14)** : descripteur **HSV déterministe** (3 bandes × 12×8×4 = 1 152 dims, L2-normalisé), sans poids téléchargé ni biométrie ; portes `gap ∈ [0,5 s ; 600 s]`, distance normalisée ≤ 0,5, cosinus ≥ 0,75 ; matching glouton avec un successeur/prédécesseur au plus, sans cycle ni chevauchement temporel ; score `0,7 sim + 0,2 exp(−gap/60) + 0,1 (1 − dist)`. Le pipeline écrit `reid.parquet`, `links.parquet`, `visits.parquet` et un bloc `reid` dans le manifeste. L'évaluation par paires exige ≥ 100 paires annotées (précision ≥ 0,90, rappel ≥ 0,60) ; sans paires, `metrics = null` et `PENDING`. | Le linkage est livré comme **extension documentée**, jamais comme identité v1 : `link_rate` mesure la fragmentation reconstituée (15 liens / 82 visites sur le clip complet), pas une précision. L'évaluation par paires et le cross-camera restent `PENDING` ; aucun score n'est inventé. Détail : §1.15. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 
@@ -1292,8 +1352,9 @@ Critères de sortie :
 | 6 | **Écart de domaine V03 confirmé par le réentraînement** | Le modèle réentraîné sur 135 images fait 0,852 / 0,372 sur V03 contre 0,911 / 0,594 pour `best.pt` (§1.12, D-19) ; toute amélioration exigerait des annotations V03, hors périmètre | Auteur |
 | 7 | **Vérité terrain MOT pour MS3** | IDF1/MOTA/IDSW/Frag restent `PENDING` ; l'outillage, le manifeste et la reproductibilité ±1 % sont livrés (§1.13, D-20) | Auteur |
 | 8 | **Comptage manuel des entrées pour MS4** | Le contrôle 5 min / ≤ 5 % reste `PENDING` ; les artefacts, invariants et l'outil de comparaison sont livrés (§1.14, D-21) | Auteur |
+| 9 | **Paires Re-ID same-camera annotées pour MS5** | Rank-1/mAP/précision/rappel restent `PENDING` ; descripteurs, linkage, visites et outil d'évaluation sont livrés (§1.15, D-22) | Auteur |
 
-Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmètre legacy (D-06), planning (D-08), environnement (D-09), dataset mono-vidéo (D-10), périmètre `same_clip` (D-11), Anaconda (D-12), Git (D-13), benchmark externe de détection (D-14), re-split `dataset_v2` en distribution (D-15), split par vidéo (D-16), modèle externe non adopté (D-17), protocole d'adoption (D-18), réentraînement rejeté (D-19), protocole d'évaluation tracking (D-20), sémantique spatiale MS4 (D-21), poids `best.pt` et zones duales (constatés le 2026-11-05).
+Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmètre legacy (D-06), planning (D-08), environnement (D-09), dataset mono-vidéo (D-10), périmètre `same_clip` (D-11), Anaconda (D-12), Git (D-13), benchmark externe de détection (D-14), re-split `dataset_v2` en distribution (D-15), split par vidéo (D-16), modèle externe non adopté (D-17), protocole d'adoption (D-18), réentraînement rejeté (D-19), protocole d'évaluation tracking (D-20), sémantique spatiale MS4 (D-21), Re-ID same-camera comme extension (D-22), poids `best.pt` et zones duales (constatés le 2026-11-05).
 
 ---
 

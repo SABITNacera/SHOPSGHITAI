@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import math
 import random
 import time
 import uuid
@@ -36,7 +37,13 @@ from shopsight.logging_setup import LogHandle, configure_logging
 from shopsight.perception import (
     Detection,
     PersonDetector,
+    TrackDescriptorAccumulator,
+    build_tracklets,
+    build_visits,
+    candidate_links,
+    describe_crop,
     resolve_tracker_path,
+    select_links,
     tracker_fingerprint,
 )
 from shopsight.spatial import (
@@ -53,7 +60,9 @@ from shopsight.video import iter_frames, probe
 from shopsight.zones import LAYERS, Layer, ZoneSet, load_zone_set, sha256_zones
 
 LIMITATIONS = [
-    "Aucune Re-ID : le compteur est un nombre de tracks, pas de visiteurs uniques.",
+    "Re-ID same-camera non evaluee (aucune paire annotee) : les visites sont des "
+    "chaines de tracklets, jamais des identites de personnes.",
+    "Re-ID cross-camera hors perimetre v1.",
     "Une seule video source ; les resultats ne sont pas generalisables a un autre magasin.",
     "Evaluation en distribution (meme clip) : voir evaluation_scope.",
     "Aucune calibration metrique : toutes les distances sont en pixels.",
@@ -75,6 +84,20 @@ FLOW_COLUMNS = [
     "count", "share_from_origin",
 ]
 EVENT_COLUMNS = ["layer", "track_id", "zone_id", "zone_name", "event", "frame_idx", "ts"]
+REID_COLUMNS = [
+    "track_id", "camera_id", "backend", "descriptor_dims", "n_crops", "descriptor",
+]
+LINK_COLUMNS = [
+    "link_id", "camera_id", "from_track", "to_track", "score", "similarity",
+    "gap_frames", "gap_s", "distance_px", "distance_norm", "time_score",
+    "space_score", "from_zone_id", "from_zone_name", "to_zone_id", "to_zone_name",
+    "method",
+]
+VISIT_COLUMNS = [
+    "visit_id", "camera_id", "track_uids", "n_tracklets", "n_observations",
+    "start_frame", "end_frame", "start_ts", "end_ts", "start_ts_ms", "end_ts_ms",
+    "zone_sequence", "revisit_count", "link_confidence", "link_method",
+]
 ENGAGEMENT_COLUMNS = [
     "layer", "zone_id", "zone_name", "track_id", "dwell_s", "n_visits", "revisits",
     "mean_dist_norm", "v_T", "v_D", "v_V", "m_e", "m_n", "m_u", "belief_e",
@@ -220,6 +243,9 @@ def run(
 
         detection_rows: list[dict[str, Any]] = []
         frames_payload: list[tuple[int, float, list[tuple[int, float, float]]]] = []
+        descriptor_accumulator = (
+            TrackDescriptorAccumulator(cfg.reid.backend) if cfg.reid.enabled else None
+        )
         n_processed = 0
 
         stage_start = time.perf_counter()
@@ -266,6 +292,16 @@ def run(
                         "conf": det.conf,
                     }
                 )
+                if descriptor_accumulator is not None:
+                    vector = describe_crop(
+                        frame,
+                        det.bbox,
+                        det.conf,
+                        min_width_px=cfg.reid.min_width_px,
+                        min_conf=cfg.reid.min_conf,
+                    )
+                    if vector is not None:
+                        descriptor_accumulator.add(det.track_id, vector)
             frames_payload.append((frame_idx, ts, points))
 
             if writer is not None:
@@ -330,6 +366,55 @@ def run(
             [segment.to_dict() for layer in LAYERS for segment in segments_by_layer[layer]],
             SEGMENT_COLUMNS,
         )
+
+        stage_reid_start = time.perf_counter()
+        camera_id = Path(video.path).stem
+        zone_names = {zone.zone_id: zone.name for zone in zone_set.by_layer("functional")}
+        descriptors = (
+            descriptor_accumulator.finish() if descriptor_accumulator is not None else {}
+        )
+        tracklets = build_tracklets(observations, descriptors, camera_id=camera_id)
+        candidates = candidate_links(
+            tracklets,
+            fps_effective,
+            math.hypot(video.width, video.height),
+            similarity_threshold=cfg.reid.similarity_threshold,
+            min_gap_s=cfg.reid.min_gap_s,
+            max_gap_s=cfg.reid.max_gap_s,
+            max_distance_norm=cfg.reid.max_distance_norm,
+            time_tau_s=cfg.reid.time_tau_s,
+            weights=cfg.reid.normalized_weights(),
+        )
+        links = select_links(candidates, zone_names=zone_names)
+        visits = build_visits(
+            tracklets,
+            links,
+            segments_by_layer["functional"],
+            camera_id=camera_id,
+            zone_names=zone_names,
+            layer="functional",
+        )
+        reid_df = _frame_or_empty(
+            [
+                {
+                    "track_id": track_id,
+                    "camera_id": camera_id,
+                    "backend": descriptor.backend,
+                    "descriptor_dims": descriptor.dims,
+                    "n_crops": descriptor.n_crops,
+                    "descriptor": descriptor.to_list(),
+                }
+                for track_id, descriptor in sorted(descriptors.items())
+            ],
+            REID_COLUMNS,
+        )
+        links_df = _frame_or_empty(links, LINK_COLUMNS)
+        visits_df = _frame_or_empty(visits, VISIT_COLUMNS)
+        n_tracklets = len(tracklets)
+        link_rate = (
+            (n_tracklets - len(visits)) / n_tracklets if n_tracklets else 0.0
+        )
+        stage_reid_s = time.perf_counter() - stage_reid_start
 
         metrics_frames: list[pd.DataFrame] = []
         transitions_frames: list[pd.DataFrame] = []
@@ -428,6 +513,9 @@ def run(
         write_table(transitions_df, run_dir / "transitions.csv")
         write_table(flow_df, run_dir / "flow_matrix.parquet")
         write_table(events_df, run_dir / "events.parquet")
+        write_table(reid_df, run_dir / "reid.parquet")
+        write_table(links_df, run_dir / "links.parquet")
+        write_table(visits_df, run_dir / "visits.parquet")
         write_table(engagement_df, run_dir / "engagement.parquet")
         write_table(zone_engagement_df, run_dir / "zone_engagement.csv")
         stage_write_s = time.perf_counter() - stage_start
@@ -461,6 +549,36 @@ def run(
             },
             "model": {"path": detector.model_path},
             "tracking": tracker_block,
+            "reid": {
+                "enabled": cfg.reid.enabled,
+                "backend": cfg.reid.backend,
+                "descriptor_dims": (
+                    next(iter(descriptors.values())).dims if descriptors else 0
+                ),
+                "min_width_px": cfg.reid.min_width_px,
+                "min_conf": cfg.reid.min_conf,
+                "similarity_threshold": cfg.reid.similarity_threshold,
+                "min_gap_s": cfg.reid.min_gap_s,
+                "max_gap_s": cfg.reid.max_gap_s,
+                "max_distance_norm": cfg.reid.max_distance_norm,
+                "time_tau_s": cfg.reid.time_tau_s,
+                "weights": {
+                    key: round(value, 6)
+                    for key, value in cfg.reid.normalized_weights().items()
+                },
+                "n_tracklets": n_tracklets,
+                "n_tracks_with_descriptor": len(descriptors),
+                "n_links": len(links),
+                "n_visits": len(visits),
+                "link_rate": round(link_rate, 6),
+                "evaluation_scope": "same_clip",
+                "cross_camera_status": "PENDING",
+                "metrics_status": "PENDING",
+                "metrics_pending_reason": (
+                    "aucune paire same-camera annotee : utiliser "
+                    "scripts/evaluate_reid.py quand elle existe ; aucun score n'est invente"
+                ),
+            },
             "config": cfg.model_dump(),
             "config_sha256": hash_json(cfg.model_dump()),
             "processing": {
@@ -475,6 +593,7 @@ def run(
                     "inputs_and_model": round(stage_inputs_s, 3),
                     "detection_tracking": round(stage_detect_s, 3),
                     "spatial": round(stage_spatial_s, 3),
+                    "reid_linkage": round(stage_reid_s, 3),
                     "fusion": round(stage_fusion_s, 3),
                     "artifacts": round(stage_write_s, 3),
                 },
@@ -483,6 +602,10 @@ def run(
                 "n_tracks": total_tracks(observations),
                 "n_observations": len(observations),
                 "n_segments": {layer: len(segments_by_layer[layer]) for layer in LAYERS},
+                "n_tracklets": n_tracklets,
+                "n_links": len(links),
+                "n_visits": len(visits),
+                "link_rate": round(link_rate, 6),
                 "n_engaged_visits": n_engaged_visits,
                 "n_decided_visits": n_decided_visits,
                 "engagement_rate": round(engagement_rate, 4),
@@ -497,6 +620,9 @@ def run(
                 "transitions": "transitions.csv",
                 "flow_matrix": "flow_matrix.parquet",
                 "events": "events.parquet",
+                "reid": "reid.parquet",
+                "links": "links.parquet",
+                "visits": "visits.parquet",
                 "engagement": "engagement.parquet",
                 "zone_engagement": "zone_engagement.csv",
                 "heatmap_raw": Path(heatmap_paths["raw"]).name,

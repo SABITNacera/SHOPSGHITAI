@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 from shopsight import pipeline
-from shopsight.config import DetectorConfig, PipelineConfig
+from shopsight.config import DetectorConfig, PipelineConfig, ReidConfig
 from shopsight.perception import Detection
 
 WIDTH, HEIGHT, FPS, FRAMES = 160, 100, 10.0, 24
@@ -97,7 +97,11 @@ def run_artifacts(tmp_path, monkeypatch) -> tuple[dict, Path]:
         video_path=video,
         zones_path=zones,
         out_root=tmp_path / "runs",
-        config=PipelineConfig(max_gap_frames=2, log_level="WARNING"),
+        config=PipelineConfig(
+            max_gap_frames=2,
+            log_level="WARNING",
+            reid=ReidConfig(min_width_px=8),
+        ),
         run_id="test_run",
     )
     return manifest, tmp_path / "runs" / "test_run"
@@ -123,6 +127,19 @@ def test_manifest_is_complete(run_artifacts) -> None:
     assert tracking["track_buffer_frames"] == 26
     assert tracking["track_buffer_s"] == pytest.approx(26 / FPS)
     assert tracking["metrics_status"] == "PENDING"
+
+    reid = manifest["reid"]
+    assert reid["backend"] == "hsv_histogram"
+    assert reid["enabled"] is True
+    assert reid["descriptor_dims"] == 1152
+    assert reid["n_tracklets"] == 2
+    assert reid["n_tracks_with_descriptor"] == 2
+    assert reid["n_links"] == 0
+    assert reid["n_visits"] == 2
+    assert reid["link_rate"] == 0.0
+    assert reid["metrics_status"] == "PENDING"
+    assert reid["cross_camera_status"] == "PENDING"
+    assert reid["evaluation_scope"] == "same_clip"
 
 
 def test_all_declared_artifacts_exist(run_artifacts) -> None:
@@ -179,6 +196,120 @@ def test_tables_are_consistent(run_artifacts) -> None:
     for column in ("belief_e", "plausibility_e", "uncertainty"):
         assert ((engagement[column] >= 0) & (engagement[column] <= 1)).all()
     assert (engagement["plausibility_e"] >= engagement["belief_e"]).all()
+
+
+def test_stage_timings_are_disjoint_and_reported(run_artifacts) -> None:
+    manifest, _ = run_artifacts
+    stage = manifest["processing"]["stage_seconds"]
+
+    assert set(stage) == {
+        "inputs_and_model",
+        "detection_tracking",
+        "spatial",
+        "reid_linkage",
+        "fusion",
+        "artifacts",
+    }
+    assert all(value >= 0.0 for value in stage.values())
+    # Chaque etape a son propre chrono : leur somme ne peut pas depasser le
+    # temps mural du run. Un chrono partage ferait compter la Re-ID deux fois.
+    assert sum(stage.values()) <= manifest["processing"]["wall_time_s"] + 1e-6
+
+
+def test_reid_and_visit_tables_are_consistent(run_artifacts) -> None:
+    import pandas as pd
+
+    _, run_dir = run_artifacts
+    reid = pd.read_parquet(run_dir / "reid.parquet")
+    links = pd.read_parquet(run_dir / "links.parquet")
+    visits = pd.read_parquet(run_dir / "visits.parquet")
+
+    assert set(reid["track_id"]) == {1, 2}
+    assert (reid["n_crops"] == FRAMES).all()
+    assert set(reid["descriptor_dims"]) == {1152}
+    assert (reid["descriptor"].map(len) == 1152).all()
+
+    # Les deux tracks se chevauchent : aucune liaison n'est possible.
+    assert links.empty
+    assert set(links.columns) == {
+        "link_id", "camera_id", "from_track", "to_track", "score", "similarity",
+        "gap_frames", "gap_s", "distance_px", "distance_norm", "time_score",
+        "space_score", "from_zone_id", "from_zone_name", "to_zone_id",
+        "to_zone_name", "method",
+    }
+    assert len(visits) == 2
+    assert set(visits["link_method"]) == {"raw"}
+    assert visits["link_confidence"].isna().all()
+    assert sorted(visits["track_uids"].map(tuple)) == [(1,), (2,)]
+    assert visits["n_tracklets"].eq(1).all()
+    assert visits["n_observations"].sum() == 2 * FRAMES
+
+
+class FragmentingDetector:
+    """Un seul track, perdu 6 frames puis retrouve sous un autre identifiant."""
+
+    def __init__(self, config: DetectorConfig, logger=None) -> None:
+        self.config = config
+        self.model_path = "fake"
+
+    def load(self) -> None:
+        return None
+
+    def track(self, frame: np.ndarray, frame_idx: int, ts: float) -> list[Detection]:
+        if 6 <= frame_idx < 12:
+            return []
+        track_id = 1 if frame_idx < 6 else 2
+        return [Detection(frame_idx, ts, track_id, (10.0, 20.0, 100.0, 90.0), 0.95)]
+
+
+def test_pipeline_links_fragmented_tracklets(tmp_path, monkeypatch) -> None:
+    import pandas as pd
+
+    monkeypatch.setattr(pipeline, "PersonDetector", FragmentingDetector)
+    video = _write_video(tmp_path / "clip.mp4")
+    zones = _write_zones(tmp_path / "zones.json")
+    manifest = pipeline.run(
+        video_path=video,
+        zones_path=zones,
+        out_root=tmp_path / "runs",
+        config=PipelineConfig(
+            save_overlay=False,
+            log_level="WARNING",
+            reid=ReidConfig(min_width_px=8, min_gap_s=0.5),
+        ),
+        run_id="fragmented",
+    )
+    run_dir = tmp_path / "runs" / "fragmented"
+    links = pd.read_parquet(run_dir / "links.parquet")
+    visits = pd.read_parquet(run_dir / "visits.parquet")
+
+    assert manifest["summary"]["n_tracklets"] == 2
+    assert manifest["summary"]["n_links"] == 1
+    assert manifest["summary"]["n_visits"] == 1
+    assert manifest["reid"]["link_rate"] == pytest.approx(0.5)
+
+    assert len(links) == 1
+    link = links.iloc[0]
+    assert (int(link["from_track"]), int(link["to_track"])) == (1, 2)
+    assert float(link["similarity"]) == pytest.approx(1.0)
+    assert int(link["gap_frames"]) == 6
+    assert float(link["gap_s"]) == pytest.approx(0.6)
+    assert 0.0 < float(link["score"]) <= 1.0
+    assert link["method"] == "reid_gates"
+
+    assert len(visits) == 1
+    visit = visits.iloc[0]
+    assert tuple(visit["track_uids"]) == (1, 2)
+    assert int(visit["n_tracklets"]) == 2
+    assert visit["link_method"] == "reid_gates"
+    assert float(visit["link_confidence"]) == pytest.approx(float(link["score"]))
+    assert int(visit["start_frame"]) == 0
+    assert int(visit["end_frame"]) == FRAMES - 1
+    # Un seul track logique : aucun chevauchement temporel entre les tracklets.
+    tracks = pd.read_parquet(run_dir / "tracks.parquet")
+    first_end = int(tracks.loc[tracks["track_id"] == 1, "frame_idx"].max())
+    second_start = int(tracks.loc[tracks["track_id"] == 2, "frame_idx"].min())
+    assert first_end < second_start
 
 
 def test_heatmap_counts_all_detections(run_artifacts) -> None:
