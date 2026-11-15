@@ -863,6 +863,39 @@ Métriques du run reproductible : **15** pistes, dwell max **93,41 s** (≤ 97,9
 
 **Décision (D-26) :** suppression de l'horloge murale du Re-ID legacy par un temps exprimé en frames, autorisée par l'auteur le 2026-11-15. Aucun autre comportement legacy n'est modifié ; le correctif est couvert par `tests/test_legacy_reid.py`.
 
+### 1.20 Diagnostic `best.pt` sur le clip V01 (2026-11-15) — contaminé, non référence
+
+**Objet.** Vérifier ce que donne le modèle produit `models/best.pt` dans le pipeline legacy, et si le déterminisme D-26 tient avec d'autres poids. Ce run est un **diagnostic**, pas une mesure de généralisation.
+
+**Pourquoi il est contaminé.** `HD_CCTV.mp4` **est V01** (§1.7, §1.8). Or `models/best.pt` a été entraîné sur le **début de V01 + V02** (split de référence, D-16/D-18). Les frames d'entraînement recouvrent donc le clip évalué : les détections sont **en distribution** et les compteurs qui en dérivent sont optimistes. La baseline de référence reste `yolo11n.pt` (COCO), non contaminée, et les chiffres ci-dessous ne la remplacent pas.
+
+**Protocole.** Deux exécutions identiques de `main.py` sur le clip entier, `--model models/best.pt`, `--no-display --device cpu`, sorties dans `20261115_bestpt_a` et `20261115_bestpt_b`. Les deux runs sortent en code 0 (275,5 s et 277,3 s).
+
+| Artefact | SHA-256 | Égalité A/B |
+|---|---|---|
+| `metrics_summary.csv` | `51ce9cf7af2f4ca27e7f502ec8a7ddaa97ca401f559fb043c070b305f9fdb5ba` | identique |
+| `heatmap_final.png` | `126ac0fd7d4f05f1338fbefb66d9530b0b53e12faa8a53881861b41c010dae79` | identique |
+| `output_tracked.mp4` | `d5a2374f5e96b28762f2d9d9c324f99b84e6afe907e1efd46ce68af1f593db23` | identique |
+
+Le déterminisme est donc **indépendant des poids** : la Re-ID n'utilise plus d'horloge et l'inférence CPU est stable.
+
+**Comparaison avec la baseline COCO (même code, même clip).**
+
+| Indicateur | `yolo11n.pt` COCO (référence, §1.19) | `best.pt` (diagnostic, contaminé) |
+|---|---:|---:|
+| Pistes | 15 | **22** |
+| Dwell max | 93,41 s | 93,10 s |
+| Pistes au-delà de 97,99 s | 0 | 0 |
+| Distance max | 139,33 m | 133,08 m |
+| Distance moyenne | 25,04 m | 14,85 m |
+| Revisites max / totales | 41 / 92 | 37 / 104 |
+| Niveaux `high`/`medium`/`low` | 3 / 3 / 9 | 7 / 7 / 8 |
+| Score moyen | 0,394 | 0,4336 |
+
+**Lecture.** Le modèle fine-tuné produit **plus de pistes** (22 contre 15) et déplace la distribution vers `high` (7 contre 3). Ce n'est pas une amélioration démontrée : le clip est en distribution d'entraînement, donc le modèle y détecte plus facilement, et aucune vérité terrain ne permet de dire quelles pistes sont correctes. Les bornes arithmétiques de D-25 tiennent (aucun dwell ne dépasse le clip). Les identités restent non évaluées (pas de GT MOT).
+
+**Décision (D-27) :** le run `best.pt` sur V01 reste un **diagnostic étiqueté contaminé**, non versionné (`runs/` ignoré) et non utilisé comme référence. La référence legacy demeure `yolo11n.pt` (§1.19). La qualité de `best.pt` est évaluée sur V03 (split par vidéo, D-18/D-19), pas sur ce clip.
+
 ---
 
 ## 2. [SYSTEM_FLOW]
@@ -1520,6 +1553,7 @@ Critères de sortie :
 | D-24 | **Dashboard MS7 livré en deux couches (2026-11-14)** : `dashboard/data.py` porte le chargement tolérant, les filtres (`video_id`, couche, catégorie, zone, décision, accord), le repli M3 et la garde PII ; `dashboard/app.py` ne fait que le rendu Streamlit des 5 vues. Les artefacts absents produisent un message explicite, jamais un chiffre inventé. La performance est mesurée par `scripts/bench_dashboard.py` sur un run réel tuilé ×37 jusqu'à 3 625,678 s : médiane à chaud 0,4427 s, max **0,4566 s** < 2 s. | Le dashboard est utilisable et testé hors navigateur, sans image brute de personne ni PII. La portée du benchmark est explicitement `synthetic_1h_scale` : la vraie vidéo de 1 h, le rendu navigateur et la signature de `docs/MS7_ACCEPTANCE.md` restent `PENDING`. Détail : §1.17. |
 | D-25 | **Correction ciblée des métriques legacy (2026-11-15, autorisée par l'auteur)** : `metrics_DST.py` déduplique une détection par `track_id` et par frame, compte la présence une fois par frame, n'accumule la distance qu'entre frames consécutives sous un garde-fou de `2,0 × hauteur de boîte`, ne compte une revisite qu'après 0,5 s d'absence réelle et ne compte que les pistes visibles dans `zone_counts()`. `main.py` applique la déduplication avant métriques/heatmap et force UTF-8 ; `tracker_config.yaml` ajoute `fuse_score: True`. | La baseline devient arithmétiquement cohérente (dwell ≤ durée du clip, distances plausibles) et la commande directe fonctionne. La non-reproductibilité liée à `time.time()` a été levée séparément par D-26 ; l'identité reste non évaluée faute de GT MOT, donc aucune accuracy n'est revendiquée. La baseline pré-correction reste archivée dans `runs/legacy_baseline/`. Détail : §1.18. |
 | D-26 | **Re-ID legacy déterministe (2026-11-15, autorisé par l'auteur)** : `core/reid.py` remplace `lost_time` (horloge murale) par `lost_frame` et expire une piste perdue à `max_age_frames = max(1, round(max_lost_age_seconds × fps))` ; `update_active(active_raw_ids, frame_idx=None)` accepte l'index de frame ou incrémente un compteur interne ; `main.py` transmet `frame_idx` ; l'import `time` inutilisé de `tracklet_linking.py` est retiré. | Supprime la dépendance à `time.time()` : deux runs identiques produisent des artefacts **byte-identiques** (`metrics_summary.csv`, `heatmap_final.png`, `output_tracked.mp4`). La fenêtre de 3,0 s vaut 39 frames à 13,093 fps, d'où 15 pistes au lieu de 18. Le déterminisme est prouvé ; la **justesse d'identité** reste non prouvée (pas de GT MOT, fusion possible de personnes). Détail : §1.19. |
+| D-27 | **Diagnostic `best.pt` sur V01, contaminé et non référence (2026-11-15)** : deux runs legacy avec `models/best.pt` sur `HD_CCTV.mp4` produisent des artefacts byte-identiques (déterminisme indépendant des poids). | `HD_CCTV.mp4` est V01, dont le début a servi à entraîner `best.pt` : les métriques sont en distribution et optimistes (22 pistes, 7 `high`, score moyen 0,4336 contre 15 / 3 / 0,394 avec le COCO). Aucune généralisation n'est revendiquée ; la référence legacy reste `yolo11n.pt`. Détail : §1.20. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 

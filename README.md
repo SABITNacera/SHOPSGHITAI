@@ -651,6 +651,14 @@ piste peut encore fusionner plusieurs personnes et, sans verite terrain MOT,
 aucun MOTA/IDF1 n'est calcule. Les metriques legacy sont des compteurs par piste,
 pas un nombre de visiteurs uniques, et ne servent qu'a situer le produit.
 
+Un diagnostic complementaire a ete execute avec le modele produit
+`models/best.pt` (D-27, `PROJECT_MAP.md` §1.20). Il est **deterministe** lui
+aussi (deux runs, artefacts byte-identiques), mais il est **contamine** :
+`HD_CCTV.mp4` est V01, dont le debut a servi a entrainer `best.pt`. Les chiffres
+(22 pistes, 7 `high`, score moyen 0,4336) refletent une distribution
+d'entrainement, pas une generalisation, et ne remplacent pas la reference
+`yolo11n.pt` (15 pistes, 3 `high`, 0,394).
+
 ---
 
 ## 4. Artefacts d'un run
