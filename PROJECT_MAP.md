@@ -303,7 +303,7 @@ Les chiffres de validation sont donc **en distribution (même clip)** et ne doiv
 **Défauts critiques identifiés (à corriger avant toute réutilisation) :**
 
 1. `core/metrics_DST.py:353-359` : `t.bboxes.append(t.bboxes)` et `t.appearances.append(t.appearances)` créent des listes auto-référentes. Doit être `det.bbox` et un crop/appearance réel ; sinon croissance mémoire et données corrompues.
-2. `core/reid.py` et `core/tracklet_linking.py` utilisent `time.time()` : la Re-ID dépend de l'horloge murale, donc **non reproductible** en traitement offline.
+2. `core/reid.py` et `core/tracklet_linking.py` utilisent `time.time()` : la Re-ID dépend de l'horloge murale, donc **non reproductible** en traitement offline. **Corrigé** (D-26, §1.19) : la fenêtre de récupération est exprimée en frames, plus aucune horloge murale n'entre dans la décision.
 3. `core/tracker_config.yaml` : `track_buffer: 90` commenté « 3 s à 30 fps » ; à 13,09 fps réel, cela vaut **6,9 s**.
 4. Zones : mono-couche, sans taxonomie fonctionnelle/commerciale, sans priorité ni résolution de chevauchement, sans hystérésis ; la première zone correspondante gagne.
 5. M3 : DST seul, sans score pondéré de référence, sans `Bel/Pl/U/K`, sans conflit ni décision `E/¬E/undecided`. `D_norm` mesure l'inverse du **chemin cumulé**, pas la proximité au centre de zone ; les revisites sont globales, pas par zone.
@@ -828,11 +828,40 @@ Sur le clip complet, l'ignorance moyenne est **0,0376** (max 0,0689) et le confl
 | Niveaux `high`/`medium`/`low` | 0 / 6 / 11 | 3 / 6 / 9 | 3 / 5 / 10 |
 | Score moyen | 0,2083 | 0,3171 | 0,3656 |
 
-Les deux runs d'après diffèrent pour deux raisons : l'anti-rebond de 0,5 s a été ajouté entre les deux (d'où la baisse des revisites), et le Re-ID/le linker legacy utilisent `time.time()`, donc **le legacy reste non reproductible** et les identités varient d'un run à l'autre. La correction garantit des bornes arithmétiques, pas l'égalité entre runs.
+Les deux runs d'après diffèrent : l'anti-rebond de 0,5 s a été ajouté entre les deux (d'où la baisse des revisites), et ils **précèdent** la correction D-26, donc le Re-ID/le linker dépendaient encore de `time.time()` et les identités variaient d'un run à l'autre. Ces deux runs ne constituent donc pas une preuve de reproductibilité ; la preuve post-D-26 est fournie en §1.19 (deux runs, trois artefacts byte-identiques).
 
-**Ce que la correction ne prouve pas.** L'identité reste non fiable : `core/reid.py` et `core/tracklet_linking.py` dépendent toujours de `time.time()`, donc un run n'est pas reproductible, et une piste peut encore fusionner plusieurs personnes. Les valeurs corrigées sont **cohérentes avec la durée du clip**, pas **exactes** : aucune vérité terrain MOT n'existe, donc aucune accuracy, aucun MOTA/IDF1 n'est revendiqué. Le legacy reste une baseline de comparaison, pas le produit.
+**Ce que la correction ne prouve pas.** Les valeurs corrigées sont **cohérentes avec la durée du clip**, pas **exactes** : aucune vérité terrain MOT n'existe, donc aucune accuracy, aucun MOTA/IDF1 n'est revendiqué. Une piste peut encore fusionner plusieurs personnes (`tracklet_linking.py`). Le legacy reste une baseline de comparaison, pas le produit. La non-reproductibilité liée à l'horloge est en revanche levée depuis D-26 (§1.19) : deux runs identiques donnent des artefacts byte-identiques, mais la **déterminisme n'est pas la justesse**.
 
 **Décision (D-25) :** correction **ciblée et documentée** des métriques legacy, autorisée par l'auteur le 2026-11-15. La baseline pré-correction reste archivée dans `runs/legacy_baseline/` ; le code corrigé est couvert par des tests ; aucune autre correction du legacy n'est engagée sans nouvel accord explicite.
+
+### 1.19 Re-ID legacy déterministe (2026-11-15)
+
+**Objet.** Après D-25, les métriques étaient arithmétiquement cohérentes mais deux runs identiques donnaient encore des identités différentes : le Re-ID et le linker legacy consultaient `time.time()`. La Re-ID n'était donc pas reproductible en traitement offline. L'auteur a explicitement autorisé ce correctif d'exécution (D-26), distinct de la correction de métriques.
+
+**Cause.** `core/reid.py` mémorisait `lost_time = time.time()` et expirait une piste perdue quand `now - lost_time > max_age` (3,0 s d'horloge murale). Sur un run CPU à débit variable, la fenêtre de récupération couvrait un nombre de frames différent d'un run à l'autre : une piste pouvait être retrouvée dans un run et pas dans l'autre. `core/tracklet_linking.py` importait `time` sans l'utiliser ; ce seul import a été retiré.
+
+**Correction appliquée (horloge seulement, aucune métrique retouchée).**
+
+- `LostTrack.lost_time` devient `lost_frame: int` ; `ReIDManager` calcule `max_age_frames = max(1, round(max_lost_age_seconds × fps))` (39 frames à 13,093 fps pour 3,0 s).
+- `update_active(active_raw_ids, frame_idx=None)` accepte l'index de frame ; s'il est omis, un compteur interne est incrémenté à chaque appel. Aucune horloge murale ne subsiste.
+- `main.py` transmet `frame_idx` (déjà incrémenté dans la boucle) à `reid.update_active(...)`, donc la décision dépend uniquement de la séquence de frames.
+- `tests/test_legacy_reid.py` : 5 tests (absence d'import d'horloge, scénarios identiques → mappings identiques, expiration à `max_age_frames`, mise à l'échelle par fps, équivalence explicite/implicite de l'index).
+
+**Preuve de reproductibilité (deux runs complets, clip entier).**
+
+Deux exécutions consignes de `main.py` sur `HD_CCTV.mp4` (`20261115_repro_a`, `20261115_repro_b`), code identique, machine identique. Les trois artefacts sont **byte-identiques** :
+
+| Artefact | SHA-256 | Égalité |
+|---|---|---|
+| `metrics_summary.csv` | `3563ca1524a8346f307dd0b42b3fe830d609914dd3b23b138bca64be106759a0` | identique |
+| `heatmap_final.png` | `0ce4d5003f8562699aa5f64b63b4efc603caff9b88832c91fc208923bed5b8b5` | identique |
+| `output_tracked.mp4` | `8a51997e8150054cc361d3a4a3e849b0518277b5db8b0e67ccf09d22ac304d4e` | identique |
+
+Métriques du run reproductible : **15** pistes, dwell max **93,41 s** (≤ 97,99 s), distance max **139,33 m** (moyenne 25,04 m), revisites 41 max / 92 au total, niveaux 3 `high` / 3 `medium` / 9 `low`, score moyen **0,394**. Le nombre de pistes passe de 18 à 15 parce que la fenêtre de récupération vaut désormais exactement 39 frames au lieu d'une durée d'horloge dépendante de la charge.
+
+**Ce que cette preuve ne dit pas.** Elle prouve que le legacy est **déterministe**, pas que ses identités sont **correctes** : sans vérité terrain MOT, `tracklet_linking.py` peut encore fusionner deux personnes et aucun MOTA/IDF1 n'est calculé. Les bornes arithmétiques sont garanties par D-25 ; la justesse d'identité reste `PENDING`. Le legacy reste une baseline de comparaison, pas le produit livré.
+
+**Décision (D-26) :** suppression de l'horloge murale du Re-ID legacy par un temps exprimé en frames, autorisée par l'auteur le 2026-11-15. Aucun autre comportement legacy n'est modifié ; le correctif est couvert par `tests/test_legacy_reid.py`.
 
 ---
 
@@ -928,7 +957,7 @@ PFE_STRARTUP_RETAIL2027/
 ├─ models/
 │  ├─ best.pt                     # modele fine-tune (principal)
 │  └─ yolo11n.pt                  # poids COCO (repli)
-├─ legacy/cctv_heatmap/           # prototype d'origine, corrige ciblement (D-25, 1.18)
+├─ legacy/cctv_heatmap/           # prototype d'origine, corrige ciblement (D-25 §1.18, D-26 §1.19)
 ├─ runs/<run_id>/                 # artefacts generes (non versionnes)
 ├─ scripts/
 │  ├─ evaluate.py                 # E1-E5 (coherence, ablation, comparaison)
@@ -1489,7 +1518,8 @@ Critères de sortie :
 | D-22 | **Re-ID same-camera et linkage post-hoc MS5 (2026-11-14)** : descripteur **HSV déterministe** (3 bandes × 12×8×4 = 1 152 dims, L2-normalisé), sans poids téléchargé ni biométrie ; portes `gap ∈ [0,5 s ; 600 s]`, distance normalisée ≤ 0,5, cosinus ≥ 0,75 ; matching glouton avec un successeur/prédécesseur au plus, sans cycle ni chevauchement temporel ; score `0,7 sim + 0,2 exp(−gap/60) + 0,1 (1 − dist)`. Le pipeline écrit `reid.parquet`, `links.parquet`, `visits.parquet` et un bloc `reid` dans le manifeste. L'évaluation par paires exige ≥ 100 paires annotées (précision ≥ 0,90, rappel ≥ 0,60) ; sans paires, `metrics = null` et `PENDING`. | Le linkage est livré comme **extension documentée**, jamais comme identité v1 : `link_rate` mesure la fragmentation reconstituée (15 liens / 82 visites sur le clip complet), pas une précision. L'évaluation par paires et le cross-camera restent `PENDING` ; aucun score n'est inventé. Détail : §1.15. |
 | D-23 | **M3 livré comme paquet `fusion/` avec `observations.parquet` canonique (2026-11-14)** : `fusion/m3.py` conserve les masses, Dempster, les décisions tri-état et ajoute `weighted_decision` (référence additive) et `agreement` ; `fusion/__init__.py` préserve `from shopsight.fusion import ...`. `observations.parquet` porte 24 colonnes, dont `visit_id`, les indices `T/D/V`, les masses, `Bel/Pl/U/K`, les deux décisions compactes `E/not_E/undecided` et l'accord. Garde **`u_max = 0,50`** : aucune décision ferme au-delà ; sur le clip complet `U` max = 0,0689, donc **0** décision changée. `scripts/evaluate_m3.py` vérifie 17 invariants et mesure l'accord ; AUC/Brier ne sont calculés qu'avec ≥ 50 étiquettes des deux classes. | Le score pondéré reste la référence ; DST expose l'incertitude. Résultats du clip complet : 220 observations, DST 68 `E` / 128 `not_E` / 24 indécises, score 50 / 136 / 34, 196 `agree` / 22 `partial` / 2 `disagree` (0,8909), 17/17 invariants. L'ablation E5 reste identique (0,891 / 0,918). Sans labels, calibration `PENDING`, aucun score inventé. Détail : §1.16. |
 | D-24 | **Dashboard MS7 livré en deux couches (2026-11-14)** : `dashboard/data.py` porte le chargement tolérant, les filtres (`video_id`, couche, catégorie, zone, décision, accord), le repli M3 et la garde PII ; `dashboard/app.py` ne fait que le rendu Streamlit des 5 vues. Les artefacts absents produisent un message explicite, jamais un chiffre inventé. La performance est mesurée par `scripts/bench_dashboard.py` sur un run réel tuilé ×37 jusqu'à 3 625,678 s : médiane à chaud 0,4427 s, max **0,4566 s** < 2 s. | Le dashboard est utilisable et testé hors navigateur, sans image brute de personne ni PII. La portée du benchmark est explicitement `synthetic_1h_scale` : la vraie vidéo de 1 h, le rendu navigateur et la signature de `docs/MS7_ACCEPTANCE.md` restent `PENDING`. Détail : §1.17. |
-| D-25 | **Correction ciblée des métriques legacy (2026-11-15, autorisée par l'auteur)** : `metrics_DST.py` déduplique une détection par `track_id` et par frame, compte la présence une fois par frame, n'accumule la distance qu'entre frames consécutives sous un garde-fou de `2,0 × hauteur de boîte`, ne compte une revisite qu'après 0,5 s d'absence réelle et ne compte que les pistes visibles dans `zone_counts()`. `main.py` applique la déduplication avant métriques/heatmap et force UTF-8 ; `tracker_config.yaml` ajoute `fuse_score: True`. | La baseline devient arithmétiquement cohérente (dwell ≤ durée du clip, distances plausibles) et la commande directe fonctionne. L'identité reste non reproductible (`time.time()`) et non évaluée faute de GT MOT : aucune accuracy n'est revendiquée. La baseline pré-correction reste archivée dans `runs/legacy_baseline/`. Détail : §1.18. |
+| D-25 | **Correction ciblée des métriques legacy (2026-11-15, autorisée par l'auteur)** : `metrics_DST.py` déduplique une détection par `track_id` et par frame, compte la présence une fois par frame, n'accumule la distance qu'entre frames consécutives sous un garde-fou de `2,0 × hauteur de boîte`, ne compte une revisite qu'après 0,5 s d'absence réelle et ne compte que les pistes visibles dans `zone_counts()`. `main.py` applique la déduplication avant métriques/heatmap et force UTF-8 ; `tracker_config.yaml` ajoute `fuse_score: True`. | La baseline devient arithmétiquement cohérente (dwell ≤ durée du clip, distances plausibles) et la commande directe fonctionne. La non-reproductibilité liée à `time.time()` a été levée séparément par D-26 ; l'identité reste non évaluée faute de GT MOT, donc aucune accuracy n'est revendiquée. La baseline pré-correction reste archivée dans `runs/legacy_baseline/`. Détail : §1.18. |
+| D-26 | **Re-ID legacy déterministe (2026-11-15, autorisé par l'auteur)** : `core/reid.py` remplace `lost_time` (horloge murale) par `lost_frame` et expire une piste perdue à `max_age_frames = max(1, round(max_lost_age_seconds × fps))` ; `update_active(active_raw_ids, frame_idx=None)` accepte l'index de frame ou incrémente un compteur interne ; `main.py` transmet `frame_idx` ; l'import `time` inutilisé de `tracklet_linking.py` est retiré. | Supprime la dépendance à `time.time()` : deux runs identiques produisent des artefacts **byte-identiques** (`metrics_summary.csv`, `heatmap_final.png`, `output_tracked.mp4`). La fenêtre de 3,0 s vaut 39 frames à 13,093 fps, d'où 15 pistes au lieu de 18. Le déterminisme est prouvé ; la **justesse d'identité** reste non prouvée (pas de GT MOT, fusion possible de personnes). Détail : §1.19. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 
@@ -1520,7 +1550,7 @@ Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmè
 | Absence d'annotations | **Certaine** (confirmé le 2026-11-04) | Élevé | Annoter un sous-ensemble stratifié ; budget et outil à définir ; ajuster les cibles ; baseline zero-shot documentée. |
 | Pas de GPU local | Certaine | Moyen | Entraînement Colab ; CPU pour l'inférence offline ; fallback pré-entraîné. |
 | Produit mono-vidéo (V01) alors que trois vidéos sont disponibles | **Certaine** | Moyen | Limite affichée ; le détecteur est évalué sur V03 via le split par vidéo (§1.9) ; aucune revendication pipeline cross-vidéo. |
-| Dette du prototype legacy (bugs, absence de tests, Re-ID non reproductible) | Élevée | Élevé | Baseline MS0 ; portage sélectif §3.7 ; tests unitaires ; ne pas corriger en place. |
+| Dette du prototype legacy (bugs, absence de tests, Re-ID historiquement non reproductible) | Élevée | Élevé | Baseline MS0 ; portage sélectif §3.7 ; tests unitaires ; ne pas corriger en place hors D-25/D-26. Déterminisme corrigé (D-26) ; justesse d'identité non prouvée faute de GT MOT. |
 | Dérive de périmètre (LRP, RTSP/webcam) | Moyenne | Moyen | Retrait du produit, conservation dans `legacy/` ; scope §6 opposable. |
 | Re-ID cross-camera impossible | Certaine | Moyen | Périmètre same-camera explicite ; `PENDING` tracé. |
 | M3 mal spécifié | **Faible** | Moyen | Spec et formules figées (D-07), implémentées et testées (D-23) : 17 invariants, `u_max`, accord mesuré. Risque résiduel : calibration AUC/Brier `PENDING` sans étiquettes. |

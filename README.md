@@ -5,9 +5,10 @@ detection + tracking des personnes, affectation a deux couches de zones, fusion
 d'evidences (M3), artefacts auditables et dashboard de restitution.
 
 Prototype de soutenance (Master 2). Il remplace le prototype legacy
-`cctv_heatmap` conserve dans `legacy/`. Une correction **ciblee des metriques**
-du legacy a ete autorisee apres MS7 (D-25, `PROJECT_MAP.md` §1.18) pour rendre la
-baseline arithmetiquement coherente ; le produit livre reste `src/shopsight/`.
+`cctv_heatmap` conserve dans `legacy/`. Deux corrections **ciblees** du legacy
+ont ete autorisees apres MS7 : la coherence arithmetique des metriques (D-25,
+`PROJECT_MAP.md` §1.18) et la suppression de l'horloge murale du Re-ID (D-26,
+§1.19). Le produit livre reste `src/shopsight/`.
 
 > **Note « temps reel » :** le produit est un **traitement batch** d'une video
 > enregistree, pas un flux. Sur la machine de demonstration (CPU 2 cœurs), le
@@ -475,7 +476,7 @@ Checklist d'acceptation manuelle : `docs/MS7_ACCEPTANCE.md` (signature `PENDING`
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
 
-Etat au 2026-11-15 : **275 tests, 0 echec**, Ruff 0 erreur.
+Etat au 2026-11-15 : **280 tests, 0 echec**, Ruff 0 erreur.
 
 ### 3.5 Datasets et evaluation de detection
 
@@ -637,8 +638,16 @@ valeurs avant/apres sont dans `PROJECT_MAP.md` §1.18. La baseline pre-correctio
 reste archivee dans `runs/legacy_baseline/` (85 min 05 s, 19 pistes) : elle n'est
 ni reecrite ni masquee.
 
-Ce que la baseline ne prouve pas : l'identite est non reproductible (`time.time()`)
-et une piste peut encore fusionner plusieurs personnes ; sans verite terrain MOT,
+Un second correctif (D-26, `PROJECT_MAP.md` §1.19) a supprime `time.time()` du
+Re-ID : la fenetre de recuperation est desormais exprimee en frames
+(`max_age_frames = round(3,0 s x fps)` = 39 frames a 13,093 fps). Deux runs
+identiques produisent donc des artefacts **byte-identiques** (`metrics_summary.csv`,
+`heatmap_final.png`, `output_tracked.mp4`, memes SHA-256). Le nombre de pistes
+passe de 18 a 15, car la fenetre vaut exactement 39 frames au lieu d'une duree
+d'horloge dependante de la charge.
+
+Ce que la baseline ne prouve pas : le determinisme n'est pas la justesse. Une
+piste peut encore fusionner plusieurs personnes et, sans verite terrain MOT,
 aucun MOTA/IDF1 n'est calcule. Les metriques legacy sont des compteurs par piste,
 pas un nombre de visiteurs uniques, et ne servent qu'a situer le produit.
 

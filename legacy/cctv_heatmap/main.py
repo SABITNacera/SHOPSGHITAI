@@ -246,7 +246,7 @@ def run(cfg: Config = None, args=None):
 
         # ── Re-ID ────────────────────────────────────────────────────────────
         active_raw = {det.track_id for det in detections}
-        reid.update_active(active_raw)
+        reid.update_active(active_raw, frame_idx)
         reid_detections = []
         for det in detections:
             resolved_id = reid.resolve(det.track_id, det.bbox, frame)

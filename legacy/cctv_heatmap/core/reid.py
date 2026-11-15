@@ -18,25 +18,27 @@
 #   Quand une NOUVELLE piste apparaît, on vérifie si elle ressemble
 #   à une piste perdue récemment → si oui, on réutilise l'ancien ID.
 #
+#   Le temps est exprimé en frames, jamais en horloge murale : un run
+#   offline doit être reproductible (mêmes frames → mêmes décisions).
+#
 # CRITÈRES DE CORRESPONDANCE :
 #   score = w_pos * (1 - dist_norm) + w_size * size_sim + w_color * color_sim
 #   Si score > seuil → même personne → récupérer l'ancien ID
 
 import cv2
 import numpy as np
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
-import time
+from dataclasses import dataclass
+from typing import Dict, Optional, Tuple
 
 
 @dataclass
 class LostTrack:
-    """Mémoire d'une piste perdue — gardée pendant max_age secondes."""
+    """Mémoire d'une piste perdue — gardée pendant max_age_frames frames."""
     original_id: int
     last_position: Tuple[float, float]   # (x, y) dernier point de pied
     last_bbox: Tuple[int, int, int, int] # (x1, y1, x2, y2)
     color_hist: np.ndarray               # Histogramme couleur HSV
-    lost_time: float                     # Timestamp de disparition
+    lost_frame: int                      # Index de frame de disparition (-1 = jamais perdue)
     height: float                        # Hauteur de la boîte (px)
     width: float                         # Largeur de la boîte (px)
 
@@ -73,8 +75,12 @@ class ReIDManager:
             w_size               : Poids de la similarité de taille
             w_color              : Poids de la similarité de couleur
         """
-        self.fps = fps
+        self.fps = max(fps, 1.0)
         self.max_age = max_lost_age_seconds
+        # Fenêtre de récupération exprimée en frames : dépend du fps, pas de
+        # l'horloge murale, donc reproductible en traitement offline.
+        self.max_age_frames = max(1, int(round(max_lost_age_seconds * self.fps)))
+        self._frame_idx: int = -1
         self.match_thresh = match_threshold
         self.max_dist = max_distance_px
         self.w_pos = w_position
@@ -136,11 +142,24 @@ class ReIDManager:
             self._update_known(raw_id, bbox, frame)
             return raw_id
 
-    def update_active(self, active_raw_ids: set):
+    def update_active(self, active_raw_ids: set, frame_idx: Optional[int] = None):
         """
         À appeler à chaque frame avec les IDs bruts actifs.
         Détecte les pistes qui viennent de disparaître et les mémorise.
+
+        Paramètres
+        ----------
+        active_raw_ids : IDs bruts visibles dans la frame courante
+        frame_idx      : index de la frame courante. S'il est omis, un compteur
+                         interne est incrémenté à chaque appel. Aucune horloge
+                         murale n'est utilisée : le résultat ne dépend que de la
+                         séquence de frames.
         """
+        if frame_idx is None:
+            self._frame_idx += 1
+        else:
+            self._frame_idx = int(frame_idx)
+
         # IDs résolus actuellement actifs
         active_resolved = {self._id_map[rid] for rid in active_raw_ids
                            if rid in self._id_map}
@@ -154,15 +173,14 @@ class ReIDManager:
                         last_position=track.last_position,
                         last_bbox=track.last_bbox,
                         color_hist=track.color_hist,
-                        lost_time=time.time(),
+                        lost_frame=self._frame_idx,
                         height=track.height,
                         width=track.width,
                     )
 
-        # Nettoyer les pistes perdues trop anciennes
-        now = time.time()
+        # Nettoyer les pistes perdues trop anciennes (en frames)
         expired = [oid for oid, lt in self._lost_tracks.items()
-                   if now - lt.lost_time > self.max_age]
+                   if self._frame_idx - lt.lost_frame > self.max_age_frames]
         for oid in expired:
             del self._lost_tracks[oid]
 
@@ -240,7 +258,7 @@ class ReIDManager:
             last_position=(cx, cy),
             last_bbox=bbox,
             color_hist=self._compute_hist(frame, bbox),
-            lost_time=0.0,
+            lost_frame=-1,
             height=float(y2 - y1),
             width=float(x2 - x1),
         )
