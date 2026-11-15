@@ -36,5 +36,6 @@ legacy/**/*.pt
 runs/
 data/processed/
 
-# Legacy : conserve pour tracabilite, jamais modifie
+# Legacy : baseline conservee pour tracabilite (correction ciblee D-25)
 legacy/cctv_heatmap/**/__pycache__/
+legacy/cctv_heatmap/output/
