@@ -50,7 +50,7 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 import cv2
 import numpy as np
@@ -254,7 +254,10 @@ class TrackMetrics:
     is_interacting:    bool = False
     # Revisites
     revisit_count:     int  = 0
-    was_in_zone:       bool = False
+    visited_zones:     Set[str] = field(default_factory=set)
+    zone_last_frames:  Dict[str, int] = field(default_factory=dict)
+    # Suivi temporel : un ID ne doit compter qu'une fois par frame
+    last_frame:        int  = -1
     # Engagement DST
     engagement:        Optional[EngagementScore] = None
 
@@ -263,6 +266,36 @@ def _classify(score: float) -> str:
     if score >= HIGH_THRESHOLD:   return "high"
     if score >= MEDIUM_THRESHOLD: return "medium"
     return "low"
+
+
+# ─── Garde-fous de cohérence ──────────────────────────────────────────────────
+
+# Un déplacement de pied supérieur à cette fraction de la hauteur de la boîte
+# en une frame n'est pas une marche : c'est un saut d'ID (Re-ID / linker).
+# On l'ignore au lieu de gonfler la distance parcourue.
+MAX_STEP_BBOX_HEIGHTS = 2.0
+
+# Une ré-entrée dans une zone n'est comptée comme revisite qu'après cette
+# absence minimale. Sans ce délai, le point de pied qui oscille sur une
+# frontière de zone générait des dizaines de fausses revisites.
+MIN_REVISIT_GAP_SECONDS = 0.5
+
+
+def dedupe_detections(detections):
+    """Garde une seule détection par ``track_id`` et par frame.
+
+    Le Re-ID et le linker peuvent attribuer le même ID résolu à plusieurs
+    boîtes simultanées. Sans cette garde, chaque boîte incrémentait le dwell,
+    la distance et les revisites, d'où des valeurs supérieures à la durée du
+    clip (244 s pour un clip de 98 s). La boîte de plus haute confiance est
+    conservée, dans l'ordre d'apparition.
+    """
+    best: Dict[int, object] = {}
+    for det in detections:
+        previous = best.get(det.track_id)
+        if previous is None or det.confidence > previous.confidence:
+            best[det.track_id] = det
+    return list(best.values())
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -296,6 +329,7 @@ class MetricsEngine:
     ):
         self.zones              = zones or []
         self.fps                = max(fps, 1.0)
+        self.min_revisit_gap_frames = max(1, round(MIN_REVISIT_GAP_SECONDS * self.fps))
         self.pixels_per_meter   = max(pixels_per_meter, 1.0)
         self.interaction_frames = interaction_frames
         self.use_pignistic      = use_pignistic
@@ -328,7 +362,9 @@ class MetricsEngine:
         """
         self._frame_idx += 1
 
-        for det in detections:
+        # Un ID = une seule détection par frame, même si le Re-ID ou le
+        # linker ont produit des doublons.
+        for det in dedupe_detections(detections):
             tid = det.track_id
 
             # Nouvelle piste
@@ -337,26 +373,33 @@ class MetricsEngine:
                 self.total_customers += 1
 
             t = self._tracks[tid]
-            t.frame_count       += 1
-            t.dwell_time_seconds = t.frame_count / self.fps
+            previous_frame    = t.last_frame
+            consecutive       = previous_frame == self._frame_idx - 1
+            previous_position = t.positions[-1] if t.positions else None
+
+            # Présence observée : une frame comptée au plus une fois par ID
+            t.frame_count        += 1
+            t.dwell_time_seconds  = t.frame_count / self.fps
+            t.last_frame          = self._frame_idx
 
             # ── Distance ──────────────────────────────────────────────────────
+            # Accumulée seulement entre deux frames consécutives (une occlusion
+            # ne doit pas créer de téléportation) et sous le garde-fou de
+            # vitesse : au-delà, c'est un saut d'ID, pas un déplacement.
             cx, cy = det.centroid
-            if t.positions:
-                px, py = t.positions[-1]
-                t.total_distance_px += np.hypot(cx - px, cy - py)
+            step = 0.0
+            if consecutive and previous_position is not None:
+                px, py = previous_position
+                step = float(np.hypot(cx - px, cy - py))
+                bbox_height = max(float(det.bbox[3] - det.bbox[1]), 1.0)
+                if step <= MAX_STEP_BBOX_HEIGHTS * bbox_height:
+                    t.total_distance_px += step
             t.positions.append((cx, cy))
-            # ajuter 
             if len(t.positions) > 50:
                 t.positions = t.positions[-50:]
-            # pour bboxes et appearances
-            t.bboxes.append(t.bboxes) # changer bbox par t.bbox
+            t.bboxes.append(tuple(det.bbox))
             if len(t.bboxes) > 50:
                 t.bboxes = t.bboxes[-50:]
-            if t.appearances is not None:
-                t.appearances.append(t.appearances) # changer app par t.appearances
-                if len(t.appearances) > 10:   # garder 10 max
-                    t.appearances = t.appearances[-10:]
 
             # ── Zones ─────────────────────────────────────────────────────────
             in_zone = None
@@ -385,18 +428,19 @@ class MetricsEngine:
 
             if in_zone:
                 t.zone_dwells[in_zone] = t.zone_dwells.get(in_zone, 0.0) + 1.0 / self.fps
-                if not t.was_in_zone:
-                    t.revisit_count += 1
-                    t.was_in_zone = True
-            else:
-                t.was_in_zone = False
+                previous_seen = t.zone_last_frames.get(in_zone)
+                if in_zone not in t.visited_zones:
+                    t.visited_zones.add(in_zone)   # première entrée : pas une revisite
+                elif (previous_seen is not None
+                      and self._frame_idx - previous_seen >= self.min_revisit_gap_frames):
+                    t.revisit_count += 1           # ré-entrée après une absence réelle
+                t.zone_last_frames[in_zone] = self._frame_idx
 
             # ── Interaction ───────────────────────────────────────────────────
-            # Critère : personne "arrêtée" → déplacement < 5 px sur dernier tour
-            if len(t.positions) >= 2:
-                px2, py2 = t.positions[-2]
-                move = np.hypot(cx - px2, cy - py2)
-                if move < 5.0:
+            # Critère : personne "arrêtée" → déplacement < 5 px sur dernier tour.
+            # On ne compare que deux frames consécutives observées.
+            if consecutive and previous_position is not None:
+                if step < 5.0:
                     t.interaction_frames += 1
                 else:
                     t.interaction_frames = max(0, t.interaction_frames - 1)
@@ -460,10 +504,10 @@ class MetricsEngine:
     # ── Accesseurs ────────────────────────────────────────────────────────────
 
     def zone_counts(self) -> Dict[str, int]:
-        """Nombre de clients actuellement dans chaque zone."""
+        """Nombre de clients actuellement dans chaque zone (frame courante)."""
         counts: Dict[str, int] = {}
         for t in self._tracks.values():
-            if t.current_zone:
+            if t.current_zone and t.last_frame == self._frame_idx:
                 counts[t.current_zone] = counts.get(t.current_zone, 0) + 1
         return counts
 

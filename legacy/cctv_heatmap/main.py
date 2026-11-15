@@ -37,8 +37,15 @@
 #   python main.py --source HD_CCTV.mp4 --zones zones.json --debug-lrp
 
 import os
+import sys
 from typing import Dict
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
+
+# Console Windows cp1252 : les cadres Unicode des messages planteraient
+# l'encodage. On force UTF-8 sans dépendre d'une variable d'environnement.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 
 import argparse
 import time
@@ -49,7 +56,7 @@ from pathlib import Path
 from core.config import Config
 from core.detector import PersonDetectorTracker, draw_detections, Detection
 from core.heatmap import HeatmapGenerator
-from core.metrics_DST import MetricsEngine
+from core.metrics_DST import MetricsEngine, dedupe_detections
 from core.zone_manager import ZoneAnnotator, draw_zones
 from utils.dashboard import DashboardWindow
 from core.reid import ReIDManager
@@ -270,6 +277,10 @@ def run(cfg: Config = None, args=None):
 
         # ── Métriques ────────────────────────────────────────────────────────
                 # ── Métriques ────────────────────────────────────────────────────────
+        # Un ID = une seule boîte par frame. Les collisions Re-ID / linker
+        # dupliquaient dwell, distance, revisites et points de heatmap.
+        detections = dedupe_detections(detections)
+
         tracks         = metrics.update(detections)
         zone_counts    = metrics.zone_counts()          # ← BRUT (pour draw_zones)
         zone_dwell_avg = metrics.zone_dwell_times()     # ← BRUT

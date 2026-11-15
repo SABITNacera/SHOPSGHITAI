@@ -14,3 +14,5 @@ min_box_area: 10
 
 # Association
 match_thresh: 0.85           # Seuil IoU pour associer détection ↔ piste
+
+fuse_score: True  # cle requise par Ultralytics >= 8.4 (defaut officiel ByteTrack)

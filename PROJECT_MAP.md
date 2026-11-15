@@ -330,6 +330,8 @@ Les chiffres de validation sont donc **en distribution (même clip)** et ne doiv
 
 Ce débit — 85 minutes pour 98 s de vidéo — est la justification chiffrée de la refonte : la cible doit tenir le run complet en moins de 15 min (§0.3, S3).
 
+**État après MS7 (2026-11-15).** Les chiffres ci-dessus décrivent la baseline **avant correction**, conservée dans `runs/legacy_baseline/`. Le legacy a ensuite reçu une correction **ciblée des métriques**, autorisée par l'auteur (D-25, §1.18) : la baseline pré-correction reste archivée et les corrections sont couvertes par `tests/test_legacy_metrics.py`. Le legacy n'est toujours pas le produit livré et ne prétend à aucune justesse d'identité.
+
 ### 1.6 Audit du dataset et du notebook d'entraînement (reçus le 2026-11-04)
 
 **Fichiers déposés :**
@@ -787,6 +789,51 @@ Sur le clip complet, l'ignorance moyenne est **0,0376** (max 0,0689) et le confl
 
 **Décision (D-24) :** le dashboard est livré comme **couche de données testable + rendu Streamlit**, avec cinq vues, filtres `video_id`/couche/catégorie/zone, états vides explicites, garde PII et avertissement sémantique. La performance est vérifiée sur des artefacts tuilés à l'échelle 1 h ; la validation sur une vraie vidéo de 1 h, le rendu navigateur et la signature manuelle restent `PENDING`.
 
+### 1.18 Correction ciblée des métriques legacy (2026-11-15)
+
+**Objet.** La baseline legacy produisait des métriques **arithmétiquement impossibles** : temps de séjour de 244,56 s et 251,66 s pour un clip de 97,99 s, distances de 3 827 m et 6 105 m, 872 revisites pour une seule piste. Ces valeurs interdisaient toute comparaison défendable avec le produit. L'auteur a explicitement autorisé une correction **ciblée du legacy** (D-25), sans en faire le produit livré.
+
+**Causes identifiées.**
+
+1. Le Re-ID et le linker pouvaient attribuer le **même ID résolu à plusieurs boîtes de la même frame**. Chaque boîte incrémentait `frame_count`, la distance et les revisites : un ID pouvait donc « vivre » plus longtemps que le clip.
+2. `dwell_time_seconds = frame_count / fps` comptait des **mises à jour**, pas des frames distinctes.
+3. La distance cumulait **tous** les sauts de centroïde, y compris les réapparitions après occlusion et les collisions d'ID.
+4. Une « revisite » était comptée à **chaque oscillation** du point de pied sur une frontière de zone.
+5. `zone_counts()` comptait des pistes **disparues** de la frame courante.
+6. `t.bboxes.append(t.bboxes)` et `t.appearances.append(t.appearances)` créaient des listes **auto-référentes**.
+7. `core/tracker_config.yaml` ignorait `fuse_score` (défaut #11) et la console Windows cp1252 provoquait un `UnicodeEncodeError`.
+
+**Correction appliquée (métriques seulement).**
+
+- `dedupe_detections()` : une seule détection par `track_id` et par frame, celle de plus haute confiance. Appelée dans `main.py` après Re-ID/linkage et avant le moteur de métriques, donc aussi avant la heatmap.
+- Présence comptée **une fois par frame et par ID** ; `dwell = frame_count / fps` ne peut plus dépasser la durée observée.
+- Distance accumulée **uniquement entre deux frames consécutives** et sous le garde-fou `MAX_STEP_BBOX_HEIGHTS = 2,0 × hauteur de boîte` ; un saut au-delà est traité comme une collision d'ID, pas comme une marche.
+- Revisite comptée seulement après une **absence réelle de 0,5 s** (`MIN_REVISIT_GAP_SECONDS`) hors de la zone ; la première entrée n'est jamais une revisite.
+- `zone_counts()` ne retourne que les pistes **vues dans la frame courante**.
+- `t.bboxes` reçoit désormais la boîte de la détection, sans auto-référence ; `appearances` n'est plus alimenté par une référence circulaire.
+- `fuse_score: True` ajouté au YAML ; `main.py` force UTF-8 sur `stdout`/`stderr`.
+- `tests/test_legacy_metrics.py` : 15 tests de non-régression (déduplication, dwell, distance, occlusion, saut impossible, revisites, anti-rebond, zones visibles).
+
+**Preuve avant / après (clip complet, 1 283 frames, 97,99 s).**
+
+| Indicateur | Avant (06:47:23) | Après #1, sans anti-rebond (07:43:35) | Après #2, anti-rebond et chemin direct (07:52:24) |
+|---|---:|---:|---:|
+| Pistes | 17 | 18 | 18 |
+| Dwell max | 251,66 s | 96,77 s | **93,56 s** |
+| Pistes au-delà de 97,99 s | 2 | **0** | **0** |
+| Distance max | 6 104,74 m | 153,46 m | **199,29 m** |
+| Distance moyenne | 628,81 m | 20,28 m | 19,67 m |
+| Revisites max | 872 | 80 | **45** |
+| Revisites totales | 1 007 | 155 | 105 |
+| Niveaux `high`/`medium`/`low` | 0 / 6 / 11 | 3 / 6 / 9 | 3 / 5 / 10 |
+| Score moyen | 0,2083 | 0,3171 | 0,3656 |
+
+Les deux runs d'après diffèrent pour deux raisons : l'anti-rebond de 0,5 s a été ajouté entre les deux (d'où la baisse des revisites), et le Re-ID/le linker legacy utilisent `time.time()`, donc **le legacy reste non reproductible** et les identités varient d'un run à l'autre. La correction garantit des bornes arithmétiques, pas l'égalité entre runs.
+
+**Ce que la correction ne prouve pas.** L'identité reste non fiable : `core/reid.py` et `core/tracklet_linking.py` dépendent toujours de `time.time()`, donc un run n'est pas reproductible, et une piste peut encore fusionner plusieurs personnes. Les valeurs corrigées sont **cohérentes avec la durée du clip**, pas **exactes** : aucune vérité terrain MOT n'existe, donc aucune accuracy, aucun MOTA/IDF1 n'est revendiqué. Le legacy reste une baseline de comparaison, pas le produit.
+
+**Décision (D-25) :** correction **ciblée et documentée** des métriques legacy, autorisée par l'auteur le 2026-11-15. La baseline pré-correction reste archivée dans `runs/legacy_baseline/` ; le code corrigé est couvert par des tests ; aucune autre correction du legacy n'est engagée sans nouvel accord explicite.
+
 ---
 
 ## 2. [SYSTEM_FLOW]
@@ -881,7 +928,7 @@ PFE_STRARTUP_RETAIL2027/
 ├─ models/
 │  ├─ best.pt                     # modele fine-tune (principal)
 │  └─ yolo11n.pt                  # poids COCO (repli)
-├─ legacy/cctv_heatmap/           # prototype d'origine, NON modifie
+├─ legacy/cctv_heatmap/           # prototype d'origine, corrige ciblement (D-25, 1.18)
 ├─ runs/<run_id>/                 # artefacts generes (non versionnes)
 ├─ scripts/
 │  ├─ evaluate.py                 # E1-E5 (coherence, ablation, comparaison)
@@ -1176,7 +1223,7 @@ Livrables :
 - `pyproject.toml` ; `.gitignore` ; `requirements.txt` verrouillé (`conda list --explicit` + `pip freeze`).
 - `src/shopsight/logging_setup.py` (JSONL asynchrone) + sous-commande `bench-logging`.
 - Squelette `src/shopsight/` et `tests/`.
-- `legacy/cctv_heatmap/` extrait de l'archive, **non modifié**, avec `HD_CCTV.mp4` et `zones.json`.
+- `legacy/cctv_heatmap/` extrait de l'archive et **non modifié au moment de MS0**, avec `HD_CCTV.mp4` et `zones.json`. Une correction ciblée des métriques est intervenue après MS7 (D-25, §1.18) ; la baseline d'origine reste archivée.
 - Rapport de baseline : commande exacte, versions, FPS moyen, nombre de tracks bruts, clients après Re-ID, qualité visuelle, défauts observés.
 
 Critères de sortie (binaires) :
@@ -1185,9 +1232,9 @@ Critères de sortie (binaires) :
 - `.venv\python.exe -m ruff check src tests scripts` : 0 erreur.
 - `conda list --explicit` + `pip freeze` archivés : installation reproductible sans uv.
 - Benchmark logging : `p95 enqueue < 1 ms`, `dropped = 0`.
-- `legacy/cctv_heatmap/main.py --source HD_CCTV.mp4 --zones zones.json --no-display` produit `output_tracked.mp4`, `heatmap_final.png` et `metrics_summary.csv` **sans intervention manuelle**, via le contournement documenté §1.5 (défaut #11 : `fuse_score` absent du tracker legacy).
+- `legacy/cctv_heatmap/main.py --source HD_CCTV.mp4 --zones zones.json --no-display` produit `output_tracked.mp4`, `heatmap_final.png` et `metrics_summary.csv` **sans intervention manuelle**. À MS0, le contournement §1.5 était nécessaire (défaut #11 : `fuse_score` absent) ; depuis D-25, le legacy embarque `fuse_score` et force UTF-8, donc la commande directe fonctionne.
 - La baseline est consignée dans `runs/legacy_baseline/` avec la durée d'exécution et le FPS moyen.
-- Aucun fichier legacy n'est modifié à ce stade (les défauts du §1.5 sont documentés, pas corrigés).
+- Aucun fichier legacy n'est modifié à ce stade (les défauts du §1.5 sont documentés, pas corrigés). Seule exception actée ensuite : la correction ciblée des métriques (D-25, §1.18).
 
 ### MS1 — Contrats de données, zones et manifeste
 **Objectif :** figer les schémas et valider les zones avant toute analyse.
@@ -1285,7 +1332,7 @@ Critères de sortie :
 | `fusion/m3.py` + contrat public conservé | **fait** | paquet `src/shopsight/fusion/` ; `from shopsight.fusion import ...` inchangé |
 | `observations.parquet` (24 colonnes) | **fait** | écrit par le pipeline, déclaré dans le manifeste ; 220 observations sur le clip complet |
 | Rapport d'accord/désaccord et taux d'indécision | **fait** | `scripts/evaluate_m3.py` ; 196 `agree` / 22 `partial` / 2 `disagree` (0,8909) |
-| Normalisation des masses, vacuité, `K → 1`, combinaison associative, seuils | **fait** | `tests/test_fusion.py` ; 232 tests au moment de MS6, **260 au total après MS7**, Ruff 0 erreur |
+| Normalisation des masses, vacuité, `K → 1`, combinaison associative, seuils | **fait** | `tests/test_fusion.py` ; 232 tests au moment de MS6, **260 après MS7**, **275 après la correction legacy (D-25)**, Ruff 0 erreur |
 | `Bel`, `Pl`, `U`, `K` finis et dans `[0,1]` sur 100 % des observations | **fait** | 17/17 invariants sur les deux runs réels ; `Pl = Bel + U` vérifié |
 | Aucune décision `E` si `U > U_max` | **fait** | `u_max = 0,50` ; `U` max 0,0689, **0** décision changée ; test dédié |
 | AUC et Brier si labels disponibles | **outillé, `PENDING`** | sans `observation_id,label`, `metrics = null` ; aucune calibration revendiquée |
@@ -1411,7 +1458,7 @@ Critères de sortie :
 | H-10 | Toutes les distances restent en **pixels** ; pas de calibration homographique. | Métriques métriques impossibles sans nouvelle acquisition. |
 | H-11 | Aucune PII : pas de visage, démographie, identification nominale, crops persistés. | Conformité et architecture de stockage à revoir. |
 | H-12 | **Soutenance le dimanche 2026-11-08** ; capacité de travail non contrainte (« comme vous voulez »). | Sprint §0 sur ~37 h planifiées / 84 h disponibles. |
-| H-13 | Le prototype `cctv_heatmap` est conservé **intact** comme baseline et matériau de reprise ; il n'est pas le produit livré. | Toute correction directe du legacy brouille la comparaison baseline/cible. |
+| H-13 | Le prototype `cctv_heatmap` est conservé comme baseline et matériau de reprise ; il n'est pas le produit livré. Une correction **ciblée des métriques** a été autorisée le 2026-11-15 (D-25) ; la baseline pré-correction reste archivée dans `runs/legacy_baseline/`. | Toute autre correction du legacy brouille la comparaison baseline/cible et exige un nouvel accord explicite. |
 | H-14 | Aucun fichier legacy n'est supprimé ou écrasé sans accord explicite. | Risque de perte de la seule démo fonctionnelle. |
 
 ### 7.2 Décisions actées (2026-11-04 → 2026-11-14)
@@ -1421,7 +1468,7 @@ Critères de sortie :
 | D-01 | Corpus au 2026-11-04 : **1 vidéo fournie** (`HD_CCTV.mp4`), 2 manquantes ; **annotations à produire**. Depuis le 2026-11-07, les trois vidéos et les annotations de détection sont disponibles ; MOT et Re-ID restent non annotés. | MS2/MS3/MS5 intègrent un lot d'annotation ; les cibles restent conditionnelles au volume réel. |
 | D-02 | GPU d'entraînement : **Google Colab**. L'entraînement est **externalisé** ; le dépôt livre l'inférence et les poids, pas un script d'entraînement. | Les poids rapatriés sont hashés dans le manifeste ; toute reproduction de l'entraînement passe par le notebook Colab. |
 | D-03 | Re-ID **same-camera v1** ; cross-camera hors périmètre. | MS5 évalue uniquement des paires intra-caméra ; `PENDING-05` clos. |
-| D-04 | Prototype `cctv_heatmap` **audité** le 2026-11-04 (§1.5), conservé intact comme baseline. | MS0 doit l'exécuter avant toute refonte ; aucune correction directe du legacy. |
+| D-04 | Prototype `cctv_heatmap` **audité** le 2026-11-04 (§1.5), conservé comme baseline. | MS0 l'exécute avant toute refonte. Correction ciblée des métriques autorisée le 2026-11-15 (D-25, §1.18) ; baseline pré-correction archivée. |
 | D-05 | **Option A — Strangler approuvée** par l'auteur le 2026-11-04. | Nouveau paquet `src/shopsight/`, legacy sous `legacy/cctv_heatmap/`, portage sélectif §3.7. |
 | D-06 | Retrait produit de **LRP** et **RTSP/webcam** confirmé. | Conservation dans `legacy/` uniquement ; §6 opposable. |
 | D-07 | Cible **M3 « engagement observé par zone »** et formules §3.4 validées. | MS6/S5 implémentent pondéré + DST + `Bel/Pl/U/K` + décision. |
@@ -1442,6 +1489,7 @@ Critères de sortie :
 | D-22 | **Re-ID same-camera et linkage post-hoc MS5 (2026-11-14)** : descripteur **HSV déterministe** (3 bandes × 12×8×4 = 1 152 dims, L2-normalisé), sans poids téléchargé ni biométrie ; portes `gap ∈ [0,5 s ; 600 s]`, distance normalisée ≤ 0,5, cosinus ≥ 0,75 ; matching glouton avec un successeur/prédécesseur au plus, sans cycle ni chevauchement temporel ; score `0,7 sim + 0,2 exp(−gap/60) + 0,1 (1 − dist)`. Le pipeline écrit `reid.parquet`, `links.parquet`, `visits.parquet` et un bloc `reid` dans le manifeste. L'évaluation par paires exige ≥ 100 paires annotées (précision ≥ 0,90, rappel ≥ 0,60) ; sans paires, `metrics = null` et `PENDING`. | Le linkage est livré comme **extension documentée**, jamais comme identité v1 : `link_rate` mesure la fragmentation reconstituée (15 liens / 82 visites sur le clip complet), pas une précision. L'évaluation par paires et le cross-camera restent `PENDING` ; aucun score n'est inventé. Détail : §1.15. |
 | D-23 | **M3 livré comme paquet `fusion/` avec `observations.parquet` canonique (2026-11-14)** : `fusion/m3.py` conserve les masses, Dempster, les décisions tri-état et ajoute `weighted_decision` (référence additive) et `agreement` ; `fusion/__init__.py` préserve `from shopsight.fusion import ...`. `observations.parquet` porte 24 colonnes, dont `visit_id`, les indices `T/D/V`, les masses, `Bel/Pl/U/K`, les deux décisions compactes `E/not_E/undecided` et l'accord. Garde **`u_max = 0,50`** : aucune décision ferme au-delà ; sur le clip complet `U` max = 0,0689, donc **0** décision changée. `scripts/evaluate_m3.py` vérifie 17 invariants et mesure l'accord ; AUC/Brier ne sont calculés qu'avec ≥ 50 étiquettes des deux classes. | Le score pondéré reste la référence ; DST expose l'incertitude. Résultats du clip complet : 220 observations, DST 68 `E` / 128 `not_E` / 24 indécises, score 50 / 136 / 34, 196 `agree` / 22 `partial` / 2 `disagree` (0,8909), 17/17 invariants. L'ablation E5 reste identique (0,891 / 0,918). Sans labels, calibration `PENDING`, aucun score inventé. Détail : §1.16. |
 | D-24 | **Dashboard MS7 livré en deux couches (2026-11-14)** : `dashboard/data.py` porte le chargement tolérant, les filtres (`video_id`, couche, catégorie, zone, décision, accord), le repli M3 et la garde PII ; `dashboard/app.py` ne fait que le rendu Streamlit des 5 vues. Les artefacts absents produisent un message explicite, jamais un chiffre inventé. La performance est mesurée par `scripts/bench_dashboard.py` sur un run réel tuilé ×37 jusqu'à 3 625,678 s : médiane à chaud 0,4427 s, max **0,4566 s** < 2 s. | Le dashboard est utilisable et testé hors navigateur, sans image brute de personne ni PII. La portée du benchmark est explicitement `synthetic_1h_scale` : la vraie vidéo de 1 h, le rendu navigateur et la signature de `docs/MS7_ACCEPTANCE.md` restent `PENDING`. Détail : §1.17. |
+| D-25 | **Correction ciblée des métriques legacy (2026-11-15, autorisée par l'auteur)** : `metrics_DST.py` déduplique une détection par `track_id` et par frame, compte la présence une fois par frame, n'accumule la distance qu'entre frames consécutives sous un garde-fou de `2,0 × hauteur de boîte`, ne compte une revisite qu'après 0,5 s d'absence réelle et ne compte que les pistes visibles dans `zone_counts()`. `main.py` applique la déduplication avant métriques/heatmap et force UTF-8 ; `tracker_config.yaml` ajoute `fuse_score: True`. | La baseline devient arithmétiquement cohérente (dwell ≤ durée du clip, distances plausibles) et la commande directe fonctionne. L'identité reste non reproductible (`time.time()`) et non évaluée faute de GT MOT : aucune accuracy n'est revendiquée. La baseline pré-correction reste archivée dans `runs/legacy_baseline/`. Détail : §1.18. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 
@@ -1512,13 +1560,13 @@ Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmè
 | PENDING-06 | **clos** | Date connue : 2026-11-08 ; seule l'heure reste externe (§7.3 #1). |
 | PENDING-07 | **clos** | Entraînement Colab effectué ; `models/best.pt` présent et hashé. |
 | PENDING-08 | **clos** | Python 3.13.18 via conda sur D: (D-12) ; Git 2.56.0 installé le 06/11 (D-13), SHA-256 conservé pour les artefacts. |
-| PENDING-09 | **clos** | Option A — Strangler (D-05) ; legacy intact, paquet `src/shopsight/`. |
+| PENDING-09 | **clos** | Option A — Strangler (D-05) ; legacy conservé comme baseline, paquet `src/shopsight/`. Correction ciblée des métriques en 2026-11-15 (D-25). |
 | PENDING-10 | **clos** | LRP et RTSP/webcam retirés du produit (D-06), conservés dans `legacy/`. |
 | PENDING-11 | externe | Dataset mono-vidéo acté (D-10), §7.3 #4. |
 | PENDING-12 | **clos** | `models/best.pt` présent (5,48 Mo, SHA-256 `A097EC74…`), modèle par défaut. |
 | PENDING-13 | externe | Zip v1 / notebook v2 ; métriques étiquetées `same_clip`, §7.3 #3. |
 | PENDING-14 | **clos** | Fuite de clip assumée et affichée : `evaluation_scope = "same_clip"` (D-11). |
-| ORPHAN-01 | **clos** | Legacy extrait sous `legacy/cctv_heatmap/`, non modifié ; dépôt Git initialisé le 2026-11-06 (branche `development`) + SHA-256 des artefacts. |
+| ORPHAN-01 | **clos** | Legacy extrait sous `legacy/cctv_heatmap/`, non modifié à l'extraction ; correction ciblée des métriques le 2026-11-15 (D-25) ; dépôt Git initialisé le 2026-11-06 (branche `development`) + SHA-256 des artefacts. |
 | ORPHAN-02 | **clos** | Verrou Word ignoré, hors artefact projet. |
 | ORPHAN-03 | **clos** | OpenCV suffit ; FFmpeg non nécessaire. |
 | ORPHAN-04 | **clos** | Pas de CUDA ; inférence CPU, entraînement Colab. |

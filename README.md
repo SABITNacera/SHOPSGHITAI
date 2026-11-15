@@ -5,7 +5,9 @@ detection + tracking des personnes, affectation a deux couches de zones, fusion
 d'evidences (M3), artefacts auditables et dashboard de restitution.
 
 Prototype de soutenance (Master 2). Il remplace le prototype legacy
-`cctv_heatmap` conserve intact dans `legacy/` (aucun fichier legacy modifie).
+`cctv_heatmap` conserve dans `legacy/`. Une correction **ciblee des metriques**
+du legacy a ete autorisee apres MS7 (D-25, `PROJECT_MAP.md` §1.18) pour rendre la
+baseline arithmetiquement coherente ; le produit livre reste `src/shopsight/`.
 
 > **Note « temps reel » :** le produit est un **traitement batch** d'une video
 > enregistree, pas un flux. Sur la machine de demonstration (CPU 2 cœurs), le
@@ -50,7 +52,7 @@ Prototype de soutenance (Master 2). Il remplace le prototype legacy
 | Reproductibilite (E3) | **9/9** artefacts identiques entre deux runs, 0 ecart |
 | Ablation M3 (E5) | accord pondere/DST 0,891 ; accord consensus/DST 0,918 ; indecis 15,5 % / 19,1 % |
 | Garde M3 `u_max` | 0,50 ; ignorance max observee 0,0689 ; **0** decision changee |
-| Baseline legacy | 85 min 05 s pour le meme clip, soit **~18x plus lent** |
+| Baseline legacy | 85 min 05 s pour le meme clip (run pre-correction), soit **~18x plus lent** ; correction ciblee D-25 |
 
 Le detail des experiences E1-E5 et le manifeste sont dans `runs/<run_id>/`
 (`evaluation/evaluation.md` pour E1/E2/E4/E5, `evaluation/reproducibility.md`
@@ -473,7 +475,7 @@ Checklist d'acceptation manuelle : `docs/MS7_ACCEPTANCE.md` (signature `PENDING`
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
 
-Etat au 2026-11-14 : **260 tests, 0 echec**, Ruff 0 erreur.
+Etat au 2026-11-15 : **275 tests, 0 echec**, Ruff 0 erreur.
 
 ### 3.5 Datasets et evaluation de detection
 
@@ -610,34 +612,35 @@ etre deduit du score ni de la decision du modele.
 
 ### 3.10 Baseline legacy (comparaison)
 
-Le prototype d'origine est conserve intact dans `legacy/cctv_heatmap/`. Il se lance en
-mode headless, mais trois precautions sont necessaires : encodage UTF-8, configuration
-Ultralytics hors de C:, et un `tracker_config.yaml` compatible.
-
-`core/tracker_config.yaml` du legacy ne contient pas la cle `fuse_score` exigee par
-Ultralytics >= 8.4 (constate avec 8.4.202). Pour ne pas modifier le legacy, on execute
-**le code original** depuis un repertoire de travail qui fournit une copie corrigee de
-ce seul fichier de configuration :
+Le prototype d'origine est conserve dans `legacy/cctv_heatmap/` comme baseline de
+comparaison ; ce n'est pas le produit livre. Depuis la correction ciblee du
+2026-11-15 (D-25), il se lance directement, sans copie de contournement :
 
 ```powershell
-$env:PYTHONIOENCODING = 'utf-8'
-$env:YOLO_CONFIG_DIR  = '.\.tools\ultralytics'
-
-New-Item -ItemType Directory -Force .tools\legacy_baseline_cwd\core | Out-Null
-Copy-Item legacy\cctv_heatmap\core\tracker_config.yaml .tools\legacy_baseline_cwd\core\
-Add-Content .tools\legacy_baseline_cwd\core\tracker_config.yaml "`nfuse_score: true"
-
-Push-Location .tools\legacy_baseline_cwd
-& '..\..\.venv\python.exe' '..\..\legacy\cctv_heatmap\main.py' `
-    --source '..\..\legacy\cctv_heatmap\HD_CCTV.mp4' `
-    --zones '..\..\legacy\cctv_heatmap\zones.json' `
-    --model '..\..\legacy\cctv_heatmap\yolo11n.pt' `
-    --output '..\..\runs\legacy_baseline' --no-display --device cpu
+Push-Location legacy\cctv_heatmap
+& '..\..\.venv\python.exe' main.py --source HD_CCTV.mp4 --zones zones.json `
+    --model yolo11n.pt --no-display --device cpu `
+    --output '..\..\runs\legacy_cctv_heatmap\<run_id>'
 Pop-Location
 ```
 
-Ce contournement est un **fait mesure**, pas une correction du legacy : il documente
-pourquoi la cible a ete reconstruite (Strangler) plutot que modifiee en place.
+Deux corrections d'execution ont ete integrees : `fuse_score: True` dans
+`core/tracker_config.yaml` (cle exigee par Ultralytics >= 8.4) et forcage UTF-8
+de `stdout`/`stderr` dans `main.py` (la console Windows cp1252 levait
+`UnicodeEncodeError`). Definir `YOLO_CONFIG_DIR` hors de C: reste recommande.
+
+La correction porte aussi sur la **coherence arithmetique** des metriques : une
+seule detection par `track_id` et par frame, presence comptee une fois par frame,
+distance accumulee uniquement entre frames consecutives avec un garde-fou de
+`2,0 x hauteur de boite`, revisite comptee apres 0,5 s d'absence reelle. Les
+valeurs avant/apres sont dans `PROJECT_MAP.md` §1.18. La baseline pre-correction
+reste archivee dans `runs/legacy_baseline/` (85 min 05 s, 19 pistes) : elle n'est
+ni reecrite ni masquee.
+
+Ce que la baseline ne prouve pas : l'identite est non reproductible (`time.time()`)
+et une piste peut encore fusionner plusieurs personnes ; sans verite terrain MOT,
+aucun MOTA/IDF1 n'est calcule. Les metriques legacy sont des compteurs par piste,
+pas un nombre de visiteurs uniques, et ne servent qu'a situer le produit.
 
 ---
 
@@ -776,7 +779,7 @@ scripts/           evaluate.py (E1-E5), evaluate_tracking.py (MS3 : CLEAR-MOT,
 docs/MS7_ACCEPTANCE.md   checklist manuelle du dashboard (PENDING)
 dataset_v2/        dataset YOLO re-split (non versionne)
 videos/            V01/V02/V03 brutes (non versionnees)
-legacy/            prototype d'origine, intact
+legacy/            prototype d'origine, corrige ciblement (D-25)
 runs/              sorties (non versionnees)
 conda-explicit.txt / requirements.lock.txt   verrouillage des versions
 PROJECT_MAP.md     plan maitre, decisions et etat d'avancement
