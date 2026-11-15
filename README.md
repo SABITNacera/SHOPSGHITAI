@@ -390,6 +390,28 @@ reelle, aucun rendu navigateur. Ces deux derniers points et la signature de
 `docs/MS7_ACCEPTANCE.md` restent **`PENDING`**. Protocole :
 `PROJECT_MAP.md` §1.17, D-24.
 
+### 1.13 Revendications : ce qui est mesure, ce qui ne l'est pas (2026-11-15)
+
+Le registre complet et opposable est `PROJECT_MAP.md` §1.21 (D-28). Resume :
+
+| Revendication | Statut | Preuve |
+|---|---|---|
+| Detection cross-video V03 | **revendiquee** | 0,911 mAP50 / 0,594 mAP50-95 sur 139 images disjointes |
+| Generalisation du pipeline complet | **non revendiquee** | pipeline execute sur V01 seulement ; metriques `same_clip` |
+| Modele externe `yolo11n_person_conf050.pt` | **non revendique, contamine** | 96 % des boites V03 vues ; meme export sans recouvrement : 0,852 / 0,372 |
+| Justesse d'identite (MOT) | **non mesuree, `PENDING`** | aucune GT MOT ; `metrics = null` ; aucun MOTA/IDF1 |
+| Re-ID same-camera | **non mesuree, `PENDING`** | aucune paire annotee ; `link_rate` != exactitude |
+| Identite de personne / biometrie | **hors perimetre** | aucun visage, aucun descripteur biometrique |
+| Calibration M3 (AUC/Brier) | **non revendiquee, `PENDING`** | pas de labels d'engagement ; `metrics = null` |
+| Dashboard 1 h | **revendiquee sur artefacts synthetiques** | mediane 0,4427 s, max 0,4566 s |
+| Reproductibilite legacy | **revendiquee** | deux runs byte-identiques, trois SHA-256 |
+
+Le determinisme et la coherence arithmetique ne prouvent pas la justesse. Une
+mention de « generalisation » ou de « justesse d'identite » ne peut etre ajoutee
+qu'apres la mesure correspondante (video non vue annotee, GT MOT, paires Re-ID).
+`models/best.pt` reste le modele de production ; le modele externe n'est pas
+adopte.
+
 ---
 
 ## 2. Installation (Windows, sans ecrire sur C:)
