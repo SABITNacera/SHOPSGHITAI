@@ -353,6 +353,40 @@ Sur le clip complet : 196 `agree`, 22 `partial`, 2 `disagree`, conflit moyen
 interne** de deux heuristiques, pas leur justesse terrain. Protocole :
 `PROJECT_MAP.md` §1.16, D-23.
 
+### 1.12 Dashboard analytique (2026-11-14)
+
+MS6 est livre. MS7 restitue les artefacts dans une GUI Streamlit locale, sans
+relancer le pipeline.
+
+- `dashboard/data.py` : chargement tolerant aux artefacts absents ou corrompus,
+  filtres `video_id`/couche/categorie/zone/decision/accord, repli M3
+  (`observations.parquet` -> `engagement.parquet` avec les memes fonctions que
+  le pipeline), compteurs d'accord, lecture de la heatmap brute et detection de
+  colonnes PII.
+- `dashboard/app.py` : cinq vues **Synthese, Zones, Heatmap, Trajectoires,
+  Preuves M3**. La barre laterale filtre d'abord par `video_id`, puis par run.
+- Chaque vue affiche un etat vide explicite et un message de qualite ; les
+  avertissements `same_clip` et « engagement observe != intention d'achat » sont
+  visibles. Aucune image brute de personne, aucun crop, aucune PII.
+- `scripts/bench_dashboard.py` tuile un run reel court jusqu'a 1 h et execute
+  le script complet via `streamlit.testing.v1.AppTest`.
+
+Performance mesuree (run V01 complet tuile x37) :
+
+| Mesure | Valeur |
+|---|---:|
+| Duree synthetique | **3 625,678 s** (1 h 00 min 25 s) |
+| Tracks / observations | 539 682 / 8 140 |
+| Premier passage (froid) | 2,4346 s |
+| Cache chaud, mediane | **0,4427 s** |
+| Cache chaud, maximum | **0,4566 s** (< 2 s) |
+| Vues executees sans exception | 5 / 5 |
+
+La portee est **`synthetic_1h_scale`** : aucune inference, aucune video de 1 h
+reelle, aucun rendu navigateur. Ces deux derniers points et la signature de
+`docs/MS7_ACCEPTANCE.md` restent **`PENDING`**. Protocole :
+`PROJECT_MAP.md` §1.17, D-24.
+
 ---
 
 ## 2. Installation (Windows, sans ecrire sur C:)
@@ -411,12 +445,26 @@ puis COCO si absent), `--no-overlay`, `--conf 0.35`, `--device cpu`.
 ```
 
 Le dashboard lit `runs/<run_id>/manifest.json` et les artefacts ; il ne recalcule rien.
-Onglets : Synthese, Zones, Trajectoires, Engagement (M3), Qualite. Par defaut il ouvre
-le run le plus recent ; pour en imposer un :
+Cinq vues : **Synthese, Zones, Heatmap, Trajectoires, Preuves M3**. La barre laterale
+filtre d'abord par `video_id` (runs partageant la meme video), puis par run ; chaque vue
+offre les filtres couche, categorie et zone (la vue Preuves M3 ajoute decision et accord).
+Par defaut il ouvre le run le plus recent ; pour en imposer un :
 
 ```powershell
 & '.\.venv\Scripts\streamlit.exe' run src\shopsight\dashboard\app.py -- --run runs\20261105T090422Z_171ff1
 ```
+
+Un artefact absent ou illisible affiche un message explicite, jamais un chiffre invente.
+Le dashboard ne montre aucune image brute de personne : la heatmap est un agregat de
+points de pied. Les avertissements `same_clip` et « engagement observe != intention
+d'achat » sont affiches. Pour rejouer le benchmark de performance (artefacts tuiles a
+l'echelle 1 h, execution headless) :
+
+```powershell
+& '.\.venv\python.exe' scripts\bench_dashboard.py --run runs\<run_id> --out runs\dashboard_bench\ms7
+```
+
+Checklist d'acceptation manuelle : `docs/MS7_ACCEPTANCE.md` (signature `PENDING`).
 
 ### 3.4 Tests
 
@@ -425,7 +473,7 @@ le run le plus recent ; pour en imposer un :
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
 
-Etat au 2026-11-14 : **232 tests, 0 echec**, Ruff 0 erreur.
+Etat au 2026-11-14 : **260 tests, 0 echec**, Ruff 0 erreur.
 
 ### 3.5 Datasets et evaluation de detection
 
@@ -631,6 +679,12 @@ compteurs d'accord (`dst_*`, `weighted_*`, `agree`/`partial`/`disagree`),
 `n_high_uncertainty`, `indeterminacy_rate` et `calibration_status = "PENDING"`
 avec son motif, tant qu'aucune etiquette `observation_id,label` n'existe.
 
+Le dashboard MS7 est strictement en lecture seule : il charge ces artefacts sans
+relancer le pipeline, signale tout fichier absent ou illisible, et n'expose ni
+video, ni crop, ni descripteur biometrique. La vue Preuves M3 utilise
+`observations.parquet` en priorite et retombe sur `engagement.parquet` avec les
+memes regles de decision si le contrat canonique manque.
+
 ---
 
 ## 5. Methode M3 (engagement par zone)
@@ -699,7 +753,9 @@ hysteresis de 6 px pour eviter le clignotement aux frontieres.
 config/            zones.json, bytetrack.yaml
 models/            yolo11n.pt (fallback COCO), best.pt (modele fine-tune)
 src/shopsight/     package applicatif (config, zones, video, spatial, heatmap,
-                   m3_metrics, pipeline, cli, dashboard)
+                   m3_metrics, pipeline, cli)
+src/shopsight/dashboard/    app.py (Streamlit, 5 vues, lecture seule), data.py
+                            (MS7 : chargement, filtres, repli M3, garde PII)
 src/shopsight/fusion/       __init__.py (contrat public), m3.py (score pondere,
                             Dempster-Shafer, decisions, garde u_max)
 src/shopsight/perception/   detector.py (YOLO11 + ByteTrack), tracker.py
@@ -714,8 +770,10 @@ scripts/           evaluate.py (E1-E5), evaluate_tracking.py (MS3 : CLEAR-MOT,
                    invariants + controle manuel 5 min), evaluate_reid.py (MS5 :
                    paires annotees, PENDING sans paires), evaluate_m3.py (MS6 :
                    17 invariants, accord, AUC/Brier conditionnels),
+                   bench_dashboard.py (MS7 : tuilage 1 h, AppTest, verdict < 2 s),
                    prepare_dataset.py (LabelMe -> YOLO), build_video_split.py
                    (split par video)
+docs/MS7_ACCEPTANCE.md   checklist manuelle du dashboard (PENDING)
 dataset_v2/        dataset YOLO re-split (non versionne)
 videos/            V01/V02/V03 brutes (non versionnees)
 legacy/            prototype d'origine, intact

@@ -1,8 +1,71 @@
-"""Tests des fonctions pures du dashboard (sans executer Streamlit)."""
+"""Tests de la couche de donnees du dashboard (sans executer Streamlit).
+
+Le dashboard ne doit jamais inventer de chiffre : ces tests verifient que les
+artefacts absents ou corrompus sont signales, que les filtres sont exacts et
+que le repli M3 reutilise les fonctions du pipeline.
+"""
 
 from __future__ import annotations
 
-from shopsight.dashboard.app import available_runs, default_index
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from shopsight.dashboard.data import (
+    agreement_counts,
+    available_runs,
+    choices,
+    column_policy_violations,
+    default_index,
+    filter_m3,
+    filter_metrics,
+    heatmap_snapshot,
+    load_run,
+    m3_thresholds,
+    normalize_m3,
+    select_columns,
+    video_id,
+    video_options,
+    zone_names,
+)
+from shopsight.fusion import agreement, short_decision, weighted_decision
+from shopsight.heatmap import HeatmapAccumulator
+
+
+def _write_manifest(root: Path, payload: dict) -> None:
+    (root / "manifest.json").write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _engagement_frame() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "track_id": [1, 2, 3, 4, 5],
+            "layer": ["functional"] * 5,
+            "zone_id": [0, 0, 0, 1, 1],
+            "zone_name": ["entree", "entree", "entree", "caisse", "caisse"],
+            "weighted_score": [0.9, 0.5, 0.1, 0.9, 0.2],
+            "decision": ["engaged", "undecided", "not_engaged", "not_engaged", "undecided"],
+            "belief_e": [0.8, 0.4, 0.1, 0.2, 0.3],
+            "plausibility_e": [0.9, 0.5, 0.2, 0.3, 0.4],
+            "uncertainty": [0.1, 0.2, 0.1, 0.1, 0.3],
+            "conflict": [0.0, 0.1, 0.2, 0.3, 0.4],
+        }
+    )
+
+
+def _zone_metrics() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "layer": ["functional", "functional", "commercial"],
+            "zone_id": [0, 1, 3],
+            "zone_name": ["entree", "caisse", "vitrine"],
+            "category": ["entrance", "checkout", "product_area"],
+            "n_tracks": [10, 8, 4],
+        }
+    )
 
 
 def test_default_index_selects_requested_run() -> None:
@@ -23,3 +86,252 @@ def test_available_runs_ignores_directories_without_manifest(tmp_path) -> None:
     (tmp_path / "fichier.txt").write_text("x", encoding="utf-8")
 
     assert available_runs(str(tmp_path)) == [str(tmp_path / "valide")]
+
+
+def test_load_run_reports_missing_artifacts_without_raising(tmp_path) -> None:
+    root = tmp_path / "run"
+    root.mkdir()
+    _write_manifest(root, {"run_id": "r1"})
+    pd.DataFrame({"track_id": [1, 2], "x": [10.0, 20.0]}).to_parquet(
+        root / "tracks.parquet", index=False
+    )
+
+    data = load_run(root)
+
+    assert data.manifest == {"run_id": "r1"}
+    assert data.has("tracks")
+    assert not data.has("zone_metrics")
+    assert "zone_metrics" in data.missing
+    assert "links" not in data.missing  # artefact hors contrat du dashboard
+    assert "manifest" not in data.missing
+
+
+def test_load_run_isolates_corrupt_artifact(tmp_path) -> None:
+    root = tmp_path / "run"
+    root.mkdir()
+    _write_manifest(root, {"run_id": "r1"})
+    (root / "tracks.parquet").write_bytes(b"pas un parquet")
+
+    data = load_run(root)
+
+    assert not data.has("tracks")
+    assert "tracks (illisible)" in data.missing
+    assert data.table("tracks").empty
+
+
+def test_load_run_without_manifest(tmp_path) -> None:
+    data = load_run(tmp_path)
+    assert data.manifest == {}
+    assert "manifest" in data.missing
+
+
+def test_video_id_is_stable_and_readable() -> None:
+    manifest = {
+        "video": {"path": "videos\\V01.mp4", "sha256": "2e2b3f67d1ac594d31a78fb775501212"},
+    }
+    assert video_id(manifest) == "V01.mp4 (2e2b3f67)"
+
+    assert video_id({}) == "video_inconnue"
+    assert video_id({"video": {"path": "clip.mp4"}}) == "clip.mp4"
+
+
+def test_video_options_groups_runs_by_video(tmp_path) -> None:
+    first = tmp_path / "a"
+    second = tmp_path / "b"
+    third = tmp_path / "c"
+    for directory in (first, second, third):
+        directory.mkdir()
+    _write_manifest(first, {"video": {"path": "V01.mp4", "sha256": "aaaaaaaa1111"}})
+    _write_manifest(second, {"video": {"path": "V01.mp4", "sha256": "aaaaaaaa1111"}})
+    _write_manifest(third, {"video": {"path": "V02.mp4", "sha256": "bbbbbbbb2222"}})
+
+    options = video_options([str(second), str(third), str(first)])
+
+    assert list(options) == ["V01.mp4 (aaaaaaaa)", "V02.mp4 (bbbbbbbb)"]
+    assert options["V01.mp4 (aaaaaaaa)"] == sorted([str(first), str(second)])
+    assert options["V02.mp4 (bbbbbbbb)"] == [str(third)]
+
+
+def test_m3_thresholds_priority_and_defaults() -> None:
+    assert m3_thresholds({}) == (0.50, 0.10)
+    assert m3_thresholds({"config": {"fusion": {"engaged_belief": 0.55, "decision_margin": 0.2}}}) == (
+        0.55,
+        0.2,
+    )
+    # Le bloc m3 reflete les valeurs appliquees : il prime sur la configuration.
+    manifest = {
+        "m3": {"engaged_belief": 0.60, "decision_margin": 0.15},
+        "config": {"fusion": {"engaged_belief": 0.50, "decision_margin": 0.10}},
+    }
+    assert m3_thresholds(manifest) == (0.60, 0.15)
+
+
+def test_choices_and_select_columns_ignore_absent_data() -> None:
+    frame = pd.DataFrame({"zone_name": ["b", "a", "a"], "n_tracks": [1, 2, 3]})
+    assert choices(frame, "zone_name") == ["a", "b"]
+    assert choices(frame, "absente") == []
+    assert choices(pd.DataFrame(), "zone_name") == []
+
+    selected = select_columns(frame, ["n_tracks", "absente"])
+    assert list(selected.columns) == ["n_tracks"]
+
+
+def test_filter_metrics_by_layer_category_and_zone() -> None:
+    metrics = _zone_metrics()
+
+    assert filter_metrics(metrics, layer="functional")["zone_name"].tolist() == [
+        "entree",
+        "caisse",
+    ]
+    assert filter_metrics(metrics, category="checkout")["zone_id"].tolist() == [1]
+    assert filter_metrics(metrics, zone="vitrine")["zone_id"].tolist() == [3]
+    assert filter_metrics(metrics, zone=3)["zone_name"].tolist() == ["vitrine"]
+    assert filter_metrics(metrics, layer="commercial", category="entrance").empty
+    assert zone_names(metrics, "functional") == ["caisse", "entree"]
+
+
+def test_normalize_m3_prefers_canonical_observations() -> None:
+    observations = pd.DataFrame(
+        {"weighted_decision": ["E"], "decision": ["E"], "observation_id": ["obs-1"]}
+    )
+    frame, source = normalize_m3(observations, _engagement_frame())
+    assert source == "observations"
+    assert frame is not observations
+    assert frame["observation_id"].tolist() == ["obs-1"]
+
+
+def test_normalize_m3_falls_back_to_engagement_with_pipeline_rules() -> None:
+    engagement = _engagement_frame()
+
+    frame, source = normalize_m3(pd.DataFrame(), engagement)
+
+    assert source == "engagement"
+    assert list(frame["weighted_decision"]) == [
+        short_decision(weighted_decision(score, 0.50, 0.10))
+        for score in engagement["weighted_score"]
+    ]
+    assert list(frame["decision"]) == ["E", "undecided", "not_E", "not_E", "undecided"]
+    expected_agreement = [
+        agreement(weighted_decision(score, 0.50, 0.10), long)
+        for score, long in zip(engagement["weighted_score"], engagement["decision"], strict=True)
+    ]
+    assert list(frame["agreement"]) == expected_agreement
+    assert "track_uid" in frame.columns
+    assert "dst_belief" in frame.columns
+
+
+def test_normalize_m3_returns_absent_without_usable_tables() -> None:
+    frame, source = normalize_m3(pd.DataFrame(), pd.DataFrame())
+    assert frame.empty
+    assert source == "absent"
+
+    incomplete = pd.DataFrame({"track_id": [1]})
+    frame, source = normalize_m3(pd.DataFrame(), incomplete)
+    assert frame.empty
+    assert source == "absent"
+
+
+def test_filter_m3_attaches_category_and_applies_filters() -> None:
+    frame, _ = normalize_m3(pd.DataFrame(), _engagement_frame())
+    metrics = _zone_metrics()
+
+    enriched = filter_m3(frame, metrics, layer="functional")
+    assert "category" in enriched.columns
+    assert set(enriched["category"]) == {"entrance", "checkout"}
+
+    entrance = filter_m3(frame, metrics, category="entrance")
+    assert entrance["zone_name"].tolist() == ["entree"] * 3
+
+    checkout = filter_m3(frame, metrics, zone="caisse")
+    assert checkout["zone_id"].tolist() == [1, 1]
+
+    engaged = filter_m3(frame, metrics, decision="E")
+    assert engaged["track_uid"].tolist() == [1]
+
+    disagree = filter_m3(frame, metrics, agreement="disagree")
+    assert disagree["track_uid"].tolist() == [4]
+    assert filter_m3(pd.DataFrame(), metrics).empty
+
+
+def test_filter_m3_refuses_category_without_mapping() -> None:
+    frame, _ = normalize_m3(pd.DataFrame(), _engagement_frame())
+    result = filter_m3(frame, pd.DataFrame(), category="entrance")
+    assert result.empty
+
+
+def test_agreement_counts_match_frame() -> None:
+    frame, _ = normalize_m3(pd.DataFrame(), _engagement_frame())
+
+    counts = agreement_counts(frame)
+
+    assert counts["n"] == 5
+    assert counts["dst_engaged"] == 1
+    assert counts["dst_not_engaged"] == 2
+    assert counts["dst_undecided"] == 2
+    assert counts["weighted_engaged"] == 2
+    assert counts["weighted_not_engaged"] == 2
+    assert counts["weighted_undecided"] == 1
+    assert counts["agree"] == 3
+    assert counts["partial"] == 1
+    assert counts["disagree"] == 1
+    assert counts["agreement_rate"] == pytest.approx(0.6)
+    assert counts["mean_uncertainty"] == pytest.approx(0.16)
+
+
+def test_agreement_counts_empty_frame() -> None:
+    counts = agreement_counts(pd.DataFrame())
+    assert counts["n"] == 0
+    assert counts["agreement_rate"] == 0.0
+    assert counts["mean_uncertainty"] == 0.0
+
+
+def test_heatmap_snapshot_reads_raw_matrix(tmp_path) -> None:
+    accumulator = HeatmapAccumulator(width=20, height=10)
+    accumulator.add(2, 3)
+    accumulator.add(2, 3)
+    accumulator.add(10, 5)
+    accumulator.save(tmp_path)
+
+    snapshot = heatmap_snapshot(tmp_path)
+
+    assert snapshot is not None
+    assert snapshot["width"] == 20
+    assert snapshot["height"] == 10
+    assert snapshot["n_points"] == 3
+    assert snapshot["max_count"] == pytest.approx(2.0)
+    assert snapshot["nonzero_cells"] == 2
+    assert snapshot["raw"].shape == (10, 20)
+
+
+def test_heatmap_snapshot_returns_none_when_missing_or_corrupt(tmp_path) -> None:
+    assert heatmap_snapshot(tmp_path) is None
+
+    (tmp_path / "heatmap.npz").write_bytes(b"corrompu")
+    assert heatmap_snapshot(tmp_path) is None
+
+
+def test_column_policy_detects_forbidden_columns() -> None:
+    tables = {
+        "tracks": pd.DataFrame({"track_id": [1], "x": [2.0]}),
+        "observations": pd.DataFrame({"face_embedding": [0.1]}),
+    }
+    assert column_policy_violations(tables) == ["observations.face_embedding"]
+    assert column_policy_violations({"tracks": pd.DataFrame({"x": [1]})}) == []
+
+
+def test_importing_app_keeps_five_declared_views() -> None:
+    app = Path(__file__).resolve().parents[1] / "src" / "shopsight" / "dashboard" / "app.py"
+    source = app.read_text(encoding="utf-8")
+    assert '["Synthese", "Zones", "Heatmap", "Trajectoires", "Preuves M3"]' in source
+    for fragment in ("engagement observe", "Artefacts absents", "Aucun run"):
+        assert fragment.lower() in source.lower()
+
+
+def test_heatmap_save_leaves_video_untouched(tmp_path) -> None:
+    accumulator = HeatmapAccumulator(width=4, height=3)
+    accumulator.add(0, 0)
+    paths = accumulator.save(tmp_path)
+    assert Path(paths["raw"]).is_file()
+    assert Path(paths["render"]).is_file()
+    saved = np.load(paths["raw"])
+    assert int(saved["n_points"]) == 1

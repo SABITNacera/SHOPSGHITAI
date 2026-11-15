@@ -767,6 +767,26 @@ Sur le clip complet, l'ignorance moyenne est **0,0376** (max 0,0689) et le confl
 
 **Décision (D-23) :** la fusion M3 est livrée comme **paquet `fusion/`** avec `observations.parquet` canonique, garde `u_max`, rapport d'accord et calibration conditionnelle. Le score pondéré reste la référence additive ; DST expose l'incertitude. La calibration et les métriques de justesse restent `PENDING` sans labels, sans score inventé.
 
+### 1.17 MS7 — Dashboard analytique (2026-11-14)
+
+**Objet.** MS6 est livré. MS7 demande une GUI locale stable pour restituer les artefacts, avec cinq vues, des états vides explicites, des messages de qualité et l'avertissement « engagement observé ≠ intention d'achat ».
+
+**Livré.**
+
+- `src/shopsight/dashboard/data.py` : couche de données pure, sans Streamlit — chargement tolérant aux artefacts absents ou corrompus, filtres `video_id`/couche/catégorie/zone/décision/accord, normalisation M3 (`observations.parquet` prioritaire, repli `engagement.parquet` avec les **mêmes** fonctions que le pipeline), compteurs d'accord, lecture de la heatmap brute et détection de colonnes PII.
+- `src/shopsight/dashboard/app.py` : rendu Streamlit seul, cinq vues **Synthèse, Zones, Heatmap, Trajectoires, Preuves M3**. La barre latérale filtre d'abord par `video_id` (regroupement des runs partageant la même vidéo et le même SHA-256), puis par run.
+- États vides et messages explicites : manifeste absent, artefact absent ou illisible, run vide, filtres sans résultat. Aucun chiffre n'est fabriqué pour combler une absence.
+- Transparence : avertissement `same_clip`, avertissement sémantique, bloc de qualité (statuts tracking/Re-ID/calibration), limites et traçabilité (hashes, configuration, versions).
+- Confidentialité : seules des tables agrégées et la matrice de densité `heatmap.npz` sont lues. Aucune frame vidéo, aucun crop, aucun visage, aucun descripteur biométrique. Une colonne interdite (`face`, `crop`, `image`, `embedding`, etc.) interrompt l'affichage et est signalée.
+- `scripts/bench_dashboard.py` : tuilage d'un run réel court jusqu'à une échelle 1 h, puis exécution du script complet via `streamlit.testing.v1.AppTest` (cinq onglets, données et figures Plotly), à froid puis à chaud.
+- `docs/MS7_ACCEPTANCE.md` : checklist d'acceptation manuelle, volontairement **non signée**.
+
+**Performance mesurée.** Run source V01 complet (`20261114T054847Z_5e2d12`, 97,991 s), tuilé **×37** pour obtenir **3 625,678 s** (1 h 00 min 25 s) : 539 682 lignes de tracks, 18 796 segments, 37 592 événements, 3 034 visites, 8 140 observations M3. Sur cette base, `AppTest` exécute les cinq onglets sans exception : premier passage à froid **2,4346 s**, puis médiane à chaud **0,4427 s** et maximum **0,4566 s** — sous la porte de **2 s**. Le temps total des cinq onglets majore le temps de chaque vue. Détail : `runs/dashboard_bench/ms7_20261114/benchmark.json` (hors dépôt).
+
+**Ce que MS7 ne prouve pas.** Le benchmark porte sur des artefacts **synthétiques d'échelle 1 h**, pas sur une vraie vidéo de 1 h ; il mesure l'exécution headless, pas la peinture du navigateur. Ces deux points restent **`PENDING`** (§5). La checklist d'acceptation manuelle n'est pas signée : l'assistant ne peut pas attester à la place de l'auteur. Aucune de ces limites n'autorise à déclarer la porte MS7 entièrement franchie.
+
+**Décision (D-24) :** le dashboard est livré comme **couche de données testable + rendu Streamlit**, avec cinq vues, filtres `video_id`/couche/catégorie/zone, états vides explicites, garde PII et avertissement sémantique. La performance est vérifiée sur des artefacts tuilés à l'échelle 1 h ; la validation sur une vraie vidéo de 1 h, le rendu navigateur et la signature manuelle restent `PENDING`.
+
 ---
 
 ## 2. [SYSTEM_FLOW]
@@ -800,7 +820,7 @@ CCTV MP4
   │
   ├─[6] fusion/m3.py ──> engagement.parquet + observations.parquet (score pondéré vs DST)
   │
-  └─[7] dashboard.py (Streamlit, lecture seule) ──> GUI
+  └─[7] dashboard/ (Streamlit, lecture seule) ──> GUI : data.py (chargement/filtres) + app.py (5 vues)
 ```
 
 Invariants :
@@ -808,17 +828,18 @@ Invariants :
 - Chaque artefact est accompagné d'un `manifest.json` (versions, hashes, paramètres).
 - Le pipeline est **idempotent** : même entrée + même config ⇒ mêmes artefacts (overlay et journal exclus du hash, timestamps non déterministes).
 - Le dashboard ne déclenche jamais le pipeline ; il lit uniquement des artefacts validés.
+- Le dashboard ne lit ni vidéo source, ni crop, ni descripteur biométrique ; une colonne PII détectée interrompt l'affichage (MS7).
 
 ### 2.2 Parcours utilisateur GUI (cible vérifiable)
 
 1. L'analyste lance `& '.\.venv\Scripts\streamlit.exe' run src\shopsight\dashboard\app.py` ; l'interface s'ouvre sur `127.0.0.1:8501`.
-2. Il sélectionne un `video_id` (une caméra, une session).
-3. **Vue Synthèse** : fréquentation reconstruite, durée moyenne, taux de revisite, taux de liaison, avertissements de qualité.
-4. **Vue Zones** : tableau par zone (fonctionnelle et commerciale), distributions de dwell, taux d'engagement, matrice de transitions.
-5. **Vue Heatmap** : heatmap des points de pied superposée à une frame de référence, avec normalisation et rayon ajustables.
-6. **Vue Trajectoires** : sélection d'une visite, lecture temporelle, séquence de zones, lien vers les tracklets sources.
-7. **Vue Preuves M3** : scores pondérés vs croyance/plausibilité/incertitude DST, conflit, désaccords, observations non décidées.
-8. Toute vue affiche un état vide explicite si l'artefact est absent ; aucune vue ne crashe.
+2. Il filtre d'abord par `video_id` (un groupe de runs partageant la même vidéo), puis sélectionne le run.
+3. **Vue Synthèse** : compteurs du run, taux d'engagement, résumé M3 (observations, accord, partiel, désaccord), caractéristiques de la vidéo, temps par étape, bloc qualité/limites/traçabilité.
+4. **Vue Zones** : filtres couche/catégorie/zone, tableau des indicateurs, temps de séjour cumulé, taux de présence, transitions entre zones.
+5. **Vue Heatmap** : matrice brute interactive + rendu gaussien PNG, nombre de points de pied et de cellules non nulles. Aucune frame vidéo.
+6. **Vue Trajectoires** : filtres couche/zone, affichage limité à 30 tracks, coordonnées en pixels, liste des visites reconstituées en repli.
+7. **Vue Preuves M3** : filtres couche/catégorie/zone/décision/accord, compteurs d'accord, table détaillée, nuage score pondéré vs `Bel(E)`, agrégation par zone.
+8. Toute vue affiche un état vide explicite si l'artefact est absent ou illisible ; aucune vue ne crashe. Les avertissements `same_clip` et « engagement observé ≠ intention d'achat » sont visibles, et aucune image brute de personne ni colonne PII n'est affichée.
 
 ### 2.3 Sémantique des indicateurs (à figer avant MS4)
 
@@ -851,6 +872,7 @@ PFE_STRARTUP_RETAIL2027/
 ├─ .condarc                       # pkgs/envs sur D:
 ├─ PROJECT_MAP.md
 ├─ README.md
+├─ docs/MS7_ACCEPTANCE.md          # checklist manuelle du dashboard (PENDING)
 ├─ .gitignore
 ├─ cctv_heatmap.rar               # archive d'origine (intacte)
 ├─ config/
@@ -867,6 +889,7 @@ PFE_STRARTUP_RETAIL2027/
 │  ├─ audit_spatial.py            # MS4 : invariants spatiaux + controle manuel 5 min
 │  ├─ evaluate_reid.py            # MS5 : paires annotees, PENDING sans paires
 │  ├─ evaluate_m3.py              # MS6 : invariants M3, accord, AUC/Brier conditionnels
+│  ├─ bench_dashboard.py          # MS7 : tuilage 1 h, AppTest, verdict < 2 s
 │  ├─ prepare_dataset.py          # LabelMe -> YOLO
 │  └─ build_video_split.py        # split par video (train V01+V02 / val V01 / test V03)
 ├─ src/shopsight/
@@ -896,7 +919,9 @@ PFE_STRARTUP_RETAIL2027/
 │  ├─ m3_metrics.py                # invariants M3, accord, AUC/Brier conditionnels
 │  ├─ pipeline.py                 # orchestration bout en bout + manifeste
 │  ├─ cli.py                      # run, validate-zones, bench-logging
-│  └─ dashboard/app.py            # Streamlit, 5 onglets, lecture seule
+│  └─ dashboard/
+│     ├─ app.py                   # Streamlit, 5 vues, lecture seule
+│     └─ data.py                  # MS7 : chargement, filtres, repli M3, garde PII
 └─ tests/
    ├─ conftest.py
    ├─ test_config.py
@@ -918,6 +943,8 @@ PFE_STRARTUP_RETAIL2027/
    ├─ test_linkage.py              # portes temporelles, glouton, invariants de visite
    ├─ test_reid_metrics.py         # Rank-1/mAP, porte precision/rappel, PENDING
    ├─ test_evaluate_reid.py        # CLI PENDING/PASS/FAIL/ERROR
+   ├─ test_dashboard.py            # MS7 : chargement, filtres, PII, etats vides
+   ├─ test_bench_dashboard.py      # MS7 : tuilage 1 h, verdict, rapport
    └─ test_pipeline.py            # integration avec detecteur simule
 ```
 
@@ -1016,6 +1043,16 @@ Une ligne par couple `(couche, zone, track)` — **24 colonnes** :
 - `heatmap.npz` : matrice, extent, frame de référence.
 - `metrics.json` : footfall, visites, fragmentation, taux de liaison, taux d'indécision M3.
 - `manifest.json` : versions, hashes, config, hôte, compteurs, warnings.
+
+#### Contrat du dashboard (MS7)
+
+Le dashboard est **strictement en lecture seule** : il ne lance ni détection, ni tracking, ni fusion, et n'écrit aucun artefact.
+
+- Entrées : `manifest.json`, `tracks.parquet`, `segments.parquet`, `zone_metrics.parquet`, `flow_matrix.parquet`, `events.parquet`, `engagement.parquet`, `observations.parquet`, `visits.parquet`, `zone_engagement.csv`, `transitions.csv`, `heatmap.npz` (optionnel), `heatmap.png` (optionnel).
+- `observations.parquet` est la source M3 prioritaire ; sans lui, `engagement.parquet` est relu et les codes/décisions/accords sont recalculés avec les **mêmes** fonctions que le pipeline (`weighted_decision`, `short_decision`, `agreement`). Aucune décision n'est inventée.
+- Un artefact absent ou illisible produit un message explicite et une vue dégradée ; aucune exception ne remonte à l'utilisateur.
+- Le dashboard ne lit **aucune** vidéo, aucun crop, aucun visage et aucun descripteur biométrique. Il ne manipule que des tables agrégées et la matrice de points de pied. Une colonne dont le nom contient `face`, `crop`, `image`, `biometric`, `embedding` ou `person_patch` interrompt l'affichage et est signalée.
+- Toute vue rappelle que l'engagement est **observé** et que les chiffres ne mesurent pas une intention d'achat.
 
 ### 3.4 M3 — spécification implémentée (D-07)
 
@@ -1248,7 +1285,7 @@ Critères de sortie :
 | `fusion/m3.py` + contrat public conservé | **fait** | paquet `src/shopsight/fusion/` ; `from shopsight.fusion import ...` inchangé |
 | `observations.parquet` (24 colonnes) | **fait** | écrit par le pipeline, déclaré dans le manifeste ; 220 observations sur le clip complet |
 | Rapport d'accord/désaccord et taux d'indécision | **fait** | `scripts/evaluate_m3.py` ; 196 `agree` / 22 `partial` / 2 `disagree` (0,8909) |
-| Normalisation des masses, vacuité, `K → 1`, combinaison associative, seuils | **fait** | `tests/test_fusion.py` ; 232 tests au total, Ruff 0 erreur |
+| Normalisation des masses, vacuité, `K → 1`, combinaison associative, seuils | **fait** | `tests/test_fusion.py` ; 232 tests au moment de MS6, **260 au total après MS7**, Ruff 0 erreur |
 | `Bel`, `Pl`, `U`, `K` finis et dans `[0,1]` sur 100 % des observations | **fait** | 17/17 invariants sur les deux runs réels ; `Pl = Bel + U` vérifié |
 | Aucune décision `E` si `U > U_max` | **fait** | `u_max = 0,50` ; `U` max 0,0689, **0** décision changée ; test dédié |
 | AUC et Brier si labels disponibles | **outillé, `PENDING`** | sans `observation_id,label`, `metrics = null` ; aucune calibration revendiquée |
@@ -1267,6 +1304,20 @@ Critères de sortie :
 - Aucune erreur si un artefact est absent ; message explicite.
 - Aucune image brute de personne affichée sans nécessité ; aucune donnée PII.
 - Checklist d'acceptation manuelle signée.
+
+**État au 2026-11-14 : livré côté code, états vides, filtres et performance synthétique ; validation sur vraie vidéo de 1 h, rendu navigateur et signature `PENDING`.** Détail : §1.17, décision D-24, checklist `docs/MS7_ACCEPTANCE.md`.
+
+| Livrable / critère | État | Preuve |
+|---|---|---|
+| 5 vues : Synthèse, Zones, Heatmap, Trajectoires, Preuves M3 | **fait** | `tabs` observés par `AppTest` ; `tests/test_dashboard.py` |
+| Filtres `video_id`, couche, catégorie, zone | **fait** | regroupement `video_options`, `filter_metrics`, `filter_m3` ; tests dédiés |
+| 5 vues < 2 s sur artefacts d'échelle 1 h, cache chaud | **PASS synthétique** | tuilage ×37 (3 625,678 s) ; médiane 0,4427 s, max **0,4566 s** |
+| Vraie vidéo de 1 h | **`PENDING`** | aucune vidéo de 1 h fournie ; benchmark explicitement `synthetic_1h_scale` |
+| Rendu navigateur mesuré | **`PENDING`** | `AppTest` mesure l'exécution headless, pas la peinture |
+| Aucune erreur si un artefact est absent | **fait** | `load_run` isole l'artefact, messages explicites ; tests corruption/absence |
+| Aucune image brute de personne, aucune PII | **fait** | seules tables agrégées + `heatmap.npz` ; garde de colonnes ; test dédié |
+| Avertissement « engagement observé ≠ intention d'achat » | **fait** | affiché dans l'en-tête et la vue M3 |
+| Checklist d'acceptation manuelle signée | **`PENDING`** | fichier fourni, non signé : l'assistant ne peut pas attester |
 
 ### MS8 — Durcissement et livraison
 **Objectif :** prouver le bout en bout, la sécurité de base et la reproductibilité.
@@ -1290,7 +1341,7 @@ Critères de sortie :
 
 **Périmètre du sprint : aucun élément ouvert.** Chaque ancien `PENDING`/`ORPHAN` est clos par une décision, une mesure ou un renvoi explicite vers les dépendances externes (§7.3). Le registre de clôture est conservé en **annexe A** pour la traçabilité ; les risques résiduels restent en §8.
 
-**Hors sprint — MS3/MS4/MS5/MS6 : `PENDING` documentés, non contournables sans annotation.** Ils ne bloquent ni la démonstration ni les livrables déjà mesurés, mais ils interdisent toute revendication de qualité de tracking, de justesse des comptages, d'identité Re-ID ou de calibration M3.
+**Hors sprint — MS3/MS4/MS5/MS6/MS7 : `PENDING` documentés, non contournables sans annotation.** Ils ne bloquent ni la démonstration ni les livrables déjà mesurés, mais ils interdisent toute revendication de qualité de tracking, de justesse des comptages, d'identité Re-ID, de calibration M3, de performance sur une vraie vidéo de 1 h ou d'acceptation manuelle du dashboard.
 
 | Élément | Statut | Condition de clôture |
 |---|---|---|
@@ -1304,6 +1355,11 @@ Critères de sortie :
 | Invariants de linkage et visites | **clos** | Zéro cycle, zéro chevauchement temporel, un successeur/prédécesseur au plus, couverture complète, `Σ n_observations` conservé ; 15 liens / 82 visites sur le run complet (§1.15). |
 | Invariants M3 (`Bel/Pl/U/K`, `u_max`, accord) | **clos** | 17/17 contrôles sur les deux runs réels ; masses normalisées, `Pl = Bel + U`, aucune décision `E` au-delà de `u_max`, 196 `agree` / 22 `partial` / 2 `disagree` (§1.16, D-23). |
 | Calibration M3 (AUC, Brier) | **`PENDING`** | Fournir `annotations/m3_labels.csv` (`observation_id,label`, ≥ 50 étiquettes avec les deux classes), puis lancer `scripts/evaluate_m3.py --run <run> --labels <csv>` ; sans labels, `metrics = null` et aucune calibration n'est revendiquée (§1.16, D-23). |
+| Dashboard : filtres, états vides, garde PII | **clos** | `tests/test_dashboard.py` couvre chargement, artefacts absents/corrompus, filtres, repli M3, heatmap et colonnes interdites ; `AppTest` exécute les 5 vues sans exception (§1.17, D-24). |
+| Performance dashboard sur artefacts d'échelle 1 h | **clos, portée synthétique** | run réel tuilé ×37 (3 625,678 s) ; médiane à chaud 0,4427 s, max **0,4566 s** < 2 s ; portée `synthetic_1h_scale` (§1.17). |
+| Vraie vidéo de 1 h pour le dashboard | **`PENDING`** | Fournir les artefacts d'une vidéo de 1 h, puis relancer `scripts/bench_dashboard.py --run <run>` sans tuilage ; aucune performance réelle n'est revendiquée avant cette mesure (§1.17, D-24). |
+| Rendu navigateur du dashboard | **`PENDING`** | Instrumenter la peinture et la latence locale dans un navigateur ; le benchmark actuel mesure l'exécution headless, pas le rendu (§1.17, D-24). |
+| Checklist d'acceptation manuelle MS7 | **`PENDING`** | `docs/MS7_ACCEPTANCE.md` est fournie avec preuves automatisées et cases à cocher ; signature et date restent vides tant que l'auteur ne l'a pas exécutée (§1.17, D-24). |
 
 ---
 
@@ -1385,6 +1441,7 @@ Critères de sortie :
 | D-21 | **Sémantique spatiale MS4 (2026-11-13)** : un `enter` par visite ; `exit` seulement si le track est observé ensuite dans un autre état ; `gap` pour une réapparition dans la même zone ; `end_of_clip` pour un track encore présent à sa dernière observation, jamais transformé en sortie. `dwell = (exit_frame − enter_frame + 1) / fps_effectif`. Les invariants `enter = visites`, flux = segments, dwell ≤ durée + 1 frame, heatmap = observations et `Σ share = 1` sont recalculés par `scripts/audit_spatial.py`. Le contrôle manuel de 5 min (≤ 5 % sur les entrées) reste `PENDING` sans comptage humain indépendant ; aucune métrique en mètres. | Les artefacts spatiaux sont auditables et cohérents entre eux, sans prétendre à une justesse terrain non mesurée. `events.parquet` et `flow_matrix.parquet` deviennent les références ; `transitions.csv` reste une vue compatibilité pour le dashboard. Détail : §1.14. |
 | D-22 | **Re-ID same-camera et linkage post-hoc MS5 (2026-11-14)** : descripteur **HSV déterministe** (3 bandes × 12×8×4 = 1 152 dims, L2-normalisé), sans poids téléchargé ni biométrie ; portes `gap ∈ [0,5 s ; 600 s]`, distance normalisée ≤ 0,5, cosinus ≥ 0,75 ; matching glouton avec un successeur/prédécesseur au plus, sans cycle ni chevauchement temporel ; score `0,7 sim + 0,2 exp(−gap/60) + 0,1 (1 − dist)`. Le pipeline écrit `reid.parquet`, `links.parquet`, `visits.parquet` et un bloc `reid` dans le manifeste. L'évaluation par paires exige ≥ 100 paires annotées (précision ≥ 0,90, rappel ≥ 0,60) ; sans paires, `metrics = null` et `PENDING`. | Le linkage est livré comme **extension documentée**, jamais comme identité v1 : `link_rate` mesure la fragmentation reconstituée (15 liens / 82 visites sur le clip complet), pas une précision. L'évaluation par paires et le cross-camera restent `PENDING` ; aucun score n'est inventé. Détail : §1.15. |
 | D-23 | **M3 livré comme paquet `fusion/` avec `observations.parquet` canonique (2026-11-14)** : `fusion/m3.py` conserve les masses, Dempster, les décisions tri-état et ajoute `weighted_decision` (référence additive) et `agreement` ; `fusion/__init__.py` préserve `from shopsight.fusion import ...`. `observations.parquet` porte 24 colonnes, dont `visit_id`, les indices `T/D/V`, les masses, `Bel/Pl/U/K`, les deux décisions compactes `E/not_E/undecided` et l'accord. Garde **`u_max = 0,50`** : aucune décision ferme au-delà ; sur le clip complet `U` max = 0,0689, donc **0** décision changée. `scripts/evaluate_m3.py` vérifie 17 invariants et mesure l'accord ; AUC/Brier ne sont calculés qu'avec ≥ 50 étiquettes des deux classes. | Le score pondéré reste la référence ; DST expose l'incertitude. Résultats du clip complet : 220 observations, DST 68 `E` / 128 `not_E` / 24 indécises, score 50 / 136 / 34, 196 `agree` / 22 `partial` / 2 `disagree` (0,8909), 17/17 invariants. L'ablation E5 reste identique (0,891 / 0,918). Sans labels, calibration `PENDING`, aucun score inventé. Détail : §1.16. |
+| D-24 | **Dashboard MS7 livré en deux couches (2026-11-14)** : `dashboard/data.py` porte le chargement tolérant, les filtres (`video_id`, couche, catégorie, zone, décision, accord), le repli M3 et la garde PII ; `dashboard/app.py` ne fait que le rendu Streamlit des 5 vues. Les artefacts absents produisent un message explicite, jamais un chiffre inventé. La performance est mesurée par `scripts/bench_dashboard.py` sur un run réel tuilé ×37 jusqu'à 3 625,678 s : médiane à chaud 0,4427 s, max **0,4566 s** < 2 s. | Le dashboard est utilisable et testé hors navigateur, sans image brute de personne ni PII. La portée du benchmark est explicitement `synthetic_1h_scale` : la vraie vidéo de 1 h, le rendu navigateur et la signature de `docs/MS7_ACCEPTANCE.md` restent `PENDING`. Détail : §1.17. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 
@@ -1402,8 +1459,9 @@ Critères de sortie :
 | 8 | **Comptage manuel des entrées pour MS4** | Le contrôle 5 min / ≤ 5 % reste `PENDING` ; les artefacts, invariants et l'outil de comparaison sont livrés (§1.14, D-21) | Auteur |
 | 9 | **Paires Re-ID same-camera annotées pour MS5** | Rank-1/mAP/précision/rappel restent `PENDING` ; descripteurs, linkage, visites et outil d'évaluation sont livrés (§1.15, D-22) | Auteur |
 | 10 | **Étiquettes d'engagement M3 pour MS6** | AUC et Brier restent `PENDING` ; `observations.parquet`, les 17 invariants, l'accord et l'outil de calibration sont livrés (§1.16, D-23) | Auteur |
+| 11 | **Vidéo de 1 h, rendu navigateur et signature MS7** | La performance est prouvée sur artefacts tuilés (`synthetic_1h_scale`) et les 5 vues sont testées headless ; la vraie vidéo de 1 h, la peinture navigateur et la signature de `docs/MS7_ACCEPTANCE.md` restent `PENDING` (§1.17, D-24) | Auteur |
 
-Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmètre legacy (D-06), planning (D-08), environnement (D-09), dataset mono-vidéo (D-10), périmètre `same_clip` (D-11), Anaconda (D-12), Git (D-13), benchmark externe de détection (D-14), re-split `dataset_v2` en distribution (D-15), split par vidéo (D-16), modèle externe non adopté (D-17), protocole d'adoption (D-18), réentraînement rejeté (D-19), protocole d'évaluation tracking (D-20), sémantique spatiale MS4 (D-21), Re-ID same-camera comme extension (D-22), M3 `observations.parquet` et garde `u_max` (D-23), poids `best.pt` et zones duales (constatés le 2026-11-05).
+Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmètre legacy (D-06), planning (D-08), environnement (D-09), dataset mono-vidéo (D-10), périmètre `same_clip` (D-11), Anaconda (D-12), Git (D-13), benchmark externe de détection (D-14), re-split `dataset_v2` en distribution (D-15), split par vidéo (D-16), modèle externe non adopté (D-17), protocole d'adoption (D-18), réentraînement rejeté (D-19), protocole d'évaluation tracking (D-20), sémantique spatiale MS4 (D-21), Re-ID same-camera comme extension (D-22), M3 `observations.parquet` et garde `u_max` (D-23), dashboard en deux couches et portée synthétique MS7 (D-24), poids `best.pt` et zones duales (constatés le 2026-11-05).
 
 ---
 
@@ -1418,6 +1476,8 @@ Décisions closes : M3 et formules (D-07), stratégie Strangler (D-05), périmè
 | Dérive de périmètre (LRP, RTSP/webcam) | Moyenne | Moyen | Retrait du produit, conservation dans `legacy/` ; scope §6 opposable. |
 | Re-ID cross-camera impossible | Certaine | Moyen | Périmètre same-camera explicite ; `PENDING` tracé. |
 | M3 mal spécifié | **Faible** | Moyen | Spec et formules figées (D-07), implémentées et testées (D-23) : 17 invariants, `u_max`, accord mesuré. Risque résiduel : calibration AUC/Brier `PENDING` sans étiquettes. |
+| Dashboard perçu comme temps réel ou comme mesure d'intention | Moyenne | Moyen | Lecture seule, avertissements `same_clip` et « engagement observé ≠ intention d'achat » ; aucun recalcul, aucune inférence. Performance prouvée sur artefacts synthétiques d'échelle 1 h ; vraie vidéo 1 h et rendu navigateur restent `PENDING` et affichés comme tels (D-24). |
+| PII exposée par le dashboard | Faible | Élevé | Aucune vidéo, aucun crop, aucun visage ni descripteur biométrique ; garde de colonnes interdites et tests dédiés (§1.17). |
 | Dérive de versions | Moyenne | Moyen | `conda list --explicit` + `pip freeze`, manifeste, poids hashés. |
 | Licence AGPL | Moyenne | Élevé | Décision juridique avant industrialisation ; prototype recherche assumé. |
 | Confidentialité CCTV | Moyenne | Élevé | Pas de visage/démographie ; pseudonymisation ; pas de crops persistés ; DPIA. |
