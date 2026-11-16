@@ -916,6 +916,40 @@ Le déterminisme est donc **indépendant des poids** : la Re-ID n'utilise plus d
 
 **Décision (D-28) :** registre des revendications adopté ; aucune mention de « généralisation » ou de « justesse d'identité » n'est ajoutée sans la mesure correspondante. `models/best.pt` reste le modèle de production ; le modèle externe n'est pas adopté.
 
+### 1.22 Port ciblé depuis le zip externe (2026-11-16)
+
+**Objet.** L'archive `cctv_heatmap_corrige(5).zip` a été auditée comme source
+d'idées, pas comme base de code. Elle n'est pas adoptée et le legacy reste figé
+comme baseline.
+
+**Constats d'audit.** Tests exécutés dans un environnement UTF-8 :
+**22/22** passent ; sans `PYTHONIOENCODING=utf-8`, **12/22** échouent en cp1252
+car `main.py` imprime des caractères Unicode (`═`). Un run de 300 frames ne
+démarre qu'après ajout de `fuse_score` à `tracker_config.yaml`. Sur ce run :
+25 pistes, dont **8 identifiants ≥ 10 000** créés par `UniqueIdGuard`, et
+**259 corrections d'identifiant** ; `zone_counts()` reste périmé après cinq
+frames d'absence ; `distance_m` est produite sans calibration en divisant par
+100 px/m par défaut. Ces défauts interdisent d'utiliser l'archive telle quelle.
+
+**Trois idées retenues, portées dans `src/shopsight/` avec tests :**
+
+| Apport | Implémentation | Invariant testé |
+|---|---|---|
+| Hystérésis temporelle de zone | `spatial/zones.py` : machine à états `_ZoneState` ; `zone_enter_frames = 3`, `zone_exit_frames = 3` dans `PipelineConfig` | une oscillation d'une frame ne crée ni entrée ni sortie ; une entrée non confirmée reste hors zone ; `Σ dwell` d'un track ≤ sa durée |
+| Revisite seuillée | `spatial/indicators.py` : `Segment.revisit`, `_mark_revisits`, `zone_min_revisit_absence_s = 3.0` | un retour sous le seuil n'est pas une revisite ; `zone_metrics.revisits` somme les segments marqués |
+| Couverture caméra | `coverage.py` : polygone JSON validé (format liste ou `{"polygon": ...}`) ; `heatmap.py` rejette les points hors couverture et grise les angles morts ; `--coverage` | points rejetés comptés, `heatmap.npz` porte le masque et les compteurs, `manifest.coverage` est auditable |
+| Distance optionnelle | `spatial/distance.py` : `distance_px` toujours produit ; `distance_m` **seulement** si `--ppm` ; pas inférieur à `2 px` ignoré, saut supérieur à `2,0` hauteurs de boîte ignoré, trou non comblé ; `track_metrics.parquet` | sans calibration, la colonne `distance_m` n'existe pas ; avec `--ppm`, `distance_m = distance_px / ppm` |
+
+**Décision (D-29) :** l'archive externe n'est **pas adoptée**. Seules les trois
+idées ci-dessus entrent dans le produit, sous leurs propres invariants et avec
+des tests ; le legacy n'est pas modifié. Le nombre de tests passe de **280 à
+326** (0 échec, Ruff 0 erreur). Aucune nouvelle revendication : la couverture
+est un masque manuel, `--ppm` reste une approximation de perspective unique, et
+la justesse d'identité ou la généralisation du pipeline demeurent non mesurées
+(§1.21). `manifest.json` expose `coverage`, `calibration` et
+`zone_hysteresis` ; `calibration.metric_distance_available = false` interdit
+d'interpréter une colonne `distance_m` non calibrée.
+
 ---
 
 ## 2. [SYSTEM_FLOW]
@@ -1030,10 +1064,12 @@ PFE_STRARTUP_RETAIL2027/
 │  ├─ logging_setup.py            # JSONL asynchrone (QueueHandler + QueueListener)
 │  ├─ artifacts.py                # JSON/Parquet/CSV, hashes, versions
 │  ├─ spatial/
-│  │  ├─ __init__.py               # contrat public : Observation, segments, flux
-│  │  ├─ zones.py                  # affectation point -> zone, hysteresis
-│  │  └─ indicators.py             # segments, dwell, flux, evenements, evidences
-│  ├─ heatmap.py                  # accumulateur de points de pied + rendu
+│  │  ├─ __init__.py               # contrat public : Observation, segments, flux, distance
+│  │  ├─ zones.py                  # affectation point -> zone, hysteresis geo + temporelle
+│  │  ├─ indicators.py             # segments, revisites, dwell, flux, evenements, evidences
+│  │  └─ distance.py               # chemin par track : pixels, metres si --ppm
+│  ├─ coverage.py                 # polygone de couverture camera, validation, masque
+│  ├─ heatmap.py                  # accumulateur de points de pied + rendu + couverture
 │  ├─ fusion/
 │  │  ├─ __init__.py               # contrat public : masses, decisions, accord
 │  │  └─ m3.py                     # score pondere + Dempster-Shafer + u_max
@@ -1058,6 +1094,8 @@ PFE_STRARTUP_RETAIL2027/
    ├─ test_video.py
    ├─ test_spatial.py
    ├─ test_audit_spatial.py        # invariants et controle manuel MS4
+   ├─ test_coverage.py             # polygone de couverture, validation, masque
+   ├─ test_distance.py             # pixels toujours, metres seulement si calibre
    ├─ test_heatmap.py
    ├─ test_fusion.py
    ├─ test_m3_metrics.py          # invariants M3, accord, calibration PENDING
@@ -1575,6 +1613,7 @@ Critères de sortie :
 | D-26 | **Re-ID legacy déterministe (2026-11-15, autorisé par l'auteur)** : `core/reid.py` remplace `lost_time` (horloge murale) par `lost_frame` et expire une piste perdue à `max_age_frames = max(1, round(max_lost_age_seconds × fps))` ; `update_active(active_raw_ids, frame_idx=None)` accepte l'index de frame ou incrémente un compteur interne ; `main.py` transmet `frame_idx` ; l'import `time` inutilisé de `tracklet_linking.py` est retiré. | Supprime la dépendance à `time.time()` : deux runs identiques produisent des artefacts **byte-identiques** (`metrics_summary.csv`, `heatmap_final.png`, `output_tracked.mp4`). La fenêtre de 3,0 s vaut 39 frames à 13,093 fps, d'où 15 pistes au lieu de 18. Le déterminisme est prouvé ; la **justesse d'identité** reste non prouvée (pas de GT MOT, fusion possible de personnes). Détail : §1.19. |
 | D-27 | **Diagnostic `best.pt` sur V01, contaminé et non référence (2026-11-15)** : deux runs legacy avec `models/best.pt` sur `HD_CCTV.mp4` produisent des artefacts byte-identiques (déterminisme indépendant des poids). | `HD_CCTV.mp4` est V01, dont le début a servi à entraîner `best.pt` : les métriques sont en distribution et optimistes (22 pistes, 7 `high`, score moyen 0,4336 contre 15 / 3 / 0,394 avec le COCO). Aucune généralisation n'est revendiquée ; la référence legacy reste `yolo11n.pt`. Détail : §1.20. |
 | D-28 | **Registre des revendications (2026-11-15)** : §1.21 fixe ce qui est revendiqué, mesuré sans revendication, ou non revendiquable. La détection cross-vidéo V03 est revendiquée (0,911 / 0,594) ; la généralisation du pipeline complet et la justesse d'identité restent `PENDING` faute de vidéo non vue annotée et de GT MOT. | Aucune mention de « généralisation » ou de « justesse d'identité » ne peut être ajoutée sans la mesure correspondante. `models/best.pt` reste le modèle de production ; `yolo11n_person_conf050.pt` reste non adopté (identique à `T44`, 0,852 / 0,372 sur V03 sans recouvrement contre 0,911 / 0,594). |
+| D-29 | **Zip externe rejeté, trois idées portées dans le produit (2026-11-16)** : `cctv_heatmap_corrige(5).zip` n'est pas adopté (cp1252, `fuse_score` absent, `UniqueIdGuard` qui réécrit des identifiants valides, compteur de zone périmé, `distance_m` non calibrée par défaut). Sont portés dans `src/shopsight/` : hystérésis temporelle de zone (`zone_enter_frames`/`zone_exit_frames`), revisite seuillée (`zone_min_revisit_absence_s`), couverture caméra (`--coverage`, masque et compteurs dans `heatmap.npz` et le manifeste), distance optionnelle (`--ppm`, `track_metrics.parquet`, `distance_m` seulement si calibrée). | Le legacy reste figé ; les apports sont testés (280 → **325 tests**, 0 échec, Ruff 0 erreur). Aucune revendication nouvelle : le masque de couverture est manuel, `--ppm` ne corrige pas la perspective, et la justesse d'identité ou la généralisation du pipeline restent `PENDING` (§1.21). Détail : §1.22. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 

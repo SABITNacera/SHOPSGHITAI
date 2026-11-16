@@ -68,3 +68,71 @@ def test_save_and_reload_roundtrip(tmp_path) -> None:
 def test_invalid_dimensions_rejected() -> None:
     with pytest.raises(ValueError):
         HeatmapAccumulator(0, 10)
+
+
+def test_coverage_rejects_points_outside_visible_polygon() -> None:
+    accumulator = HeatmapAccumulator(40, 30)
+    accumulator.set_coverage_polygon([(0, 0), (20, 0), (20, 30), (0, 30)])
+
+    accumulator.add(5, 5)      # visible
+    accumulator.add(15, 25)    # visible
+    accumulator.add(30, 5)     # angle mort
+    accumulator.add(39, 29)    # angle mort
+    accumulator.add(-5, 5)     # hors cadre
+
+    assert accumulator.n_points_attempted == 5
+    assert accumulator.n_points_rejected == 3
+    assert accumulator.n_points == 2
+    assert accumulator.raw().sum() == pytest.approx(2.0)
+    assert 0.4 < accumulator.coverage_fraction < 0.6
+
+
+def test_coverage_renders_grey_outside_and_keeps_inside() -> None:
+    from shopsight.coverage import COVERAGE_GREY
+
+    accumulator = HeatmapAccumulator(20, 10)
+    accumulator.set_coverage_polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+    image = accumulator.render()
+
+    assert tuple(image[5, 15]) == (COVERAGE_GREY, COVERAGE_GREY, COVERAGE_GREY)
+    assert tuple(image[5, 5]) == (0, 0, 0)
+    assert accumulator.coverage_mask() is not None
+    assert accumulator.coverage_mask().sum() > 0
+
+
+def test_coverage_is_persisted_in_npz(tmp_path) -> None:
+    from shopsight.heatmap import load_heatmap_audit
+
+    accumulator = HeatmapAccumulator(16, 12)
+    accumulator.set_coverage_polygon([(0, 0), (8, 0), (8, 12), (0, 12)])
+    accumulator.add(2, 2)
+    accumulator.add(14, 2)
+    paths = accumulator.save(tmp_path, prefix="covered")
+
+    audit = load_heatmap_audit(paths["raw"])
+    assert audit["n_points"] == 1
+    assert audit["n_points_attempted"] == 2
+    assert audit["n_points_rejected"] == 1
+    assert audit["coverage_enabled"] is True
+    assert audit["coverage"].shape == (12, 16)
+    assert audit["coverage"][2, 2]
+    assert not audit["coverage"][2, 14]
+
+
+def test_legacy_npz_without_audit_fields_still_loads(tmp_path) -> None:
+    from shopsight.heatmap import load_heatmap_audit
+
+    path = tmp_path / "legacy.npz"
+    np.savez_compressed(path, raw=np.zeros((4, 4), dtype=np.float32), n_points=np.int64(0))
+
+    audit = load_heatmap_audit(path)
+    assert audit["n_points"] == 0
+    assert audit["n_points_rejected"] == 0
+    assert audit["coverage_enabled"] is False
+    assert audit["coverage"] is None
+
+
+def test_coverage_rejects_degenerate_polygon() -> None:
+    accumulator = HeatmapAccumulator(10, 10)
+    with pytest.raises(ValueError):
+        accumulator.set_coverage_polygon([(0, 0), (5, 5)])

@@ -133,8 +133,27 @@ class PipelineConfig(BaseModel):
     fusion: FusionConfig = Field(default_factory=FusionConfig)
     reid: ReidConfig = Field(default_factory=ReidConfig)
     zone_hysteresis_px: float = Field(default=6.0, ge=0.0)
+    #: Hysteresis temporelle : une zone n'est confirmee qu'apres ce nombre
+    #: d'observations consecutives. Un point qui oscille au bord du polygone ne
+    #: cree donc ni entree ni visite.
+    zone_enter_frames: int = Field(default=3, ge=1)
+    #: Une sortie de zone n'est confirmee qu'apres ce nombre d'observations
+    #: consecutives hors zone. Un trou court conserve la zone precedente.
+    zone_exit_frames: int = Field(default=3, ge=1)
+    #: Un retour dans la meme zone n'est compte comme revisite qu'apres cette
+    #: duree d'absence. En dessous, c'est une oscillation, pas une nouvelle
+    #: visite.
+    zone_min_revisit_absence_s: float = Field(default=3.0, ge=0.0)
     sample_stride: int = Field(default=1, ge=1)
     max_frames: int | None = Field(default=None, ge=1)
     max_gap_frames: int = Field(default=2, ge=0)
+    #: Calibration metrique optionnelle. ``None`` signifie non calibre : le
+    #: produit ne produit alors que des distances en pixels, jamais des metres.
+    pixels_per_meter: float | None = Field(default=None, gt=0.0)
+    #: Bruit de detection ignore dans le chemin parcouru (en pixels).
+    distance_min_step_px: float = Field(default=2.0, ge=0.0)
+    #: Saut maximal accepte, exprime en hauteurs de boite. Un saut plus grand
+    #: est traite comme un recollage d'identifiant, pas comme un deplacement.
+    distance_max_step_bbox_heights: float = Field(default=2.0, gt=0.0)
     save_overlay: bool = True
     log_level: LogLevel = "INFO"

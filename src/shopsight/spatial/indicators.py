@@ -8,7 +8,7 @@ convertie en metres : le produit ne dispose pas de calibration metrique.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 import numpy as np
 
@@ -35,6 +35,7 @@ class Segment:
     n_frames: int
     dwell_s: float
     mean_dist_norm: float
+    revisit: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -46,10 +47,21 @@ def build_segments(
     layer: Layer,
     fps_effective: float,
     max_gap_frames: int = 0,
+    min_revisit_absence_s: float = 0.0,
 ) -> list[Segment]:
-    """Decoupe les observations en segments de visite continus par (track, zone)."""
+    """Decoupe les observations en segments de visite continus par (track, zone).
+
+    Un segment est marque ``revisit`` quand le meme track etait deja present
+    dans cette zone et que l'absence entre les deux visites atteint
+    ``min_revisit_absence_s``. Une oscillation courte n'est donc pas une
+    revisite.
+    """
     if fps_effective <= 0:
         raise ValueError(f"fps_effective invalide : {fps_effective}")
+    if max_gap_frames < 0:
+        raise ValueError(f"max_gap_frames invalide : {max_gap_frames}")
+    if min_revisit_absence_s < 0.0:
+        raise ValueError(f"min_revisit_absence_s invalide : {min_revisit_absence_s}")
 
     per_track: dict[int, list[Observation]] = defaultdict(list)
     for obs in observations:
@@ -77,7 +89,31 @@ def build_segments(
             segments.append(segment)
 
     segments.sort(key=lambda seg: (seg.track_id, seg.start_frame))
+    _mark_revisits(segments, fps_effective, min_revisit_absence_s)
     return segments
+
+
+def _mark_revisits(
+    segments: list[Segment],
+    fps_effective: float,
+    min_revisit_absence_s: float,
+) -> None:
+    """Marque les retours dans une zone apres une absence suffisante.
+
+    Les segments sont deja tries par ``(track_id, start_frame)``. L'absence
+    entre deux visites est mesuree en temps video, en retirant la frame de fin
+    de la visite precedente : deux visites consecutives sans frame intermediaire
+    ont une absence nulle.
+    """
+    last_end_ts: dict[tuple[int, int], float] = {}
+    for index, segment in enumerate(segments):
+        key = (segment.track_id, segment.zone_id)
+        previous_end = last_end_ts.get(key)
+        if previous_end is not None:
+            absence_s = segment.start_ts - previous_end - 1.0 / fps_effective
+            if absence_s >= min_revisit_absence_s:
+                segments[index] = replace(segment, revisit=True)
+        last_end_ts[key] = segment.end_ts
 
 
 def _make_segment(
@@ -136,10 +172,7 @@ def zone_metrics(
     for zone in sorted(zone_set.by_layer(layer), key=lambda z: z.zone_id):
         zone_segments = seg_by_zone.get(zone.zone_id, [])
         dwells = np.array([s.dwell_s for s in zone_segments], dtype=float)
-        visits_per_track: dict[int, int] = defaultdict(int)
-        for segment in zone_segments:
-            visits_per_track[segment.track_id] += 1
-        revisits = sum(max(0, count - 1) for count in visits_per_track.values())
+        revisits = sum(1 for segment in zone_segments if segment.revisit)
         rows.append(
             {
                 "layer": layer,
@@ -331,7 +364,7 @@ def segment_evidence(
         zone = zone_set.get(layer, zone_id)
         dwell = float(sum(item.dwell_s for item in items))
         visits = len(items)
-        revisits = max(0, visits - 1)
+        revisits = sum(1 for item in items if item.revisit)
         mean_dist = float(np.mean([item.mean_dist_norm for item in items]))
         rows.append(
             {

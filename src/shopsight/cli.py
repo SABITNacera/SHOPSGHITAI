@@ -32,6 +32,35 @@ def _build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--device", default="cpu", help="cpu ou cuda")
     run_parser.add_argument("--no-overlay", action="store_true", help="ne pas ecrire la video annotee")
     run_parser.add_argument(
+        "--coverage",
+        default=None,
+        help="polygone JSON des pixels visibles (les points hors couverture sont ignores)",
+    )
+    run_parser.add_argument(
+        "--ppm",
+        type=float,
+        default=None,
+        help="calibration pixels par metre (optionnelle : sans elle, distances en pixels)",
+    )
+    run_parser.add_argument(
+        "--zone-enter-frames",
+        type=int,
+        default=None,
+        help="observations consecutives avant de confirmer une entree en zone (defaut: 3)",
+    )
+    run_parser.add_argument(
+        "--zone-exit-frames",
+        type=int,
+        default=None,
+        help="observations consecutives hors zone avant de confirmer une sortie (defaut: 3)",
+    )
+    run_parser.add_argument(
+        "--zone-min-absence-s",
+        type=float,
+        default=None,
+        help="absence minimale, en secondes video, pour compter une revisite (defaut: 3.0)",
+    )
+    run_parser.add_argument(
         "--log-level",
         default="INFO",
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
@@ -54,6 +83,16 @@ def _build_parser() -> argparse.ArgumentParser:
 def _cmd_run(args: argparse.Namespace) -> int:
     from shopsight.pipeline import run, summarize_manifest
 
+    overrides: dict[str, object] = {}
+    if args.ppm is not None:
+        overrides["pixels_per_meter"] = args.ppm
+    if args.zone_enter_frames is not None:
+        overrides["zone_enter_frames"] = args.zone_enter_frames
+    if args.zone_exit_frames is not None:
+        overrides["zone_exit_frames"] = args.zone_exit_frames
+    if args.zone_min_absence_s is not None:
+        overrides["zone_min_revisit_absence_s"] = args.zone_min_absence_s
+
     config = PipelineConfig(
         detector=DetectorConfig(
             model_path=args.model or DetectorConfig().model_path,
@@ -65,6 +104,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         max_frames=args.max_frames,
         save_overlay=not args.no_overlay,
         log_level=args.log_level,
+        **overrides,
     )
 
     manifest = run(
@@ -73,6 +113,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         out_root=args.out,
         config=config,
         model_path=args.model,
+        coverage_path=args.coverage,
     )
     print(summarize_manifest(manifest))
     print(f"artefacts : {Path(args.out) / manifest['run_id']}")

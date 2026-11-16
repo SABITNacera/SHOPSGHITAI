@@ -152,6 +152,23 @@ def test_manifest_is_complete(run_artifacts) -> None:
     assert 0.0 <= m3["indeterminacy_rate"] <= 1.0
 
 
+def test_coverage_and_hysteresis_are_audited(run_artifacts) -> None:
+    manifest, _ = run_artifacts
+    coverage = manifest["coverage"]
+    assert coverage["enabled"] is False
+    assert coverage["path"] is None
+    assert coverage["sha256"] is None
+    assert coverage["n_points_retained"] == coverage["n_points_attempted"]
+    assert coverage["n_points_rejected"] == 0
+    assert coverage["covered_fraction"] == pytest.approx(1.0)
+
+    hysteresis = manifest["zone_hysteresis"]
+    assert hysteresis["enter_frames"] == 3
+    assert hysteresis["exit_frames"] == 3
+    assert hysteresis["min_revisit_absence_s"] == pytest.approx(3.0)
+    assert hysteresis["counted_on"] == "processed_observations"
+
+
 def test_all_declared_artifacts_exist(run_artifacts) -> None:
     manifest, run_dir = run_artifacts
     for key, name in manifest["artifacts"].items():
@@ -413,3 +430,105 @@ def test_max_frames_limits_processing(tmp_path, monkeypatch) -> None:
     )
     assert manifest["processing"]["n_frames_processed"] == 5
     assert manifest["processing"]["duration_processed_s"] == pytest.approx(0.5)
+
+
+class MovingDetector:
+    """Un seul track qui avance de 2 px par frame (pas mesurable)."""
+
+    def __init__(self, config: DetectorConfig, logger=None) -> None:
+        self.config = config
+        self.model_path = "fake"
+
+    def load(self) -> None:
+        return None
+
+    def track(self, frame: np.ndarray, frame_idx: int, ts: float) -> list[Detection]:
+        shift = frame_idx * 4
+        return [Detection(frame_idx, ts, 1, (10.0, 20.0, 30.0 + shift, 90.0), 0.9)]
+
+
+def _write_coverage(path: Path) -> Path:
+    path.write_text(json.dumps([[0, 0], [39, 0], [39, 100], [0, 100]]), encoding="utf-8")
+    return path
+
+
+def _run_moving(tmp_path, monkeypatch, **config_kwargs) -> tuple[dict, Path]:
+    monkeypatch.setattr(pipeline, "PersonDetector", MovingDetector)
+    video = _write_video(tmp_path / "clip.mp4")
+    zones = _write_zones(tmp_path / "zones.json")
+    config_kwargs.setdefault("save_overlay", False)
+    config_kwargs.setdefault("log_level", "WARNING")
+    config_kwargs.setdefault("reid", ReidConfig(min_width_px=8))
+    manifest = pipeline.run(
+        video_path=video,
+        zones_path=zones,
+        out_root=tmp_path / "runs",
+        config=PipelineConfig(**config_kwargs),
+        run_id="moving",
+    )
+    return manifest, tmp_path / "runs" / "moving"
+
+
+def test_track_metrics_stay_uncalibrated_by_default(run_artifacts) -> None:
+    import pandas as pd
+
+    manifest, run_dir = run_artifacts
+    metrics = pd.read_parquet(run_dir / "track_metrics.parquet")
+
+    assert "distance_m" not in metrics.columns
+    assert not metrics["calibrated"].any()
+    assert metrics["pixels_per_meter"].isna().all()
+    assert manifest["calibration"]["calibrated"] is False
+    assert manifest["calibration"]["metric_distance_available"] is False
+    assert manifest["calibration"]["distance_unit"] == "pixels"
+
+
+def test_pipeline_applies_coverage_to_heatmap(tmp_path, monkeypatch) -> None:
+    from shopsight.heatmap import load_heatmap_audit
+
+    coverage = _write_coverage(tmp_path / "coverage.json")
+    monkeypatch.setattr(pipeline, "PersonDetector", MovingDetector)
+    video = _write_video(tmp_path / "clip.mp4")
+    zones = _write_zones(tmp_path / "zones.json")
+    manifest = pipeline.run(
+        video_path=video,
+        zones_path=zones,
+        out_root=tmp_path / "runs",
+        config=PipelineConfig(save_overlay=False, log_level="WARNING"),
+        coverage_path=coverage,
+        run_id="covered",
+    )
+    run_dir = tmp_path / "runs" / "covered"
+    audit = load_heatmap_audit(run_dir / "heatmap.npz")
+
+    # Un seul point par frame, x = 20 + 2 * frame : 10 frames sous x<=38.
+    assert manifest["coverage"]["enabled"] is True
+    assert manifest["coverage"]["n_points_attempted"] == FRAMES
+    assert manifest["coverage"]["n_points_retained"] == 10
+    assert manifest["coverage"]["n_points_rejected"] == FRAMES - 10
+    assert len(manifest["coverage"]["sha256"]) == 64
+    assert manifest["coverage"]["mask_artifact"] == "heatmap.npz:coverage"
+
+    assert audit["n_points"] == 10
+    assert audit["n_points_rejected"] == FRAMES - 10
+    assert audit["coverage_enabled"] is True
+
+
+def test_pipeline_reports_metres_only_with_ppm(tmp_path, monkeypatch) -> None:
+    import pandas as pd
+
+    manifest, run_dir = _run_moving(tmp_path, monkeypatch, pixels_per_meter=10.0)
+    metrics = pd.read_parquet(run_dir / "track_metrics.parquet")
+
+    assert "distance_m" in metrics.columns
+    assert metrics["calibrated"].all()
+    assert metrics["pixels_per_meter"].eq(10.0).all()
+    assert metrics["distance_px"].iloc[0] == pytest.approx(46.0)
+    assert metrics["distance_m"].iloc[0] == pytest.approx(4.6)
+
+    calibration = manifest["calibration"]
+    assert calibration["calibrated"] is True
+    assert calibration["metric_distance_available"] is True
+    assert calibration["distance_unit"] == "meters"
+    assert calibration["pixels_per_meter"] == pytest.approx(10.0)
+    assert "perspective" in calibration["warning"]

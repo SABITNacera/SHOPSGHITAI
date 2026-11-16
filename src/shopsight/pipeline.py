@@ -31,6 +31,7 @@ from shopsight.artifacts import (
     write_table,
 )
 from shopsight.config import PipelineConfig
+from shopsight.coverage import load_coverage
 from shopsight.fusion import agreement, fuse, short_decision, weighted_decision
 from shopsight.heatmap import HeatmapAccumulator
 from shopsight.logging_setup import LogHandle, configure_logging
@@ -48,11 +49,13 @@ from shopsight.perception import (
     tracker_fingerprint,
 )
 from shopsight.spatial import (
+    TrackPoint,
     assign_zones,
     build_segments,
     flow_matrix,
     segment_evidence,
     total_tracks,
+    track_distances,
     zone_events,
     zone_metrics,
     zone_transitions,
@@ -66,7 +69,8 @@ LIMITATIONS = [
     "Re-ID cross-camera hors perimetre v1.",
     "Une seule video source ; les resultats ne sont pas generalisables a un autre magasin.",
     "Evaluation en distribution (meme clip) : voir evaluation_scope.",
-    "Aucune calibration metrique : toutes les distances sont en pixels.",
+    "Calibration metrique optionnelle (--ppm) : une valeur unique ne corrige pas "
+    "la perspective ; sans calibration, toutes les distances restent en pixels.",
     "Aucune annotation MOT : pas de MOTA/IDF1/HOTA.",
     "Aucune etiquette d'engagement annotee : AUC et Brier M3 restent PENDING.",
     "Aucune analyse demographique ni reconnaissance faciale.",
@@ -76,9 +80,13 @@ TRACK_COLUMNS = [
     "frame_idx", "ts", "track_id", "x", "y", "x1", "y1", "x2", "y2", "conf",
     "functional_zone_id", "commercial_zone_id",
 ]
+TRACK_DISTANCE_COLUMNS = [
+    "track_id", "n_points", "distance_px", "calibrated", "pixels_per_meter",
+    "n_steps", "n_noise_ignored", "n_jumps_ignored", "n_gaps_skipped",
+]
 SEGMENT_COLUMNS = [
     "layer", "zone_id", "track_id", "start_frame", "end_frame",
-    "start_ts", "end_ts", "n_frames", "dwell_s", "mean_dist_norm",
+    "start_ts", "end_ts", "n_frames", "dwell_s", "mean_dist_norm", "revisit",
 ]
 TRANSITION_COLUMNS = ["layer", "from_zone", "to_zone", "count"]
 FLOW_COLUMNS = [
@@ -181,6 +189,7 @@ def run(
     config: PipelineConfig | None = None,
     run_id: str | None = None,
     model_path: str | None = None,
+    coverage_path: str | Path | None = None,
     logger: logging.Logger | None = None,
 ) -> dict[str, Any]:
     """Execute le pipeline complet et retourne le manifeste ecrit."""
@@ -228,6 +237,22 @@ def run(
             },
         )
 
+        coverage = (
+            load_coverage(coverage_path, video.width, video.height)
+            if coverage_path is not None
+            else None
+        )
+        if coverage is not None:
+            log.info(
+                "couverture chargee",
+                extra={
+                    "event": "coverage_loaded",
+                    "path": coverage.path,
+                    "sha256": coverage.sha256,
+                    "n_points": len(coverage.points),
+                },
+            )
+
         detector = PersonDetector(cfg.detector, logger=log)
         fps_effective = video.fps / cfg.sample_stride
         tracker_path = resolve_tracker_path(cfg.detector.tracker)
@@ -246,6 +271,8 @@ def run(
         stage_inputs_s = time.perf_counter() - stage_start
 
         heatmap = HeatmapAccumulator(video.width, video.height)
+        if coverage is not None:
+            heatmap.set_coverage_polygon(list(coverage.points))
 
         zone_canvas: np.ndarray | None = None
         zone_mask: np.ndarray | None = None
@@ -253,6 +280,7 @@ def run(
         overlay_disabled = False
 
         detection_rows: list[dict[str, Any]] = []
+        track_points: list[TrackPoint] = []
         frames_payload: list[tuple[int, float, list[tuple[int, float, float]]]] = []
         descriptor_accumulator = (
             TrackDescriptorAccumulator(cfg.reid.backend) if cfg.reid.enabled else None
@@ -289,6 +317,15 @@ def run(
                 points.append((det.track_id, x, y))
                 heatmap.add(x, y)
                 x1, y1, x2, y2 = det.bbox
+                track_points.append(
+                    TrackPoint(
+                        frame_idx=frame_idx,
+                        track_id=det.track_id,
+                        x=x,
+                        y=y,
+                        bbox_height=max(y2 - y1, 1.0),
+                    )
+                )
                 detection_rows.append(
                     {
                         "frame_idx": frame_idx,
@@ -345,7 +382,13 @@ def run(
         log.info("detection terminee", extra={"event": "detection_done", "frames": n_processed})
 
         stage_start = time.perf_counter()
-        observations = assign_zones(frames_payload, zone_set, hysteresis_px=cfg.zone_hysteresis_px)
+        observations = assign_zones(
+            frames_payload,
+            zone_set,
+            hysteresis_px=cfg.zone_hysteresis_px,
+            enter_frames=cfg.zone_enter_frames,
+            exit_frames=cfg.zone_exit_frames,
+        )
 
         tracks_df = _frame_or_empty(detection_rows, TRACK_COLUMNS[:10])
         zone_df = _frame_or_empty(
@@ -370,12 +413,30 @@ def run(
                 layer,
                 fps_effective=fps_effective,
                 max_gap_frames=cfg.max_gap_frames,
+                min_revisit_absence_s=cfg.zone_min_revisit_absence_s,
             )
             for layer in LAYERS
         }
         segments_df = _frame_or_empty(
             [segment.to_dict() for layer in LAYERS for segment in segments_by_layer[layer]],
             SEGMENT_COLUMNS,
+        )
+
+        # Un pas n'est additionne qu'entre deux observations consecutives : un
+        # trou de tracking n'est jamais comble par une ligne droite inventee.
+        distances = track_distances(
+            track_points,
+            min_step_px=cfg.distance_min_step_px,
+            max_step_bbox_heights=cfg.distance_max_step_bbox_heights,
+            max_frame_gap=cfg.sample_stride,
+            pixels_per_meter=cfg.pixels_per_meter,
+        )
+        distance_columns = list(TRACK_DISTANCE_COLUMNS)
+        if cfg.pixels_per_meter is not None:
+            distance_columns.append("distance_m")
+        track_metrics_df = _frame_or_empty(
+            [distance.to_dict() for distance in distances],
+            distance_columns,
         )
 
         stage_reid_start = time.perf_counter()
@@ -564,6 +625,7 @@ def run(
 
         write_table(tracks_df, run_dir / "tracks.parquet")
         write_table(segments_df, run_dir / "segments.parquet")
+        write_table(track_metrics_df, run_dir / "track_metrics.parquet")
         write_table(zone_metrics_df, run_dir / "zone_metrics.parquet")
         write_table(zone_metrics_df, run_dir / "zone_metrics.csv")
         write_table(transitions_df, run_dir / "transitions.csv")
@@ -604,7 +666,39 @@ def run(
                 "n_zones": len(zone_set.zones),
                 "layers": list(LAYERS),
             },
+            "zone_hysteresis": {
+                "geometric_px": cfg.zone_hysteresis_px,
+                "enter_frames": cfg.zone_enter_frames,
+                "exit_frames": cfg.zone_exit_frames,
+                "min_revisit_absence_s": cfg.zone_min_revisit_absence_s,
+                "counted_on": "processed_observations",
+            },
+            "coverage": {
+                "enabled": coverage is not None,
+                "path": coverage.path if coverage is not None else None,
+                "sha256": coverage.sha256 if coverage is not None else None,
+                "n_polygon_points": len(coverage.points) if coverage is not None else 0,
+                "covered_fraction": round(heatmap.coverage_fraction, 6),
+                "n_points_attempted": heatmap.n_points_attempted,
+                "n_points_retained": heatmap.n_points,
+                "n_points_rejected": heatmap.n_points_rejected,
+                "mask_artifact": "heatmap.npz:coverage",
+            },
             "model": {"path": detector.model_path},
+            "calibration": {
+                "pixels_per_meter": cfg.pixels_per_meter,
+                "calibrated": cfg.pixels_per_meter is not None,
+                "distance_unit": "meters" if cfg.pixels_per_meter is not None else "pixels",
+                "metric_distance_available": cfg.pixels_per_meter is not None,
+                "distance_min_step_px": cfg.distance_min_step_px,
+                "distance_max_step_bbox_heights": cfg.distance_max_step_bbox_heights,
+                "warning": (
+                    "une valeur unique de pixels_per_meter ne corrige pas la "
+                    "perspective : distance_m reste une approximation"
+                    if cfg.pixels_per_meter is not None
+                    else "non calibre : aucune distance en metres n'est produite"
+                ),
+            },
             "tracking": tracker_block,
             "reid": {
                 "enabled": cfg.reid.enabled,
@@ -679,6 +773,9 @@ def run(
                 "n_tracks": total_tracks(observations),
                 "n_observations": len(observations),
                 "n_segments": {layer: len(segments_by_layer[layer]) for layer in LAYERS},
+                "n_track_metrics": len(distances),
+                "total_distance_px": round(sum(d.distance_px for d in distances), 3),
+                "n_distance_jumps_ignored": sum(d.n_jumps_ignored for d in distances),
                 "n_tracklets": n_tracklets,
                 "n_links": len(links),
                 "n_visits": len(visits),
@@ -696,6 +793,7 @@ def run(
             "artifacts": {
                 "tracks": "tracks.parquet",
                 "segments": "segments.parquet",
+                "track_metrics": "track_metrics.parquet",
                 "zone_metrics_parquet": "zone_metrics.parquet",
                 "zone_metrics_csv": "zone_metrics.csv",
                 "transitions": "transitions.csv",

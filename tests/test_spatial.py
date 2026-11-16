@@ -219,3 +219,97 @@ def test_enter_events_match_zone_visits(observations, zone_set: ZoneSet) -> None
 
     for metric in metrics:
         assert entries_by_zone.get(int(metric["zone_id"]), 0) == metric["n_visits"]
+
+
+def test_temporal_hysteresis_ignores_border_flicker(zone_set: ZoneSet) -> None:
+    frames = [
+        (0, 0.0, [(1, 20.0, 50.0)]),
+        (1, 0.1, [(1, 20.0, 50.0)]),
+        (2, 0.2, [(1, 20.0, 50.0)]),
+        (3, 0.3, [(1, 50.0, 50.0)]),  # unique frame dans le couloir : bruit
+        (4, 0.4, [(1, 20.0, 50.0)]),
+        (5, 0.5, [(1, 20.0, 50.0)]),
+    ]
+    observations = assign_zones(
+        frames, zone_set, hysteresis_px=0.0, enter_frames=3, exit_frames=3
+    )
+
+    # L'entree n'est publiee qu'apres 3 observations consecutives ; une sortie
+    # d'une seule frame ne la retire pas.
+    assert [obs.functional_zone_id for obs in observations] == [None, None, 0, 0, 0, 0]
+
+
+def test_temporal_hysteresis_rejects_short_entry(zone_set: ZoneSet) -> None:
+    frames = [
+        (0, 0.0, [(1, 50.0, 50.0)]),
+        (1, 0.1, [(1, 50.0, 50.0)]),
+        (2, 0.2, [(1, 50.0, 50.0)]),
+        (3, 0.3, [(1, 20.0, 50.0)]),  # une seule observation dans la zone
+        (4, 0.4, [(1, 50.0, 50.0)]),
+        (5, 0.5, [(1, 50.0, 50.0)]),
+    ]
+    observations = assign_zones(
+        frames, zone_set, hysteresis_px=0.0, enter_frames=3, exit_frames=3
+    )
+
+    assert all(obs.functional_zone_id is None for obs in observations)
+
+
+def test_temporal_hysteresis_rejects_invalid_parameters(zone_set: ZoneSet) -> None:
+    with pytest.raises(ValueError):
+        assign_zones([], zone_set, enter_frames=0)
+    with pytest.raises(ValueError):
+        assign_zones([], zone_set, exit_frames=0)
+    with pytest.raises(ValueError):
+        assign_zones([], zone_set, hysteresis_px=-1.0)
+
+
+def _zone_observations(frames: list[tuple[int, int | None]]) -> list[Observation]:
+    return [
+        Observation(frame, frame / 10.0, 1, 10.0, 50.0, zone, zone)
+        for frame, zone in frames
+    ]
+
+
+def test_revisit_requires_minimum_absence(zone_set: ZoneSet) -> None:
+    items = _zone_observations(
+        [(0, 0), (1, 0), (2, 0), (3, None), (4, None), (5, None), (6, None),
+         (7, 0), (8, 0)]
+    )
+
+    short = build_segments(
+        items, zone_set, "functional", 10.0, min_revisit_absence_s=0.5
+    )
+    long_enough = build_segments(
+        items, zone_set, "functional", 10.0, min_revisit_absence_s=0.2
+    )
+
+    assert [segment.revisit for segment in short] == [False, False]
+    assert [segment.revisit for segment in long_enough] == [False, True]
+
+    metrics = zone_metrics(items, long_enough, zone_set, "functional", n_frames_processed=9)
+    left = next(row for row in metrics if row["zone_id"] == 0)
+    assert left["n_visits"] == 2
+    assert left["revisits"] == 1
+
+
+def test_revisit_zero_threshold_counts_every_return(zone_set: ZoneSet) -> None:
+    items = _zone_observations([(0, 0), (1, 0), (2, None), (3, 0), (4, 0)])
+    segments = build_segments(
+        items, zone_set, "functional", 10.0, min_revisit_absence_s=0.0
+    )
+
+    assert [segment.revisit for segment in segments] == [False, True]
+
+
+def test_hysteresis_keeps_zone_dwell_within_track_duration(zone_set: ZoneSet) -> None:
+    frames = [(frame, frame / 10.0, [(1, 20.0, 50.0)]) for frame in range(6)]
+    observations = assign_zones(
+        frames, zone_set, hysteresis_px=0.0, enter_frames=3, exit_frames=3
+    )
+    segments = build_segments(observations, zone_set, "functional", 10.0)
+    total_dwell = sum(segment.dwell_s for segment in segments)
+
+    track_duration = (5 - 0 + 1) / 10.0
+    assert total_dwell == pytest.approx(4 / 10.0)  # frames 2 a 5 confirmees
+    assert total_dwell <= track_duration + 1e-9

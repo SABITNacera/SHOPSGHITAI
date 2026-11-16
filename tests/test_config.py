@@ -64,3 +64,38 @@ def test_confidence_bounds() -> None:
 def test_invalid_log_level_rejected() -> None:
     with pytest.raises(ValidationError):
         PipelineConfig(log_level="TRACE")  # type: ignore[arg-type]
+
+
+def test_spatial_hysteresis_defaults() -> None:
+    config = PipelineConfig()
+    assert config.zone_enter_frames == 3
+    assert config.zone_exit_frames == 3
+    assert config.zone_min_revisit_absence_s == pytest.approx(3.0)
+    assert config.zone_hysteresis_px == pytest.approx(6.0)
+
+
+def test_spatial_hysteresis_bounds() -> None:
+    for field in ("zone_enter_frames", "zone_exit_frames"):
+        with pytest.raises(ValidationError):
+            PipelineConfig(**{field: 0})
+    with pytest.raises(ValidationError):
+        PipelineConfig(zone_min_revisit_absence_s=-1.0)
+
+
+def test_metric_calibration_is_optional() -> None:
+    config = PipelineConfig()
+    assert config.pixels_per_meter is None
+    assert config.distance_min_step_px == pytest.approx(2.0)
+    assert config.distance_max_step_bbox_heights == pytest.approx(2.0)
+
+    calibrated = PipelineConfig(pixels_per_meter=42.0)
+    assert calibrated.pixels_per_meter == pytest.approx(42.0)
+
+    with pytest.raises(ValidationError):
+        PipelineConfig(pixels_per_meter=0.0)
+    with pytest.raises(ValidationError):
+        PipelineConfig(pixels_per_meter=-3.0)
+    with pytest.raises(ValidationError):
+        PipelineConfig(distance_min_step_px=-1.0)
+    with pytest.raises(ValidationError):
+        PipelineConfig(distance_max_step_bbox_heights=0.0)

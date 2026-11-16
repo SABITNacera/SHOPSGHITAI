@@ -34,7 +34,8 @@ ont ete autorisees apres MS7 : la coherence arithmetique des metriques (D-25,
 - evaluation `same_clip` : le modele a ete entraine sur des frames du meme clip ;
 - pas de generalisation du pipeline complet : E6 (§1.2) et le split par video (§1.4)
   ne mesurent que le detecteur ; `dataset_v2` (§1.3) est en distribution melangee ;
-- aucune calibration metrique : distances en pixels ;
+- calibration metrique **optionnelle** (`--ppm`) : sans elle, aucune distance en
+  metres n'est produite ; une valeur unique ne corrige pas la perspective ;
 - aucune annotation MOT : pas de MOTA/IDF1/HOTA ;
 - aucune analyse demographique ni reconnaissance faciale.
 
@@ -412,6 +413,30 @@ qu'apres la mesure correspondante (video non vue annotee, GT MOT, paires Re-ID).
 `models/best.pt` reste le modele de production ; le modele externe n'est pas
 adopte.
 
+### 1.14 Port cible depuis le zip externe (2026-11-16)
+
+L'archive `cctv_heatmap_corrige(5).zip` a ete **reevaluee puis rejetee** comme
+base de code : elle echoue en cp1252 (`main.py` imprime `=` Unicode), sa
+configuration ByteTrack omet `fuse_score`, son `UniqueIdGuard` reecrit des
+identifiants valides, son compteur de zone reste perime apres une absence, et
+elle divise par un `pixels_per_meter = 100` par defaut pour produire des
+`distance_m` non calibres. Le legacy reste donc fige comme baseline (D-29).
+
+Trois idees seulement ont ete portees dans `src/shopsight/`, avec tests :
+
+| Apport | Comportement produit | Refus explicite |
+|---|---|---|
+| Hysteresis temporelle de zone | `zone_enter_frames = 3`, `zone_exit_frames = 3`, comptes sur les **observations traitees** | une entree non confirmee reste hors zone ; aucune visite fantome de bord |
+| Revisite seuillee | `zone_min_revisit_absence_s = 3.0` (temps video) | une oscillation courte n'est ni visite ni revisite ; `revisits` somme les segments marques |
+| Couverture camera `--coverage` | polygone JSON ; points hors couverture rejetes, angles morts grises dans le rendu, compteurs dans `manifest.json` et `heatmap.npz` | sans polygone, la couverture vaut tout le cadre ; aucune extrapolation |
+| Distance `--ppm` | `track_metrics.parquet` avec `distance_px` toujours present | sans `--ppm`, la colonne `distance_m` **n'existe pas** ; avec `--ppm`, elle reste une approximation de perspective |
+
+Les distances ignorent les pas inferieurs a `distance_min_step_px = 2` (bruit)
+et les sauts superieurs a `2.0` hauteurs de boite (recollage d'identifiant) ;
+un trou de tracking n'est jamais comble par une ligne droite. Aucune de ces
+mesures ne devient une revendication de qualite : la justesse d'identite et la
+generalisation du pipeline restent non revendiquees (§1.13).
+
 ---
 
 ## 2. Installation (Windows, sans ecrire sur C:)
@@ -463,6 +488,23 @@ Options utiles : `--stride 2` (sous-echantillonnage), `--max-frames 100` (smoke 
 `--model <chemin>` (defaut : `models\best.pt`, repli automatique sur `models\yolo11n.pt`
 puis COCO si absent), `--no-overlay`, `--conf 0.35`, `--device cpu`.
 
+Hysteresis et calibration sont optionnelles :
+
+```powershell
+& '.\.venv\python.exe' -m shopsight run `
+    --video legacy\cctv_heatmap\HD_CCTV.mp4 `
+    --zones config\zones.json `
+    --coverage config\coverage.json `
+    --ppm 84.0 `
+    --zone-enter-frames 3 --zone-exit-frames 3 --zone-min-absence-s 3.0
+```
+
+`--coverage` attend un polygone JSON (`[[x, y], ...]` ou `{"polygon": [...]}`)
+des pixels reellement visibles. `--ppm` active `distance_m` dans
+`track_metrics.parquet` ; sans lui, seules les distances en pixels existent.
+Les valeurs par defaut de l'hysteresis sont 3 observations pour l'entree, 3 pour
+la sortie et 3,0 s d'absence minimale pour une revisite.
+
 ### 3.3 Ouvrir le dashboard
 
 ```powershell
@@ -498,7 +540,7 @@ Checklist d'acceptation manuelle : `docs/MS7_ACCEPTANCE.md` (signature `PENDING`
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
 
-Etat au 2026-11-15 : **280 tests, 0 echec**, Ruff 0 erreur.
+Etat au 2026-11-16 : **326 tests, 0 echec**, Ruff 0 erreur.
 
 ### 3.5 Datasets et evaluation de detection
 
@@ -690,6 +732,7 @@ runs/<run_id>/
   manifest.json          # source de verite : entrees, config, versions, limites
   tracks.parquet         # une ligne par (frame, track) avec zones affectees
   segments.parquet       # segments de visite par couche et par zone
+  track_metrics.parquet  # chemin par track : distance_px (+ distance_m si --ppm)
   zone_metrics.parquet   # indicateurs par zone (csv fourni aussi)
   flow_matrix.parquet    # flux zone -> zone, format long + part de l'origine
   events.parquet         # enter / exit / gap / end_of_clip par (track, zone)
@@ -720,6 +763,14 @@ consigne `u_max`, les seuils, les poids normalises, les fiabilites, les
 compteurs d'accord (`dst_*`, `weighted_*`, `agree`/`partial`/`disagree`),
 `n_high_uncertainty`, `indeterminacy_rate` et `calibration_status = "PENDING"`
 avec son motif, tant qu'aucune etiquette `observation_id,label` n'existe.
+
+Deux blocs supplémentaires rendent les apports du §1.14 auditables. `coverage`
+consigne l'activation, le chemin, le SHA-256, la fraction couverte et les
+compteurs `n_points_attempted` / `n_points_retained` / `n_points_rejected` ; le
+masque binaire est stocke dans `heatmap.npz`. `calibration` consigne
+`pixels_per_meter`, `calibrated`, `distance_unit` et les deux garde-fous de
+distance ; `metric_distance_available = false` garantit qu'aucune colonne
+`distance_m` n'est interpretee comme une mesure reelle sans calibration.
 
 Le dashboard MS7 est strictement en lecture seule : il charge ces artefacts sans
 relancer le pipeline, signale tout fichier absent ou illisible, et n'expose ni
@@ -794,7 +845,7 @@ hysteresis de 6 px pour eviter le clignotement aux frontieres.
 ```
 config/            zones.json, bytetrack.yaml
 models/            yolo11n.pt (fallback COCO), best.pt (modele fine-tune)
-src/shopsight/     package applicatif (config, zones, video, spatial, heatmap,
+src/shopsight/     package applicatif (config, zones, video, coverage, heatmap,
                    m3_metrics, pipeline, cli)
 src/shopsight/dashboard/    app.py (Streamlit, 5 vues, lecture seule), data.py
                             (MS7 : chargement, filtres, repli M3, garde PII)
@@ -804,8 +855,10 @@ src/shopsight/perception/   detector.py (YOLO11 + ByteTrack), tracker.py
                             (config epinglee, validation, SHA-256),
                             reid.py (descripteur HSV), linkage.py (tracklets,
                             portes, matching glouton, visites)
-src/shopsight/spatial/      zones.py (affectation, hysteresis), indicators.py
-                            (segments, dwell, flux, evenements, evidences)
+src/shopsight/spatial/      zones.py (affectation, hysteresis geometrique et
+                            temporelle), indicators.py (segments, revisites,
+                            dwell, flux, evenements, evidences), distance.py
+                            (chemin en pixels, metres seulement si calibre)
 tests/             tests unitaires + integration (detecteur simule)
 scripts/           evaluate.py (E1-E5), evaluate_tracking.py (MS3 : CLEAR-MOT,
                    IDF1, PENDING sans GT, repro ±1 %), audit_spatial.py (MS4 :
