@@ -90,6 +90,13 @@ ZONE_COLUMNS = [
     "revisits",
 ]
 
+#: Libelle affiche de ``n_tracks`` : un track peut apparaitre dans plusieurs
+#: zones, ces compteurs ne sont donc pas additifs.
+ZONE_N_TRACKS_LABEL = "Tracks par zone"
+
+#: Libelle du KPI de reconciliation avec le total du run.
+TRACKS_IN_ZONES_LABEL = "Tracks detected in the areas"
+
 
 @dataclass(frozen=True)
 class RunData:
@@ -218,6 +225,29 @@ def select_columns(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
     """Sous-ensemble de colonnes presentes, sans erreur si une colonne manque."""
     present = [column for column in columns if column in frame.columns]
     return frame[present].copy()
+
+
+def display_zone_metrics(frame: pd.DataFrame) -> pd.DataFrame:
+    """Colonnes de la vue Zones, avec ``n_tracks`` renomme pour l'affichage."""
+    return select_columns(frame, ZONE_COLUMNS).rename(
+        columns={"n_tracks": ZONE_N_TRACKS_LABEL}
+    )
+
+
+def tracks_in_zones(observations: pd.DataFrame) -> int | None:
+    """Tracks distincts vus dans au moins une zone, toutes couches confondues.
+
+    Lit ``observations.parquet`` (une ligne par couche, zone et track). Les
+    tracks jamais rattaches a une zone n'y figurent pas : l'ecart avec le total
+    du run est donc normal. Retourne ``None`` si l'artefact est absent, vide ou
+    sans identifiant exploitable ; aucun chiffre n'est invente.
+    """
+    if observations.empty or "track_uid" not in observations.columns:
+        return None
+    track_uids = observations["track_uid"].dropna()
+    if track_uids.empty:
+        return None
+    return int(track_uids.nunique())
 
 
 def filter_metrics(

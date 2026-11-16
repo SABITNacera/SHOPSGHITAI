@@ -22,13 +22,14 @@ import streamlit as st
 
 from shopsight.dashboard.data import (
     M3_COLUMNS,
-    ZONE_COLUMNS,
+    TRACKS_IN_ZONES_LABEL,
     RunData,
     agreement_counts,
     available_runs,
     choices,
     column_policy_violations,
     default_index,
+    display_zone_metrics,
     filter_m3,
     filter_metrics,
     heatmap_snapshot,
@@ -36,6 +37,7 @@ from shopsight.dashboard.data import (
     m3_thresholds,
     normalize_m3,
     select_columns,
+    tracks_in_zones,
     video_id,
     video_options,
     zone_names,
@@ -170,7 +172,7 @@ def tab_summary(data: RunData) -> None:
     summary = manifest.get("summary") or {}
     video = manifest.get("video") or {}
 
-    columns = st.columns(5)
+    columns = st.columns(6)
     columns[0].metric("Tracks suivis", f"{summary.get('n_tracks', 'n/d')}")
     columns[1].metric("Frames traitees", f"{processing.get('n_frames_processed', 'n/d')}")
     columns[2].metric("Debit", _fmt(processing.get("fps_throughput"), 1, " fps"))
@@ -180,6 +182,15 @@ def tab_summary(data: RunData) -> None:
         _fmt(float(summary.get("engagement_rate", 0.0)) * 100, 1, " %")
         if "engagement_rate" in summary
         else "n/d",
+    )
+    in_zones = tracks_in_zones(data.table("observations"))
+    columns[5].metric(
+        TRACKS_IN_ZONES_LABEL,
+        f"{in_zones}" if in_zones is not None else "n/d",
+        help=(
+            "Tracks distincts vus dans au moins une zone, toutes couches confondues. "
+            "Cet indicateur n'est pas additif avec les compteurs par zone."
+        ),
     )
 
     threshold, margin = m3_thresholds(manifest)
@@ -318,7 +329,7 @@ def tab_zones(data: RunData) -> None:
 
     st.subheader("Indicateurs par zone")
     st.dataframe(
-        select_columns(filtered, ZONE_COLUMNS).round(3),
+        display_zone_metrics(filtered).round(3),
         width="stretch",
         hide_index=True,
     )

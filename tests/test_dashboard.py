@@ -20,6 +20,7 @@ from shopsight.dashboard.data import (
     choices,
     column_policy_violations,
     default_index,
+    display_zone_metrics,
     filter_m3,
     filter_metrics,
     heatmap_snapshot,
@@ -27,6 +28,7 @@ from shopsight.dashboard.data import (
     m3_thresholds,
     normalize_m3,
     select_columns,
+    tracks_in_zones,
     video_id,
     video_options,
     zone_names,
@@ -174,6 +176,33 @@ def test_choices_and_select_columns_ignore_absent_data() -> None:
 
     selected = select_columns(frame, ["n_tracks", "absente"])
     assert list(selected.columns) == ["n_tracks"]
+
+
+def test_display_zone_metrics_renames_track_column() -> None:
+    table = display_zone_metrics(_zone_metrics())
+
+    assert "Tracks par zone" in table.columns
+    assert "n_tracks" not in table.columns
+    assert table["Tracks par zone"].tolist() == [10, 8, 4]
+
+
+def test_tracks_in_zones_counts_distinct_tracks_across_layers() -> None:
+    observations = pd.DataFrame(
+        {
+            "layer": ["functional", "functional", "commercial", "commercial"],
+            "zone_id": [0, 0, 3, 3],
+            "track_uid": [1, 1, 1, 2],
+        }
+    )
+
+    assert tracks_in_zones(observations) == 2
+    assert tracks_in_zones(observations[observations["layer"] == "functional"]) == 1
+
+
+def test_tracks_in_zones_returns_none_without_exploitable_identifier() -> None:
+    assert tracks_in_zones(pd.DataFrame()) is None
+    assert tracks_in_zones(pd.DataFrame({"track_id": [1, 2]})) is None
+    assert tracks_in_zones(pd.DataFrame({"track_uid": [None, None]})) is None
 
 
 def test_filter_metrics_by_layer_category_and_zone() -> None:
