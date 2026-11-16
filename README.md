@@ -13,7 +13,10 @@ ont ete autorisees apres MS7 : la coherence arithmetique des metriques (D-25,
 > **Note « temps reel » :** le produit est un **traitement batch** d'une video
 > enregistree, pas un flux. Sur la machine de demonstration (CPU 2 cœurs), le
 > clip de 98 s est traite en 280 s, soit 0,35x le temps reel. Le dashboard
-> restitue ensuite les artefacts. Aucune promesse de streaming.
+> restitue ensuite les artefacts. Aucune promesse de streaming. Une
+> **demonstration live separee** existe (`scripts/live_preview.py`, §3.11) :
+> elle est hors produit, non evaluee, sans artefacts et sans revendication de
+> temps reel.
 
 ---
 
@@ -405,6 +408,7 @@ Le registre complet et opposable est `PROJECT_MAP.md` §1.21 (D-28). Resume :
 | Identite de personne / biometrie | **hors perimetre** | aucun visage, aucun descripteur biometrique |
 | Calibration M3 (AUC/Brier) | **non revendiquee, `PENDING`** | pas de labels d'engagement ; `metrics = null` |
 | Dashboard 1 h | **revendiquee sur artefacts synthetiques** | mediane 0,4427 s, max 0,4566 s |
+| Demonstration live (`scripts/live_preview.py`) | **hors produit, non evaluee** | aucun artefact, watermark `DEMO LIVE - NON EVALUEE`, aucun debit revendique |
 | Reproductibilite legacy | **revendiquee** | deux runs byte-identiques, trois SHA-256 |
 
 Le determinisme et la coherence arithmetique ne prouvent pas la justesse. Une
@@ -540,7 +544,7 @@ Checklist d'acceptation manuelle : `docs/MS7_ACCEPTANCE.md` (signature `PENDING`
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
 
-Etat au 2026-11-16 : **326 tests, 0 echec**, Ruff 0 erreur.
+Etat au 2026-11-16 : **339 tests, 0 echec**, Ruff 0 erreur.
 
 ### 3.5 Datasets et evaluation de detection
 
@@ -723,6 +727,47 @@ aussi (deux runs, artefacts byte-identiques), mais il est **contamine** :
 d'entrainement, pas une generalisation, et ne remplacent pas la reference
 `yolo11n.pt` (15 pistes, 3 `high`, 0,394).
 
+### 3.11 Demonstration live separee (hors produit)
+
+`scripts/live_preview.py` est une **demonstration visuelle** : webcam, flux RTSP
+ou fichier -> YOLO11 + ByteTrack -> overlay des zones et bandeau debit/latence.
+Elle est **hors produit** : aucun artefact canonique n'est ecrit, aucun segment,
+aucune revisite, aucune metrique d'engagement, aucune identite. Le produit reste
+le pipeline batch decrit en §3.2 ; cette demo ne le remplace pas et n'est pas
+evaluee.
+
+```powershell
+# Webcam (index 0) ; les zones doivent correspondre a la resolution de la source
+& '.\.venv\python.exe' scripts\live_preview.py --source 0 --zones config\zones.json
+
+# Flux RTSP (identifiants masques dans le bandeau)
+& '.\.venv\python.exe' scripts\live_preview.py --source rtsp://camera.local:554/live --zones config\zones.json
+
+# Fichier, sans fenetre, limite a 60 frames (smoke test)
+& '.\.venv\python.exe' scripts\live_preview.py --source videos\V01.mp4 --zones config\zones.json --max-frames 60 --no-display
+```
+
+Options : `--no-zones` (aucun overlay ni controle de resolution), `--layer commercial`,
+`--device cuda` si un GPU est disponible, `--conf`, `--iou`, `--imgsz`.
+`Q` ou `ECHAP` ferme la fenetre.
+
+Garde-fous affiches et limites :
+
+- le bandeau commence toujours par **`DEMO LIVE - NON EVALUEE`** ;
+- la zone affichee est **instantanee** (pas d'hysteresis, pas de segments) ;
+- les identifiants affiches sont ceux du **tracker**, jamais des visiteurs uniques ;
+- aucun fichier n'est ecrit : ni manifeste, ni parquet, ni video annotee ;
+- les identifiants d'une URL RTSP sont retires du bandeau ;
+- `config/zones.json` vaut 634x360 (V01) : une webcam ou un flux d'une autre
+  resolution exige un `zones.json` adapte ou `--no-zones` ;
+- le debit et la latence affiches sont des mesures locales d'inference, pas une
+  certification de temps reel. Sur CPU 2 cœurs, un smoke test de 2 frames donne
+  `0,53 fps`, `1881,9 ms` de latence moyenne (chargement du modele a froid) :
+  ce chiffre n'est pas un benchmark. La fenetre webcam/RTSP et un eventuel GPU
+  restent a valider sur la machine cible (`PENDING`).
+
+Tests dedies : `tests/test_live_preview.py` (10 tests, sans modele reel).
+
 ---
 
 ## 4. Artefacts d'un run
@@ -867,7 +912,8 @@ scripts/           evaluate.py (E1-E5), evaluate_tracking.py (MS3 : CLEAR-MOT,
                    17 invariants, accord, AUC/Brier conditionnels),
                    bench_dashboard.py (MS7 : tuilage 1 h, AppTest, verdict < 2 s),
                    prepare_dataset.py (LabelMe -> YOLO), build_video_split.py
-                   (split par video)
+                   (split par video), live_preview.py (demo live hors produit,
+                   sans artefacts, watermark obligatoire)
 docs/MS7_ACCEPTANCE.md   checklist manuelle du dashboard (PENDING)
 dataset_v2/        dataset YOLO re-split (non versionne)
 videos/            V01/V02/V03 brutes (non versionnees)

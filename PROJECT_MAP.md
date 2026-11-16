@@ -910,6 +910,7 @@ Le déterminisme est donc **indépendant des poids** : la Re-ID n'utilise plus d
 | Identité de **personne** / biométrie | **Non revendiquée et hors périmètre** | Aucun visage, aucun crop brut, aucun descripteur biométrique ; le compteur est `n_tracks`, jamais « visiteurs uniques » (D-11, §1.17) | Ne peut pas être revendiquée dans ce périmètre produit. |
 | Calibration **M3** (AUC, Brier) | **Non revendiquée — `PENDING`** | Sans `observation_id,label` (≥ 50, deux classes), `metrics = null` ; l'accord score/DST mesure la cohérence interne, pas la justesse (D-23) | Fournir les labels d'engagement, puis publier AUC/Brier avec le protocole §1.16. |
 | Performance **dashboard 1 h** | **Revendiquée sur artefacts synthétiques uniquement** | Médiane à chaud 0,4427 s, max **0,4566 s** < 2 s sur `synthetic_1h_scale` (D-24) | Vraie vidéo de 1 h, rendu navigateur et checklist `docs/MS7_ACCEPTANCE.md` signée restent `PENDING`. |
+| **Démonstration live** (`scripts/live_preview.py`) | **Hors produit, non évaluée** | Aucun artefact, watermark `DEMO LIVE - NON EVALUEE`, zones instantanées, identifiants du tracker (D-30) | Ne peut pas être présentée comme le produit, comme une mesure de temps réel ou comme une preuve d'identité ; une revendication exigerait un débit mesuré sur la machine cible et un protocole dédié. |
 | **Reproductibilité legacy** | **Revendiquée** | Deux runs byte-identiques, trois SHA-256 (§1.19) ; indépendant des poids (§1.20) | Déjà mesurée. Ne dit rien de la justesse. |
 
 **Règle.** Une revendication de **généralisation du pipeline** ou de **justesse d'identité** ne peut être ajoutée que si la ligne correspondante passe de `PENDING` à « revendiquée » avec sa mesure et son protocole. Le déterminisme, la cohérence arithmétique et la cohérence interne entre deux heuristiques **ne sont pas** des preuves de justesse. Le modèle externe `yolo11n_person_conf050.pt` reste **non adopté** : identique à `T44` (D-17) et inférieur à `best.pt` sur le seul split défendable (0,852 / 0,372 contre 0,911 / 0,594, D-19).
@@ -949,6 +950,49 @@ la justesse d'identité ou la généralisation du pipeline demeurent non mesuré
 (§1.21). `manifest.json` expose `coverage`, `calibration` et
 `zone_hysteresis` ; `calibration.metric_distance_available = false` interdit
 d'interpréter une colonne `distance_m` non calibrée.
+
+### 1.23 Démonstration live séparée, hors produit (2026-11-16)
+
+**Objet.** Répondre à la demande initiale de « tracking en temps réel » sans
+changer le périmètre du produit. `scripts/live_preview.py` est une démonstration
+visuelle indépendante : webcam, flux RTSP ou fichier → YOLO11 + ByteTrack →
+overlay des zones → bandeau débit/latence. Elle n'écrit **aucun artefact
+canonique** et ne calcule ni segments, ni revisites, ni engagement, ni identité.
+Le produit reste le pipeline batch décrit au §2 ; aucun mode `shopsight live`
+n'est ajouté.
+
+**Périmètre exact.**
+
+| Aspect | Démonstration live | Produit offline |
+|---|---|---|
+| Source | webcam, RTSP ou fichier | fichier vidéo validé + `zones.json` |
+| Sortie | fenêtre OpenCV, aucune écriture disque | `runs/<run_id>/` complet |
+| Zones | affectation instantanée, sans hystérésis | affectation confirmée, segments, revisites |
+| Identifiants | IDs du tracker affichés | `track_uid`, `visit_id` auditables |
+| Métriques | débit et latence d'inférence locales | engagement M3, artefacts, manifeste |
+| Statut | `DEMO LIVE - NON EVALUEE` | `evaluation_scope = "same_clip"` |
+
+**Garde-fous.** Le bandeau commence toujours par `DEMO LIVE - NON EVALUEE` ; les
+identifiants d'une URL RTSP sont retirés ; les zones affichées sont instantanées,
+donc différentes de l'affectation avec hystérésis du produit ; les identifiants
+sont ceux du tracker, jamais des visiteurs uniques. `config/zones.json` (634×360)
+ne s'applique qu'à une source de même résolution : sinon fournir un `zones.json`
+adapté ou `--no-zones`.
+
+**Validation exécutée.** `tests/test_live_preview.py` couvre 10 cas sans modèle
+réel (parsing et masquage de source, statistiques, bandeau, dessin, contrôle de
+résolution, boucle headless, entrées invalides). La suite passe de **329 à 339
+tests** (0 échec, Ruff 0 erreur). Un smoke test sur `videos/V01.mp4`,
+`config/zones.json` et `models/best.pt`, limité à 2 frames, donne
+`frames=2`, `durée=3,77 s`, `débit=0,53 fps`, `latence_moy=1881,9 ms`,
+`latence_p95=3560,8 ms`. Ce chiffre sert uniquement de preuve d'intégration :
+chargement du modèle à froid, CPU 2 cœurs, aucune valeur de benchmark.
+
+**Décision (D-30) :** la démonstration live reste **hors produit** et non
+évaluée. Aucune revendication de temps réel, de débit, de latence ou d'identité
+n'est ajoutée : le produit conserve son périmètre batch et ses limites
+`same_clip` / `PENDING`. La fenêtre webcam/RTSP et un éventuel GPU restent à
+valider sur la machine cible.
 
 ---
 
@@ -1614,6 +1658,7 @@ Critères de sortie :
 | D-27 | **Diagnostic `best.pt` sur V01, contaminé et non référence (2026-11-15)** : deux runs legacy avec `models/best.pt` sur `HD_CCTV.mp4` produisent des artefacts byte-identiques (déterminisme indépendant des poids). | `HD_CCTV.mp4` est V01, dont le début a servi à entraîner `best.pt` : les métriques sont en distribution et optimistes (22 pistes, 7 `high`, score moyen 0,4336 contre 15 / 3 / 0,394 avec le COCO). Aucune généralisation n'est revendiquée ; la référence legacy reste `yolo11n.pt`. Détail : §1.20. |
 | D-28 | **Registre des revendications (2026-11-15)** : §1.21 fixe ce qui est revendiqué, mesuré sans revendication, ou non revendiquable. La détection cross-vidéo V03 est revendiquée (0,911 / 0,594) ; la généralisation du pipeline complet et la justesse d'identité restent `PENDING` faute de vidéo non vue annotée et de GT MOT. | Aucune mention de « généralisation » ou de « justesse d'identité » ne peut être ajoutée sans la mesure correspondante. `models/best.pt` reste le modèle de production ; `yolo11n_person_conf050.pt` reste non adopté (identique à `T44`, 0,852 / 0,372 sur V03 sans recouvrement contre 0,911 / 0,594). |
 | D-29 | **Zip externe rejeté, trois idées portées dans le produit (2026-11-16)** : `cctv_heatmap_corrige(5).zip` n'est pas adopté (cp1252, `fuse_score` absent, `UniqueIdGuard` qui réécrit des identifiants valides, compteur de zone périmé, `distance_m` non calibrée par défaut). Sont portés dans `src/shopsight/` : hystérésis temporelle de zone (`zone_enter_frames`/`zone_exit_frames`), revisite seuillée (`zone_min_revisit_absence_s`), couverture caméra (`--coverage`, masque et compteurs dans `heatmap.npz` et le manifeste), distance optionnelle (`--ppm`, `track_metrics.parquet`, `distance_m` seulement si calibrée). | Le legacy reste figé ; les apports sont testés (280 → **325 tests**, 0 échec, Ruff 0 erreur). Aucune revendication nouvelle : le masque de couverture est manuel, `--ppm` ne corrige pas la perspective, et la justesse d'identité ou la généralisation du pipeline restent `PENDING` (§1.21). Détail : §1.22. |
+| D-30 | **Démonstration live séparée, hors produit (2026-11-16)** : `scripts/live_preview.py` affiche YOLO11 + ByteTrack sur webcam, RTSP ou fichier, avec overlay de zones instantanées, débit traité et latence d'inférence. Watermark obligatoire `DEMO LIVE - NON EVALUEE`, identifiants du tracker uniquement, identifiants RTSP masqués, **aucun artefact écrit** et aucune métrique produit calculée. 10 tests dédiés ; suite **329 → 339 tests**, 0 échec, Ruff 0 erreur. | Le produit reste offline : aucune promesse de streaming, aucun mode `shopsight live`. Le smoke test de 2 frames (`0,53 fps`, latence moyenne 1 881,9 ms) n'est pas un benchmark (modèle à froid, CPU 2 cœurs) et n'autorise aucune revendication de temps réel. La fenêtre webcam/RTSP et un éventuel GPU restent `PENDING` sur la machine cible. Détail : §1.23. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 
