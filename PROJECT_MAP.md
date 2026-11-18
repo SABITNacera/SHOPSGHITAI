@@ -752,7 +752,7 @@ Sur le clip complet, les 15 liens vont de similarité **0,767** à **0,970**, de
 
 - `src/shopsight/fusion/` : l'ancien module plat devient un paquet. `fusion/m3.py` porte les masses, la combinaison de Dempster, les décisions tri-état, `weighted_decision` (référence additive) et `agreement` ; `fusion/__init__.py` conserve le contrat public `from shopsight.fusion import ...`.
 - Garde d'indétermination **`u_max = 0,50`** (`FusionConfig.u_max`, validé dans `[0,1]`) : aucune décision ferme (`E` **ou** `not_E`) n'est produite quand `U > u_max`. Le seuil est symétrique et l'incertitude reste exposée.
-- `observations.parquet` : une ligne par couple `(couche, zone, track)` avec **24 colonnes** — identifiant stable `layer:zone_id:track_uid`, visite rattachée (`visit_id`), indices `T/D/V`, score pondéré et sa décision, masses `m_e/m_n/m_u`, `Bel/Pl/U/K` DST, décision compacte `E/not_E/undecided`, accord `agree/partial/disagree`. `engagement.parquet` reste écrit pour la compatibilité du dashboard et de l'ablation E5.
+- `observations.parquet` : une ligne par couple `(couche, zone, track)` avec **25 colonnes** (24 à l'origine + `is_employee` depuis D-31) — identifiant stable `layer:zone_id:track_uid`, visite rattachée (`visit_id`), indices `T/D/V`, score pondéré et sa décision, masses `m_e/m_n/m_u`, `Bel/Pl/U/K` DST, décision compacte `E/not_E/undecided`, accord `agree/partial/disagree`. `engagement.parquet` reste écrit pour la compatibilité du dashboard et de l'ablation E5.
 - `src/shopsight/m3_metrics.py` + `scripts/evaluate_m3.py` : 17 invariants (masses normalisées, `Bel = m(E)`, `U = m(Θ)`, `Pl = Bel + U`, `K` et score dans `[0,1]`, domaines de décision, aucune décision `E` au-delà de `u_max`, identifiants uniques, visite rattachée), compteurs d'accord et taux d'indétermination. Avec un CSV `observation_id,label` (≥ 50 étiquettes, deux classes), le rapport ajoute AUC et Brier pour le score pondéré et `Bel(E)` ; sans labels, `metrics = null` et calibration `PENDING`, code de sortie 0 tant que les invariants passent.
 - Le manifeste porte un bloc `m3` : seuils, poids normalisés, fiabilités, compteurs d'accord, `n_high_uncertainty`, `indeterminacy_rate`, `calibration_status = PENDING` et son motif.
 
@@ -912,6 +912,7 @@ Le déterminisme est donc **indépendant des poids** : la Re-ID n'utilise plus d
 | Performance **dashboard 1 h** | **Revendiquée sur artefacts synthétiques uniquement** | Médiane à chaud 0,4427 s, max **0,4566 s** < 2 s sur `synthetic_1h_scale` (D-24) | Vraie vidéo de 1 h, rendu navigateur et checklist `docs/MS7_ACCEPTANCE.md` signée restent `PENDING`. |
 | **Démonstration live** (`scripts/live_preview.py`) | **Hors produit, non évaluée** | Aucun artefact, watermark `DEMO LIVE - NON EVALUEE`, zones instantanées, identifiants du tracker (D-30) | Ne peut pas être présentée comme le produit, comme une mesure de temps réel ou comme une preuve d'identité ; une revendication exigerait un débit mesuré sur la machine cible et un protocole dédié. |
 | **Reproductibilité legacy** | **Revendiquée** | Deux runs byte-identiques, trois SHA-256 (§1.19) ; indépendant des poids (§1.20) | Déjà mesurée. Ne dit rien de la justesse. |
+| **Classification du personnel** (`employee_zone`) | **Heuristique — non revendiquée comme identité** | Une piste observée en zone désignée (`caisse`) est classée employé pour tout le run (§1.24, D-31) ; aucun visage, aucun descripteur biométrique, aucune vérité terrain | Fournir des labels terrain distincts employés/clients, puis mesurer la justesse de la règle ; un client traversant la caisse peut être classé employé. |
 
 **Règle.** Une revendication de **généralisation du pipeline** ou de **justesse d'identité** ne peut être ajoutée que si la ligne correspondante passe de `PENDING` à « revendiquée » avec sa mesure et son protocole. Le déterminisme, la cohérence arithmétique et la cohérence interne entre deux heuristiques **ne sont pas** des preuves de justesse. Le modèle externe `yolo11n_person_conf050.pt` reste **non adopté** : identique à `T44` (D-17) et inférieur à `best.pt` sur le seul split défendable (0,852 / 0,372 contre 0,911 / 0,594, D-19).
 
@@ -994,6 +995,59 @@ n'est ajoutée : le produit conserve son périmètre batch et ses limites
 `same_clip` / `PENDING`. La fenêtre webcam/RTSP et un éventuel GPU restent à
 valider sur la machine cible.
 
+### 1.24 Personnel par zone désignée — `caisse` (2026-11-18)
+
+**Objet.** À la demande de l'auteur, la zone `caisse` est désignée comme zone
+**employé** et les employés sont retirés des compteurs clients, avec un compteur
+employé séparé et un score d'engagement distinct. La règle s'applique au produit
+`src/shopsight/` **et** au legacy `legacy/cctv_heatmap/`, sans dégeler ce dernier
+pour d'autres sujets que celui-ci.
+
+**Règle retenue (choix de l'auteur).** Un champ optionnel `employee_zone` dans
+`zones.json` marque la zone réservée au personnel. Dès qu'une piste possède au
+moins une observation **confirmée** dans cette zone, **toute la piste** est
+classée employé : un identifiant ne change jamais de population d'une frame à
+l'autre. Le drapeau est absent = `false` dans les fichiers antérieurs, qui
+restent valides. Les zones désignées sont `caisse` (fonctionnelle) dans
+`config/zones.json` et dans `legacy/cctv_heatmap/zones.json`.
+
+| Aspect | Comportement produit | Comportement legacy |
+|---|---|---|
+| Classification | `employee.py` : `employee_track_ids()` sur les observations, `employee_zone_refs()` par `(layer, zone_id)` | `core/employee.py` : `update_employee_ids()` sur le point de pied, « sticky » pour tout le run |
+| Exclusion | pistes employés retirées de `zone_metrics_customer`, `zone_engagement`, `engagement_rate`, M3, trajectoires et heatmap du dashboard | détections employés séparées **avant** Re-ID, linker, `MetricsEngine` et heatmap ; IDs tracker bruts conservés, marqués `EMP` dans la vidéo annotée |
+| Compteur séparé | `manifest.employee_zone` (`n_tracks`, `n_customer_tracks`, score moyen, `status = "heuristic"`, `ground_truth = false`) et KPI dashboard « Employés (zones personnel) » + « Engagement employés » | `MetricsEngine` distinct, `employee_metrics_summary.csv`, section OpenCV dédiée |
+| Invariants conservés | `n_tracks`, colonne `Tracks par zone` et KPI `Tracks detected in the areas` (depuis `observations.parquet`) **inchangés** | compteurs clients dédupliqués et distances bornées de D-25 inchangés |
+
+**Artefacts ajoutés.** `employee_tracks.parquet` (une ligne par `(zone employé,
+piste)` : observations, dwell, score pondéré, croyance, incertitude, décision),
+`zone_metrics_customer.parquet` (indicateurs clients), colonnes `is_employee`
+dans `tracks.parquet`, `observations.parquet` (contrat M3 porté à **25 colonnes**)
+et `engagement.parquet`. Les manifestes exposent `employee_zone` et
+`summary.n_employees` / `summary.n_customer_tracks`. Les runs antérieurs, sans
+ces colonnes ni ces tables, restent lisibles : le dashboard affiche un
+avertissement indiquant que les compteurs de zones incluent le personnel, sans
+inventer de valeur.
+
+**Limite opposable.** La classification est une **heuristique de zone**, pas une
+reconnaissance de personne : un client qui traverse la caisse peut être classé
+employé. Aucune vérité terrain n'étant annotée, **aucune justesse d'identité**
+n'est revendiquée ; l'entrée correspondante du registre (§1.21) reste
+`heuristique, non revendiquée`. Le `link_rate`, le déterminisme et la cohérence
+interne ne prouvent pas l'identité du personnel.
+
+**Validation exécutée.** `tests/test_employee.py` (8 tests : drapeau de zone,
+héritage des anciens fichiers, découpage, artefacts du pipeline, vues du
+dashboard) et `tests/test_legacy_employee.py` (9 tests : chargement du drapeau,
+roundtrip `Zone`, helpers de `core/employee.py`, rendu du compteur sans fenêtre
+OpenCV). Suite **339 → 356 tests**, 0 échec, Ruff 0 erreur.
+
+**Décision (D-31) :** la règle `employee_zone` est adoptée dans les deux
+codebases. Les employés sont exclus des compteurs clients et disposent d'un
+compteur et d'un score séparés ; les KPIs `Tracks suivis`, `Tracks par zone` et
+`Tracks detected in the areas` ne sont pas modifiés. Aucune revendication
+d'identité n'est ajoutée : l'heuristique reste explicitement documentée comme
+telle et la vérité terrain nécessaire à sa validation reste `PENDING` (§5).
+
 ---
 
 ## 2. [SYSTEM_FLOW]
@@ -1026,6 +1080,7 @@ CCTV MP4
   ├─[5] indicators.py ──> zone_metrics.parquet, flow_matrix.parquet, heatmap.npz
   │
   ├─[6] fusion/m3.py ──> engagement.parquet + observations.parquet (score pondéré vs DST)
+  ├─[7] employee.py ──> employee_tracks.parquet + zone_metrics_customer.parquet (D-31)
   │
   └─[7] dashboard/ (Streamlit, lecture seule) ──> GUI : data.py (chargement/filtres) + app.py (5 vues)
 ```
@@ -1237,7 +1292,7 @@ Contraintes validées par Pydantic :
 
 #### `observations.parquet` (M3)
 
-Une ligne par couple `(couche, zone, track)` — **24 colonnes** :
+Une ligne par couple `(couche, zone, track)` — **25 colonnes** (24 à l'origine + `is_employee` depuis D-31) :
 
 - identité et rattachement : `observation_id` (`layer:zone_id:track_uid`, stable), `layer`, `zone_id`, `zone_name`, `track_uid`, `visit_id` (visite MS5 contenant le tracklet) ;
 - indices observés : `n_visits`, `revisits`, `dwell_s`, `mean_dist_norm`, `v_T`, `v_D`, `v_V` ;
@@ -1249,7 +1304,7 @@ Une ligne par couple `(couche, zone, track)` — **24 colonnes** :
 
 #### Artefacts agrégés
 
-- `zone_metrics.parquet` : par zone et par couche.
+- `zone_metrics.parquet` : par zone et par couche. `zone_metrics_customer.parquet` en exclut les pistes employés (D-31) ; `employee_tracks.parquet` porte le score d'engagement par `(zone employé, piste)`.
 - `flow_matrix.parquet` : transitions `from_zone → to_zone`.
 - `heatmap.npz` : matrice, extent, frame de référence.
 - `metrics.json` : footfall, visites, fragmentation, taux de liaison, taux d'indécision M3.
@@ -1259,7 +1314,7 @@ Une ligne par couple `(couche, zone, track)` — **24 colonnes** :
 
 Le dashboard est **strictement en lecture seule** : il ne lance ni détection, ni tracking, ni fusion, et n'écrit aucun artefact.
 
-- Entrées : `manifest.json`, `tracks.parquet`, `segments.parquet`, `zone_metrics.parquet`, `flow_matrix.parquet`, `events.parquet`, `engagement.parquet`, `observations.parquet`, `visits.parquet`, `zone_engagement.csv`, `transitions.csv`, `heatmap.npz` (optionnel), `heatmap.png` (optionnel).
+- Entrées : `manifest.json`, `tracks.parquet`, `segments.parquet`, `zone_metrics.parquet`, `zone_metrics_customer.parquet` (optionnel, D-31), `employee_tracks.parquet` (optionnel, D-31), `flow_matrix.parquet`, `events.parquet`, `engagement.parquet`, `observations.parquet`, `visits.parquet`, `zone_engagement.csv`, `transitions.csv`, `heatmap.npz` (optionnel), `heatmap.png` (optionnel).
 - `observations.parquet` est la source M3 prioritaire ; sans lui, `engagement.parquet` est relu et les codes/décisions/accords sont recalculés avec les **mêmes** fonctions que le pipeline (`weighted_decision`, `short_decision`, `agreement`). Aucune décision n'est inventée.
 - Un artefact absent ou illisible produit un message explicite et une vue dégradée ; aucune exception ne remonte à l'utilisateur.
 - Le dashboard ne lit **aucune** vidéo, aucun crop, aucun visage et aucun descripteur biométrique. Il ne manipule que des tables agrégées et la matrice de points de pied. Une colonne dont le nom contient `face`, `crop`, `image`, `biometric`, `embedding` ou `person_patch` interrompt l'affichage et est signalée.
@@ -1494,7 +1549,7 @@ Critères de sortie :
 | Livrable / critère | État | Preuve |
 |---|---|---|
 | `fusion/m3.py` + contrat public conservé | **fait** | paquet `src/shopsight/fusion/` ; `from shopsight.fusion import ...` inchangé |
-| `observations.parquet` (24 colonnes) | **fait** | écrit par le pipeline, déclaré dans le manifeste ; 220 observations sur le clip complet |
+| `observations.parquet` (25 colonnes depuis D-31) | **fait** | écrit par le pipeline, déclaré dans le manifeste ; 220 observations sur le clip complet |
 | Rapport d'accord/désaccord et taux d'indécision | **fait** | `scripts/evaluate_m3.py` ; 196 `agree` / 22 `partial` / 2 `disagree` (0,8909) |
 | Normalisation des masses, vacuité, `K → 1`, combinaison associative, seuils | **fait** | `tests/test_fusion.py` ; 232 tests au moment de MS6, **260 après MS7**, **275 après la correction legacy (D-25)**, Ruff 0 erreur |
 | `Bel`, `Pl`, `U`, `K` finis et dans `[0,1]` sur 100 % des observations | **fait** | 17/17 invariants sur les deux runs réels ; `Pl = Bel + U` vérifié |
@@ -1571,6 +1626,7 @@ Critères de sortie :
 | Vraie vidéo de 1 h pour le dashboard | **`PENDING`** | Fournir les artefacts d'une vidéo de 1 h, puis relancer `scripts/bench_dashboard.py --run <run>` sans tuilage ; aucune performance réelle n'est revendiquée avant cette mesure (§1.17, D-24). |
 | Rendu navigateur du dashboard | **`PENDING`** | Instrumenter la peinture et la latence locale dans un navigateur ; le benchmark actuel mesure l'exécution headless, pas le rendu (§1.17, D-24). |
 | Checklist d'acceptation manuelle MS7 | **`PENDING`** | `docs/MS7_ACCEPTANCE.md` est fournie avec preuves automatisées et cases à cocher ; signature et date restent vides tant que l'auteur ne l'a pas exécutée (§1.17, D-24). |
+| Vérité terrain de la règle `employee_zone` | **`PENDING`** | Fournir des labels terrain employés/clients indépendants sur le clip, puis mesurer la justesse de la classification par zone ; sans ces labels, la règle reste une heuristique documentée et aucune précision n'est revendiquée (§1.24, D-31). |
 
 ---
 
@@ -1651,7 +1707,7 @@ Critères de sortie :
 | D-20 | **Protocole d'évaluation du tracking MS3 (2026-11-13)** : la configuration ByteTrack est épinglée et son SHA-256 est consigné dans chaque manifeste ; les métriques CLEAR-MOT/IDF1 ne sont produites que contre une GT MOT explicite (MOTChallenge, identités stables), jamais déduites des boîtes de détection seules. Sans GT, `metrics = null`, statut `PENDING`, code de sortie 2. La reproductibilité ±1 % est vérifiée sur deux paires de runs (écart max **0,0 %**). HOTA reste non implémenté et déclaré `PENDING`. | Le produit ne revendique aucune qualité de tracking tant que la GT n'existe pas. La porte MS3 est franchie côté outillage, manifeste et reproductibilité ; IDF1/MOTA/IDSW restent ouverts. Spécification d'annotation et commandes : §1.13. |
 | D-21 | **Sémantique spatiale MS4 (2026-11-13)** : un `enter` par visite ; `exit` seulement si le track est observé ensuite dans un autre état ; `gap` pour une réapparition dans la même zone ; `end_of_clip` pour un track encore présent à sa dernière observation, jamais transformé en sortie. `dwell = (exit_frame − enter_frame + 1) / fps_effectif`. Les invariants `enter = visites`, flux = segments, dwell ≤ durée + 1 frame, heatmap = observations et `Σ share = 1` sont recalculés par `scripts/audit_spatial.py`. Le contrôle manuel de 5 min (≤ 5 % sur les entrées) reste `PENDING` sans comptage humain indépendant ; aucune métrique en mètres. | Les artefacts spatiaux sont auditables et cohérents entre eux, sans prétendre à une justesse terrain non mesurée. `events.parquet` et `flow_matrix.parquet` deviennent les références ; `transitions.csv` reste une vue compatibilité pour le dashboard. Détail : §1.14. |
 | D-22 | **Re-ID same-camera et linkage post-hoc MS5 (2026-11-14)** : descripteur **HSV déterministe** (3 bandes × 12×8×4 = 1 152 dims, L2-normalisé), sans poids téléchargé ni biométrie ; portes `gap ∈ [0,5 s ; 600 s]`, distance normalisée ≤ 0,5, cosinus ≥ 0,75 ; matching glouton avec un successeur/prédécesseur au plus, sans cycle ni chevauchement temporel ; score `0,7 sim + 0,2 exp(−gap/60) + 0,1 (1 − dist)`. Le pipeline écrit `reid.parquet`, `links.parquet`, `visits.parquet` et un bloc `reid` dans le manifeste. L'évaluation par paires exige ≥ 100 paires annotées (précision ≥ 0,90, rappel ≥ 0,60) ; sans paires, `metrics = null` et `PENDING`. | Le linkage est livré comme **extension documentée**, jamais comme identité v1 : `link_rate` mesure la fragmentation reconstituée (15 liens / 82 visites sur le clip complet), pas une précision. L'évaluation par paires et le cross-camera restent `PENDING` ; aucun score n'est inventé. Détail : §1.15. |
-| D-23 | **M3 livré comme paquet `fusion/` avec `observations.parquet` canonique (2026-11-14)** : `fusion/m3.py` conserve les masses, Dempster, les décisions tri-état et ajoute `weighted_decision` (référence additive) et `agreement` ; `fusion/__init__.py` préserve `from shopsight.fusion import ...`. `observations.parquet` porte 24 colonnes, dont `visit_id`, les indices `T/D/V`, les masses, `Bel/Pl/U/K`, les deux décisions compactes `E/not_E/undecided` et l'accord. Garde **`u_max = 0,50`** : aucune décision ferme au-delà ; sur le clip complet `U` max = 0,0689, donc **0** décision changée. `scripts/evaluate_m3.py` vérifie 17 invariants et mesure l'accord ; AUC/Brier ne sont calculés qu'avec ≥ 50 étiquettes des deux classes. | Le score pondéré reste la référence ; DST expose l'incertitude. Résultats du clip complet : 220 observations, DST 68 `E` / 128 `not_E` / 24 indécises, score 50 / 136 / 34, 196 `agree` / 22 `partial` / 2 `disagree` (0,8909), 17/17 invariants. L'ablation E5 reste identique (0,891 / 0,918). Sans labels, calibration `PENDING`, aucun score inventé. Détail : §1.16. |
+| D-23 | **M3 livré comme paquet `fusion/` avec `observations.parquet` canonique (2026-11-14)** : `fusion/m3.py` conserve les masses, Dempster, les décisions tri-état et ajoute `weighted_decision` (référence additive) et `agreement` ; `fusion/__init__.py` préserve `from shopsight.fusion import ...`. `observations.parquet` porte 24 colonnes à la livraison (25 depuis D-31 avec `is_employee`), dont `visit_id`, les indices `T/D/V`, les masses, `Bel/Pl/U/K`, les deux décisions compactes `E/not_E/undecided` et l'accord. Garde **`u_max = 0,50`** : aucune décision ferme au-delà ; sur le clip complet `U` max = 0,0689, donc **0** décision changée. `scripts/evaluate_m3.py` vérifie 17 invariants et mesure l'accord ; AUC/Brier ne sont calculés qu'avec ≥ 50 étiquettes des deux classes. | Le score pondéré reste la référence ; DST expose l'incertitude. Résultats du clip complet : 220 observations, DST 68 `E` / 128 `not_E` / 24 indécises, score 50 / 136 / 34, 196 `agree` / 22 `partial` / 2 `disagree` (0,8909), 17/17 invariants. L'ablation E5 reste identique (0,891 / 0,918). Sans labels, calibration `PENDING`, aucun score inventé. Détail : §1.16. |
 | D-24 | **Dashboard MS7 livré en deux couches (2026-11-14)** : `dashboard/data.py` porte le chargement tolérant, les filtres (`video_id`, couche, catégorie, zone, décision, accord), le repli M3 et la garde PII ; `dashboard/app.py` ne fait que le rendu Streamlit des 5 vues. Les artefacts absents produisent un message explicite, jamais un chiffre inventé. La performance est mesurée par `scripts/bench_dashboard.py` sur un run réel tuilé ×37 jusqu'à 3 625,678 s : médiane à chaud 0,4427 s, max **0,4566 s** < 2 s. | Le dashboard est utilisable et testé hors navigateur, sans image brute de personne ni PII. La portée du benchmark est explicitement `synthetic_1h_scale` : la vraie vidéo de 1 h, le rendu navigateur et la signature de `docs/MS7_ACCEPTANCE.md` restent `PENDING`. Détail : §1.17. |
 | D-25 | **Correction ciblée des métriques legacy (2026-11-15, autorisée par l'auteur)** : `metrics_DST.py` déduplique une détection par `track_id` et par frame, compte la présence une fois par frame, n'accumule la distance qu'entre frames consécutives sous un garde-fou de `2,0 × hauteur de boîte`, ne compte une revisite qu'après 0,5 s d'absence réelle et ne compte que les pistes visibles dans `zone_counts()`. `main.py` applique la déduplication avant métriques/heatmap et force UTF-8 ; `tracker_config.yaml` ajoute `fuse_score: True`. | La baseline devient arithmétiquement cohérente (dwell ≤ durée du clip, distances plausibles) et la commande directe fonctionne. La non-reproductibilité liée à `time.time()` a été levée séparément par D-26 ; l'identité reste non évaluée faute de GT MOT, donc aucune accuracy n'est revendiquée. La baseline pré-correction reste archivée dans `runs/legacy_baseline/`. Détail : §1.18. |
 | D-26 | **Re-ID legacy déterministe (2026-11-15, autorisé par l'auteur)** : `core/reid.py` remplace `lost_time` (horloge murale) par `lost_frame` et expire une piste perdue à `max_age_frames = max(1, round(max_lost_age_seconds × fps))` ; `update_active(active_raw_ids, frame_idx=None)` accepte l'index de frame ou incrémente un compteur interne ; `main.py` transmet `frame_idx` ; l'import `time` inutilisé de `tracklet_linking.py` est retiré. | Supprime la dépendance à `time.time()` : deux runs identiques produisent des artefacts **byte-identiques** (`metrics_summary.csv`, `heatmap_final.png`, `output_tracked.mp4`). La fenêtre de 3,0 s vaut 39 frames à 13,093 fps, d'où 15 pistes au lieu de 18. Le déterminisme est prouvé ; la **justesse d'identité** reste non prouvée (pas de GT MOT, fusion possible de personnes). Détail : §1.19. |
@@ -1659,6 +1715,7 @@ Critères de sortie :
 | D-28 | **Registre des revendications (2026-11-15)** : §1.21 fixe ce qui est revendiqué, mesuré sans revendication, ou non revendiquable. La détection cross-vidéo V03 est revendiquée (0,911 / 0,594) ; la généralisation du pipeline complet et la justesse d'identité restent `PENDING` faute de vidéo non vue annotée et de GT MOT. | Aucune mention de « généralisation » ou de « justesse d'identité » ne peut être ajoutée sans la mesure correspondante. `models/best.pt` reste le modèle de production ; `yolo11n_person_conf050.pt` reste non adopté (identique à `T44`, 0,852 / 0,372 sur V03 sans recouvrement contre 0,911 / 0,594). |
 | D-29 | **Zip externe rejeté, trois idées portées dans le produit (2026-11-16)** : `cctv_heatmap_corrige(5).zip` n'est pas adopté (cp1252, `fuse_score` absent, `UniqueIdGuard` qui réécrit des identifiants valides, compteur de zone périmé, `distance_m` non calibrée par défaut). Sont portés dans `src/shopsight/` : hystérésis temporelle de zone (`zone_enter_frames`/`zone_exit_frames`), revisite seuillée (`zone_min_revisit_absence_s`), couverture caméra (`--coverage`, masque et compteurs dans `heatmap.npz` et le manifeste), distance optionnelle (`--ppm`, `track_metrics.parquet`, `distance_m` seulement si calibrée). | Le legacy reste figé ; les apports sont testés (280 → **325 tests**, 0 échec, Ruff 0 erreur). Aucune revendication nouvelle : le masque de couverture est manuel, `--ppm` ne corrige pas la perspective, et la justesse d'identité ou la généralisation du pipeline restent `PENDING` (§1.21). Détail : §1.22. |
 | D-30 | **Démonstration live séparée, hors produit (2026-11-16)** : `scripts/live_preview.py` affiche YOLO11 + ByteTrack sur webcam, RTSP ou fichier, avec overlay de zones instantanées, débit traité et latence d'inférence. Watermark obligatoire `DEMO LIVE - NON EVALUEE`, identifiants du tracker uniquement, identifiants RTSP masqués, **aucun artefact écrit** et aucune métrique produit calculée. 10 tests dédiés ; suite **329 → 339 tests**, 0 échec, Ruff 0 erreur. | Le produit reste offline : aucune promesse de streaming, aucun mode `shopsight live`. Le smoke test de 2 frames (`0,53 fps`, latence moyenne 1 881,9 ms) n'est pas un benchmark (modèle à froid, CPU 2 cœurs) et n'autorise aucune revendication de temps réel. La fenêtre webcam/RTSP et un éventuel GPU restent `PENDING` sur la machine cible. Détail : §1.23. |
+| D-31 | **Personnel par zone désignée `employee_zone` (2026-11-18, à la demande de l'auteur)** : `caisse` est marquée `employee_zone` dans `config/zones.json` et `legacy/cctv_heatmap/zones.json`. Une piste observée dans une zone désignée est classée employé pour tout le run (`src/shopsight/employee.py`, `legacy/cctv_heatmap/core/employee.py`). Les employés sont exclus des compteurs clients (produit : `zone_metrics_customer.parquet`, `zone_engagement`, M3, heatmap, trajectoires ; legacy : séparation avant Re-ID/linker/métriques/heatmap) et disposent d'un compteur séparé avec score d'engagement (`employee_tracks.parquet`, `manifest.employee_zone`, `employee_metrics_summary.csv`, section dashboard). `n_tracks`, `Tracks par zone` et `Tracks detected in the areas` restent inchangés. 17 tests ajoutés ; suite **339 → 356 tests**, 0 échec, Ruff 0 erreur. | Il s'agit d'une **heuristique de zone**, pas d'une identification : un client traversant la caisse peut être classé employé. Sans vérité terrain annotée, aucune justesse d'identité n'est revendiquée et la validation de cette règle reste `PENDING` (§1.24, §5). Les anciens fichiers `zones.json` sans drapeau restent valides. Détail : §1.24. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 

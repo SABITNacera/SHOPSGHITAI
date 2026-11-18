@@ -50,6 +50,13 @@ OPTIONAL_ARTIFACTS: dict[str, str] = {
     "heatmap_render": "heatmap.png",
 }
 
+#: Tables optionnelles produites par le decoupage personnel. Leur absence est
+#: silencieuse : un run anterieur au flag ``employee_zone`` reste lisible.
+OPTIONAL_TABLES: dict[str, str] = {
+    "zone_metrics_customer": "zone_metrics_customer.parquet",
+    "employee_tracks": "employee_tracks.parquet",
+}
+
 #: Fragments interdits dans les noms de colonnes : aucune PII brute n'est admise.
 FORBIDDEN_COLUMN_PARTS: tuple[str, ...] = (
     "face",
@@ -112,7 +119,11 @@ class RunData:
         return frame if frame is not None else pd.DataFrame()
 
     def artifact_path(self, name: str) -> Path:
-        filename = ARTIFACTS.get(name) or OPTIONAL_ARTIFACTS.get(name)
+        filename = (
+            ARTIFACTS.get(name)
+            or OPTIONAL_ARTIFACTS.get(name)
+            or OPTIONAL_TABLES.get(name)
+        )
         if filename is None:
             raise KeyError(f"artefact inconnu : {name}")
         return self.root / filename
@@ -152,6 +163,16 @@ def load_run(run_dir: str | Path) -> RunData:
             tables[name] = read_table(path)
         except Exception:  # frontiere de lecture : on isole l'artefact fautif
             missing.append(f"{name} (illisible)")
+            tables[name] = pd.DataFrame()
+
+    for name, filename in OPTIONAL_TABLES.items():
+        path = root / filename
+        if not path.is_file() or path.stat().st_size == 0:
+            tables[name] = pd.DataFrame()
+            continue
+        try:
+            tables[name] = read_table(path)
+        except Exception:
             tables[name] = pd.DataFrame()
 
     return RunData(root=root, manifest=manifest, tables=tables, missing=tuple(missing))
@@ -244,10 +265,106 @@ def tracks_in_zones(observations: pd.DataFrame) -> int | None:
     """
     if observations.empty or "track_uid" not in observations.columns:
         return None
-    track_uids = observations["track_uid"].dropna()
+    frame = observations
+    if "is_employee" in frame.columns:
+        frame = frame[~frame["is_employee"].astype(bool)]
+    track_uids = frame["track_uid"].dropna()
     if track_uids.empty:
         return None
     return int(track_uids.nunique())
+
+
+def employee_track_ids(data: RunData) -> set[int]:
+    """Identifiants employes, d'abord depuis l'artefact dédié."""
+    frame = data.table("employee_tracks")
+    if not frame.empty and "track_uid" in frame.columns:
+        return {
+            int(value) for value in frame["track_uid"].dropna().unique()
+        }
+    observations = data.table("observations")
+    if observations.empty or "is_employee" not in observations.columns:
+        return set()
+    return {
+        int(value)
+        for value in observations.loc[
+            observations["is_employee"].astype(bool), "track_uid"
+        ].dropna().unique()
+    }
+
+
+def customer_observations(data: RunData) -> pd.DataFrame:
+    """Observations clients : les pistes employes sont retirees de la vue."""
+    frame = data.table("observations")
+    if frame.empty:
+        return frame.copy()
+    if "is_employee" in frame.columns:
+        return frame[~frame["is_employee"].astype(bool)].copy()
+    identifiers = employee_track_ids(data)
+    if not identifiers or "track_uid" not in frame.columns:
+        return frame.copy()
+    return frame[~frame["track_uid"].isin(identifiers)].copy()
+
+
+def customer_zone_metrics(data: RunData) -> tuple[pd.DataFrame, str]:
+    """Table des zones clients et sa provenance (``artifact`` ou ``all``)."""
+    customer = data.table("zone_metrics_customer")
+    if not customer.empty:
+        return customer, "artifact"
+    return data.table("zone_metrics"), "all"
+
+
+def employee_summary(data: RunData) -> dict[str, Any]:
+    """Compteur employe et score d'engagement moyen par zone designee."""
+    summary: dict[str, Any] = {"n_tracks": 0, "mean_score": None, "zones": []}
+    frame = data.table("employee_tracks")
+    if frame.empty:
+        observations = data.table("observations")
+        if observations.empty or "is_employee" not in observations.columns:
+            return summary
+        frame = observations[observations["is_employee"].astype(bool)].copy()
+        if frame.empty:
+            return summary
+        frame["employee_zone_name"] = frame.get("zone_name", "zone")
+        frame["mean_weighted_score"] = frame.get("weighted_score", np.nan)
+
+    if "track_uid" not in frame.columns:
+        return summary
+    summary["n_tracks"] = int(frame["track_uid"].nunique())
+    if "mean_weighted_score" in frame.columns:
+        scores = pd.to_numeric(frame["mean_weighted_score"], errors="coerce").dropna()
+        summary["mean_score"] = round(float(scores.mean()), 6) if not scores.empty else None
+
+    group_columns = [
+        column for column in ("employee_zone_name", "layer", "zone_id")
+        if column in frame.columns
+    ]
+    if not group_columns:
+        return summary
+    zones: list[dict[str, Any]] = []
+    for key, group in frame.groupby(group_columns, sort=True):
+        label = key[0] if isinstance(key, tuple) else key
+        scores = pd.to_numeric(group["mean_weighted_score"], errors="coerce").dropna() \
+            if "mean_weighted_score" in group.columns else pd.Series(dtype=float)
+        zones.append(
+            {
+                "zone_name": str(label),
+                "n_tracks": int(group["track_uid"].nunique()),
+                "mean_score": round(float(scores.mean()), 6) if not scores.empty else None,
+            }
+        )
+    summary["zones"] = zones
+    return summary
+
+
+def customer_engagement_rate(data: RunData) -> float | None:
+    """Taux d'engagement calcule sur les clients, jamais sur le personnel."""
+    frame = customer_observations(data)
+    if frame.empty or "decision" not in frame.columns:
+        return None
+    decided = frame[frame["decision"].isin(("E", "not_E"))]
+    if decided.empty:
+        return 0.0
+    return float((decided["decision"] == "E").mean())
 
 
 def filter_metrics(

@@ -33,6 +33,9 @@ class Zone(BaseModel):
     polygon: list[tuple[float, float]] = Field(min_length=3)
     priority: int = 0
     color_bgr: tuple[int, int, int] = (100, 255, 100)
+    #: Zone designee pour le personnel (ex. ``caisse``). Absent = ``false`` :
+    #: les fichiers de zones anterieurs restent valides.
+    employee_zone: bool = False
 
     _pts: np.ndarray = PrivateAttr()
     _area: float = PrivateAttr()

@@ -55,6 +55,14 @@ from pathlib import Path
 
 from core.config import Config
 from core.detector import PersonDetectorTracker, draw_detections, Detection
+from core.employee import (
+    EMPLOYEE_RULE,
+    employee_engagement_summary,
+    employee_zone_names,
+    employee_zones,
+    split_detections,
+    update_employee_ids,
+)
 from core.heatmap import HeatmapGenerator
 from core.metrics_DST import MetricsEngine, dedupe_detections
 from core.zone_manager import ZoneAnnotator, draw_zones
@@ -170,6 +178,15 @@ def run(cfg: Config = None, args=None):
         pixels_per_meter=100.0,   # ← ajuste selon ta caméra
     )
 
+    # Personnel : zone designee, moteur de metriques separes. Les employes ne
+    # sont jamais injectes dans les compteurs clients ni dans la heatmap.
+    staff_zones = employee_zones(zones)
+    employee_metrics = (
+        MetricsEngine(zones=staff_zones, fps=fps, pixels_per_meter=100.0)
+        if staff_zones else None
+    )
+    employee_ids: set = set()
+
     dashboard = DashboardWindow(zones=zones)
 
     reid = ReIDManager(
@@ -234,6 +251,12 @@ def run(cfg: Config = None, args=None):
         # ── Détection ────────────────────────────────────────────────────────
         detections = detector.process_frame(frame)
 
+        # ── Personnel vs clients ────────────────────────────────────────────
+        # Une piste vue en zone employee reste employee pour tout le run.
+        employee_ids = update_employee_ids(detections, zones, employee_ids)
+        raw_employee_detections, detections = split_detections(detections, employee_ids)
+        dedup_employee_detections = dedupe_detections(raw_employee_detections)
+
         # ── LRP (optionnel) ──────────────────────────────────────────────────
         if lrp_enabled and len(detections) > 0 and frame_idx % lrp_frequency == 0:
             try:
@@ -282,9 +305,20 @@ def run(cfg: Config = None, args=None):
         detections = dedupe_detections(detections)
 
         tracks         = metrics.update(detections)
-        zone_counts    = metrics.zone_counts()          # ← BRUT (pour draw_zones)
-        zone_dwell_avg = metrics.zone_dwell_times()     # ← BRUT
+        zone_counts    = metrics.zone_counts()          # ← CLIENTS (personnel exclu)
+        zone_dwell_avg = metrics.zone_dwell_times()     # ← CLIENTS
         eng_scores     = metrics.get_engagement_scores()
+        if employee_metrics is not None:
+            employee_metrics.update(dedup_employee_detections)
+        employee_scores = (
+            employee_metrics.get_engagement_scores() if employee_metrics is not None else {}
+        )
+        employee_zone_counts = (
+            employee_metrics.zone_counts() if employee_metrics is not None else {}
+        )
+        employee_engagement = employee_engagement_summary(
+            employee_scores, employee_zone_counts
+        )
 
         # ▼▼▼ NORMALISATION pour le Dashboard (clés = zone.name en str) ▼▼▼
         zone_counts_by_name: Dict[str, int] = {}
@@ -316,6 +350,14 @@ def run(cfg: Config = None, args=None):
 
         output = draw_detections(output, detections, show_id=True)
 
+        # Marquage explicite du personnel dans la video annotee.
+        for det in dedup_employee_detections:
+            x1, y1 = det.bbox[0], det.bbox[1]
+            cv2.putText(
+                output, "EMP", (int(x1), max(0, int(y1) - 6)),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 200, 255), 1, cv2.LINE_AA,
+            )
+
         for det in detections:
             score = eng_scores.get(det.track_id)
             if score:
@@ -334,13 +376,15 @@ def run(cfg: Config = None, args=None):
                 )
 
         dashboard.update(
-            total_customers   = metrics.total_customers,
-            unique_customers  = reid.unique_customers,
-            zone_counts       = zone_counts,
-            zone_dwell_avgs   = zone_dwell_avg,
-            engagement_scores = eng_scores,
-            fps               = fps_display,
-            lost_tracks       = reid.lost_count,
+            total_customers             = metrics.total_customers,
+            unique_customers            = reid.unique_customers,
+            zone_counts                 = zone_counts,
+            zone_dwell_avgs             = zone_dwell_avg,
+            engagement_scores           = eng_scores,
+            fps                         = fps_display,
+            lost_tracks                 = reid.lost_count,
+            employee_zone_counts        = employee_zone_counts,
+            employee_engagement_scores  = employee_scores,
         )
 
         # ════════════════════════════════════════════════════════════════════
@@ -389,7 +433,7 @@ def run(cfg: Config = None, args=None):
             )
             print(f"{frame_idx:>8} | {metrics.total_customers:>5} | "
                   f"{fps_display:>6.1f} | {heatmap.total_accumulated:>9.0f} | "
-                  f"{avg_eng:>16.3f}")
+                  f"{avg_eng:>16.3f} | employes={len(employee_ids)}")
 
         #______Stats(optionnel)_____________________
         if frame_idx % 100 == 0:
@@ -412,6 +456,9 @@ def run(cfg: Config = None, args=None):
           f"({frame_idx / max(total_time, 1):.1f} fps moyen)")
     print(f"  Pistes uniques detectees (brut)  : {len(metrics.get_all_tracks())}")
     print(f"  Clients uniques (apres Re-ID)   : {reid.unique_customers}")
+    print(f"  Employes (zones designees)      : {len(employee_ids)} "
+          f"[{', '.join(employee_zone_names(zones))}]")
+    print(f"  Regle employe                   : {EMPLOYEE_RULE}")
     print(f"{'═'*60}\n")
 
     # ────────────────────────────────────────────────────────────────────────────
@@ -425,12 +472,16 @@ def run(cfg: Config = None, args=None):
     # ────────────────────────────────────────────────────────────────────────────
     if cfg.video.save_metrics_csv:
         metrics.export_summary(str(out_dir / "metrics_summary.csv"))
+        if employee_metrics is not None:
+            employee_metrics.export_summary(str(out_dir / "employee_metrics_summary.csv"))
 
     print("[Pipeline] Tous les fichiers sauvegardés dans :", str(out_dir))
     print("[Pipeline] Fichiers générés:")
     print(f"  ✓ output_tracked.mp4")
     print(f"  ✓ heatmap_final.png")
     print(f"  ✓ metrics_summary.csv")
+    if employee_metrics is not None:
+        print(f"  ✓ employee_metrics_summary.csv")
     #print(f"  ✓ mot_metrics.csv")
     if lrp_enabled:
         print(f"  ✓ debug_lrp/ (dossier avec explainabilité LRP)")

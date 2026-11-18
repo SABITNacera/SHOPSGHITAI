@@ -16,6 +16,7 @@ import argparse
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
@@ -28,8 +29,12 @@ from shopsight.dashboard.data import (
     available_runs,
     choices,
     column_policy_violations,
+    customer_engagement_rate,
+    customer_observations,
+    customer_zone_metrics,
     default_index,
     display_zone_metrics,
+    employee_summary,
     filter_m3,
     filter_metrics,
     heatmap_snapshot,
@@ -177,26 +182,51 @@ def tab_summary(data: RunData) -> None:
     columns[1].metric("Frames traitees", f"{processing.get('n_frames_processed', 'n/d')}")
     columns[2].metric("Debit", _fmt(processing.get("fps_throughput"), 1, " fps"))
     columns[3].metric("Duree du run", _fmt(processing.get("wall_time_s"), 1, " s"))
+    customer_rate = customer_engagement_rate(data)
     columns[4].metric(
-        "Taux d'engagement",
-        _fmt(float(summary.get("engagement_rate", 0.0)) * 100, 1, " %")
-        if "engagement_rate" in summary
-        else "n/d",
+        "Taux d'engagement (clients)",
+        _fmt(customer_rate * 100, 1, " %") if customer_rate is not None else "n/d",
+        help="Le personnel des zones employee_zone est exclu de ce taux.",
     )
     in_zones = tracks_in_zones(data.table("observations"))
     columns[5].metric(
         TRACKS_IN_ZONES_LABEL,
         f"{in_zones}" if in_zones is not None else "n/d",
         help=(
-            "Tracks distincts vus dans au moins une zone, toutes couches confondues. "
-            "Cet indicateur n'est pas additif avec les compteurs par zone."
+            "Tracks clients distincts vus dans au moins une zone, toutes couches "
+            "confondues. Le personnel est exclu. Cet indicateur n'est pas additif "
+            "avec les compteurs par zone."
         ),
     )
 
+    employees = employee_summary(data)
+    employee_col1, employee_col2 = st.columns(2)
+    employee_col1.metric(
+        "Employés (zones personnel)",
+        employees["n_tracks"],
+        help=(
+            "Pistes ayant au moins une observation dans une zone employee_zone. "
+            "Heuristique de zone, pas une identification de personne."
+        ),
+    )
+    employee_col2.metric(
+        "Engagement employés",
+        _fmt(employees["mean_score"], 3)
+        if employees["mean_score"] is not None else "n/d",
+        help="Score DST moyen des observations employés dans les zones designées.",
+    )
+    st.caption(
+        "Les employés ne sont pas comptés comme clients. Classification heuristique "
+        "par zone : un client traversant la caisse peut être classé employé."
+    )
+
     threshold, margin = m3_thresholds(manifest)
+    m3_engagement = data.table("engagement")
+    if "is_employee" in m3_engagement.columns:
+        m3_engagement = m3_engagement[~m3_engagement["is_employee"].astype(bool)]
     m3_frame, m3_source = normalize_m3(
-        data.table("observations"),
-        data.table("engagement"),
+        customer_observations(data),
+        m3_engagement,
         threshold=threshold,
         margin=margin,
     )
@@ -304,10 +334,18 @@ def tab_summary(data: RunData) -> None:
 
 
 def tab_zones(data: RunData) -> None:
-    metrics = data.table("zone_metrics")
+    metrics, metrics_source = customer_zone_metrics(data)
     if metrics.empty:
         st.info("Aucune zone observee : `zone_metrics.parquet` absent ou vide.")
         return
+    employees = employee_summary(data)
+    if metrics_source == "all" and employees["n_tracks"]:
+        st.warning(
+            "Ce run ne contient pas `zone_metrics_customer.parquet` : les "
+            "compteurs de zones affiches incluent le personnel. Relancez le "
+            "pipeline pour obtenir une vue clients.",
+            icon="⚠️",
+        )
 
     layers = sorted(str(value) for value in metrics["layer"].dropna().unique())
     layer = st.selectbox("Couche", layers, key="zones_layer")
@@ -327,11 +365,25 @@ def tab_zones(data: RunData) -> None:
         st.info("Aucune zone ne correspond a ces filtres.")
         return
 
-    st.subheader("Indicateurs par zone")
+    st.subheader("Indicateurs par zone (clients)")
     st.dataframe(
         display_zone_metrics(filtered).round(3),
         width="stretch",
         hide_index=True,
+    )
+
+    st.subheader("Personnel — zones designees")
+    if employees["zones"]:
+        st.dataframe(
+            pd.DataFrame(employees["zones"]).round(3),
+            width="stretch",
+            hide_index=True,
+        )
+    else:
+        st.info("Aucune piste employe observee dans ce run.")
+    st.caption(
+        "Compteurs employes separes des clients. Heuristique de zone : aucune "
+        "identification de personne n'est realizee."
     )
 
     left, right = st.columns(2)
@@ -421,6 +473,8 @@ def tab_heatmap(data: RunData) -> None:
 
 def tab_trajectories(data: RunData) -> None:
     tracks = data.table("tracks")
+    if not tracks.empty and "is_employee" in tracks.columns:
+        tracks = tracks[~tracks["is_employee"].astype(bool)]
     if tracks.empty:
         st.info("Aucune trajectoire : `tracks.parquet` absent ou vide.")
         return
@@ -511,9 +565,12 @@ def tab_trajectories(data: RunData) -> None:
 
 def tab_m3(data: RunData) -> None:
     threshold, margin = m3_thresholds(data.manifest)
+    engagement = data.table("engagement")
+    if "is_employee" in engagement.columns:
+        engagement = engagement[~engagement["is_employee"].astype(bool)]
     frame, source = normalize_m3(
-        data.table("observations"),
-        data.table("engagement"),
+        customer_observations(data),
+        engagement,
         threshold=threshold,
         margin=margin,
     )
@@ -530,6 +587,10 @@ def tab_m3(data: RunData) -> None:
             "aucune decision n'est inventee.",
             icon="⚠️",
         )
+    st.caption(
+        "Les preuves M3 affichees concernent les clients : les pistes classes "
+        "employes par zone sont exclues."
+    )
 
     zone_metrics = data.table("zone_metrics")
     layers = sorted(str(value) for value in frame["layer"].dropna().unique())
