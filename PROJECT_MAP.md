@@ -776,7 +776,7 @@ Sur le clip complet, l'ignorance moyenne est **0,0376** (max 0,0689) et le confl
 **Livré.**
 
 - `src/shopsight/dashboard/data.py` : couche de données pure, sans Streamlit — chargement tolérant aux artefacts absents ou corrompus, filtres `video_id`/couche/catégorie/zone/décision/accord, normalisation M3 (`observations.parquet` prioritaire, repli `engagement.parquet` avec les **mêmes** fonctions que le pipeline), compteurs d'accord, lecture de la heatmap brute et détection de colonnes PII.
-- `src/shopsight/dashboard/app.py` : rendu Streamlit seul, cinq vues **Synthèse, Zones, Heatmap, Trajectoires, Preuves M3**. La barre latérale filtre d'abord par `video_id` (regroupement des runs partageant la même vidéo et le même SHA-256), puis par run.
+- `src/shopsight/dashboard/app.py` : rendu Streamlit seul, cinq vues **Synthèse, Zones, Heatmap, Trajectoires, Preuves M3**. La barre latérale filtre d'abord par `video_id` (regroupement des runs partageant la même vidéo et le même SHA-256), puis par run. Depuis D-34, l'option « Parcourir une vidéo… » permet de saisir le chemin d'une vidéo locale et de retrouver le run correspondant par SHA-256, sans relancer le pipeline.
 - États vides et messages explicites : manifeste absent, artefact absent ou illisible, run vide, filtres sans résultat. Aucun chiffre n'est fabriqué pour combler une absence.
 - Transparence (après D-33) : alerte sur les artefacts absents conservée, bloc de qualité (statuts tracking/Re-ID/calibration, `evaluation_scope`), limites et traçabilité (hashes, configuration, versions). Les deux bandeaux conceptuels de l'en-tête ont été retirés ; les garde-fous restent dans la documentation (§1.21).
 - Confidentialité : seules des tables agrégées et la matrice de densité `heatmap.npz` sont lues. Aucune frame vidéo, aucun crop, aucun visage, aucun descripteur biométrique. Une colonne interdite (`face`, `crop`, `image`, `embedding`, etc.) interrompt l'affichage et est signalée.
@@ -1104,6 +1104,38 @@ filtres), rouges avant implémentation puis verts. Suite **366 → 371 tests**,
 0 échec, Ruff 0 erreur.
 
 **Décision (D-33) :** refonte présentationnelle seule ; détail : §7.2, D-33.
+
+### 1.27 Sélection d'une vidéo locale depuis le dashboard (2026-11-19)
+
+**Objet.** À la demande de l'auteur, permettre de choisir une vidéo de son
+disque depuis le filtre `Vidéo (video_id)` du dashboard, sans transformer le
+dashboard en outil de traitement.
+
+| Élément | Comportement retenu |
+|---|---|
+| Contrôle | Option « Parcourir une vidéo… » ajoutée au `selectbox` `Vidéo (video_id)` ; saisie d'un chemin local côté serveur. |
+| Validation | Fichier existant + extension `.mp4/.avi/.mov/.mkv/.webm` ; chemin revalidé côté serveur (un widget n'est pas une frontière de sécurité). |
+| Correspondance | SHA-256 calculé en flux et comparé à `manifest.video.sha256` des runs ; le run correspondant est sélectionné. |
+| Absence de run | Message explicite : le dashboard ne relance pas le pipeline ; commande CLI indicative `shopsight run --video … --zones …`. |
+
+**Arbitrage P0/P1.** L'auteur avait d'abord demandé la relance du pipeline
+depuis le dashboard. Le conflit avec D-24 (dashboard lecture seule) et H-08
+(pas de frontend/API de traitement), ainsi que le blocage technique du
+`zones.json` calibré sur 634×360 (`pipeline.py:233-238`), ont été arbitrés en
+faveur du maintien du dashboard lecture seule : aucun avenant, aucun appel à
+`pipeline.run()`, aucun champ `zones.json`, `README.md` inchangé.
+
+**Limite opposable.** Aucune frame n'est affichée, aucune métrique calculée,
+aucun artefact écrit. Le produit reste offline batch ; la portée
+`evaluation_scope = "same_clip"` et le registre §1.21 sont inchangés.
+
+**Validation exécutée.** 3 tests ajoutés à `tests/test_dashboard.py`
+(option de parcours et garde-fou lecture seule, validation du chemin,
+SHA-256 en flux), rouges avant implémentation puis verts. Suite
+**373 → 376 tests**, 0 échec, Ruff 0 erreur.
+
+**Décision (D-34) :** ajout d'un parcours de vidéo locale en lecture seule ;
+détail : §7.2, D-34.
 
 ---
 
@@ -1775,6 +1807,7 @@ Critères de sortie :
 | D-31 | **Personnel par zone désignée `employee_zone` (2026-11-18, à la demande de l'auteur)** : `caisse` est marquée `employee_zone` dans `config/zones.json` et `legacy/cctv_heatmap/zones.json`. Une piste observée dans une zone désignée est classée employé pour tout le run (`src/shopsight/employee.py`, `legacy/cctv_heatmap/core/employee.py`). Les employés sont exclus des compteurs clients (produit : `zone_metrics_customer.parquet`, `zone_engagement`, M3, heatmap, trajectoires ; legacy : séparation avant Re-ID/linker/métriques/heatmap) et disposent d'un compteur séparé avec score d'engagement (`employee_tracks.parquet`, `manifest.employee_zone`, `employee_metrics_summary.csv`, section dashboard). `n_tracks`, `Tracks par zone` et `Tracks detected in the areas` restent inchangés. 17 tests ajoutés ; suite **339 → 356 tests**, 0 échec, Ruff 0 erreur. | Il s'agit d'une **heuristique de zone**, pas d'une identification : un client traversant la caisse peut être classé employé. Sans vérité terrain annotée, aucune justesse d'identité n'est revendiquée et la validation de cette règle reste `PENDING` (§1.24, §5). Les anciens fichiers `zones.json` sans drapeau restent valides. Détail : §1.24. |
 | D-32 | **KPI « Tracks observés dans au moins une zone » (2026-11-19, à la demande de l'auteur)** : nouveau libellé français et fonction dédiée `tracks_observed_in_zone()` dans `dashboard/data.py`, affichés à côté du KPI historique inchangé (7 colonnes à la livraison, réorganisé en sections par D-33). Zone valide = `layer` et `zone_id` non nuls (repli `zone_name`) ; déduplication par `track_uid`, `0` sur fichier vide, `None` si identifiant inexploitable, personnel exclu. 10 tests ajoutés ; suite **356 → 366 tests**, 0 échec, Ruff 0 erreur. | Le calcul historique `tracks_in_zones()` et le libellé `Tracks detected in the areas` ne sont pas modifiés (D-31). Aucun changement de détection, tracking ou Re-ID, aucun artefact nouveau. Ce chiffre compte des pistes, **pas des clients uniques** : aucune revendication d'identité ou de justesse Re-ID. Détail : §1.25. |
 | D-33 | **Refonte de lisibilité du dashboard (2026-11-19, à la demande de l'auteur)** : cinq vues réorganisées — Synthèse en sections « Volume et traitement » / « Engagement et réconciliation » / « Personnel (heuristique de zone) », filtres regroupés dans Zones, Trajectoires et Preuves M3, dictionnaires Python remplacés par des tableaux libellé/valeur, accents corrigés. Libellés courts à l'affichage (`Tracks en zone (hist.)`, `Tracks en zone`, `Engagement clients`, `Employés`) ; noms exacts D-31/D-32 conservés dans l'aide et les docs. Les deux bandeaux conceptuels de l'en-tête sont retirés, l'alerte « artefacts absents » conservée et `evaluation_scope` maintenu dans le bloc qualité. 5 tests de structure ajoutés ; suite **366 → 371 tests**, 0 échec, Ruff 0 erreur. | Présentation seule : aucune valeur, aucun calcul, aucun artefact et aucun mécanisme de détection/tracking/Re-ID modifié. Le retrait des bandeaux n'ajoute aucune revendication (§1.21) et le statut heuristique du personnel reste documenté. Détail : §1.26. |
+| D-34 | **Sélection d'une vidéo locale depuis le dashboard (2026-11-19, à la demande de l'auteur)** : option « Parcourir une vidéo… » dans `Vidéo (video_id)`, saisie d'un chemin côté serveur validé (fichier existant, extension vidéo), SHA-256 calculé en flux pour retrouver le run correspondant ; sinon message « le dashboard ne relance pas le pipeline ». 3 tests ajoutés ; suite **373 → 376 tests**, 0 échec, Ruff 0 erreur. | Lecture seule maintenue après arbitrage P0/P1 : aucun appel à `pipeline.run()`, aucun artefact écrit, aucune frame affichée, aucune métrique nouvelle. D-24 et H-08 inchangés ; pas de champ `zones.json` (sans objet sans relance), `README.md` non modifié conformément au choix de l'auteur. Détail : §1.27. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 

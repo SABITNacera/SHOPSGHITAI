@@ -13,6 +13,7 @@ heatmap est un agregat de points de pied, pas une frame video.
 from __future__ import annotations
 
 import argparse
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +63,8 @@ AGREEMENT_LABELS = {
     "partial": "partiel",
     "disagree": "desaccord",
 }
+BROWSE_VIDEO_LABEL = "Parcourir une vidéo…"
+VIDEO_SUFFIXES = (".mp4", ".avi", ".mov", ".mkv", ".webm")
 
 
 def parse_args() -> argparse.Namespace:
@@ -82,6 +85,45 @@ def cached_video_options(run_dirs: tuple[str, ...]) -> dict[str, list[str]]:
     return video_options(list(run_dirs))
 
 
+def _video_path_error(raw: str) -> str | None:
+    """Valide un chemin vidéo saisi côté serveur, sans ouvrir le fichier."""
+    if not raw.strip():
+        return "Saisissez le chemin d'une vidéo."
+    path = Path(raw)
+    if not path.is_file():
+        return "Fichier introuvable."
+    if path.suffix.lower() not in VIDEO_SUFFIXES:
+        return "Extension attendue : " + ", ".join(VIDEO_SUFFIXES) + "."
+    return None
+
+
+def _sha256_file(path: Path) -> str | None:
+    """Empreinte SHA-256 calculée en flux, sans charger la vidéo en mémoire."""
+    try:
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+@st.cache_data(show_spinner=False)
+def cached_video_sha(path: str, size: int, mtime_ns: int) -> str | None:
+    """SHA-256 mis en cache ; la taille et le mtime font partie de la clé."""
+    return _sha256_file(Path(path))
+
+
+def cached_run_sha256(run_dirs: tuple[str, ...], sha256: str) -> str | None:
+    """Premier run dont la vidéo source porte l'empreinte ``sha256``."""
+    for run_dir in run_dirs:
+        video = cached_run(run_dir).manifest.get("video") or {}
+        if str(video.get("sha256") or "") == sha256:
+            return run_dir
+    return None
+
+
 def sidebar(runs_root: str, default_run: str | None) -> str | None:
     st.sidebar.title("ShopSight AI")
     st.sidebar.caption("Analyse offline d'engagement client par zone")
@@ -95,7 +137,7 @@ def sidebar(runs_root: str, default_run: str | None) -> str | None:
         return manual or None
 
     options = cached_video_options(tuple(runs))
-    labels = ["Toutes les vidéos", *sorted(options)]
+    labels = [BROWSE_VIDEO_LABEL, "Toutes les vidéos", *sorted(options)]
     default_label = "Toutes les vidéos"
     if default_run:
         for label, paths in options.items():
@@ -107,11 +149,46 @@ def sidebar(runs_root: str, default_run: str | None) -> str | None:
         labels,
         index=labels.index(default_label),
     )
-    candidates = runs if video_choice == "Toutes les vidéos" else options.get(video_choice, runs)
+
+    browse_run: str | None = None
+    if video_choice == BROWSE_VIDEO_LABEL:
+        raw_path = st.sidebar.text_input(
+            "Chemin de la vidéo",
+            key="browse_video_path",
+            placeholder="C:\\chemin\\vers\\video.mp4",
+        )
+        error = _video_path_error(raw_path)
+        if raw_path and error:
+            st.sidebar.warning(error)
+        elif raw_path:
+            path = Path(raw_path)
+            try:
+                stat = path.stat()
+            except OSError:
+                st.sidebar.warning("Fichier devenu illisible.")
+            else:
+                sha = cached_video_sha(raw_path, stat.st_size, stat.st_mtime_ns)
+                browse_run = cached_run_sha256(tuple(runs), sha or "")
+                if browse_run:
+                    st.sidebar.success(
+                        f"Run trouvé pour cette vidéo : `{Path(browse_run).name}`."
+                    )
+                else:
+                    st.sidebar.info(
+                        "Aucun run n'a analysé cette vidéo. "
+                        "Le dashboard ne relance pas le pipeline. "
+                        "Lancez `shopsight run --video … --zones …` hors du dashboard."
+                    )
+
+    candidates = (
+        runs
+        if video_choice in (BROWSE_VIDEO_LABEL, "Toutes les vidéos")
+        else options.get(video_choice, runs)
+    )
     if not candidates:
         candidates = runs
 
-    index = default_index(candidates, default_run)
+    index = default_index(candidates, browse_run or default_run)
     selected = st.sidebar.selectbox("Run", candidates, index=index)
     st.sidebar.divider()
     st.sidebar.caption("Le dashboard ne recalcule rien : il lit les artefacts.")

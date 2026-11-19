@@ -444,6 +444,44 @@ def test_showcase_documentation_keeps_e6_and_out_of_product_scope() -> None:
     assert "n'est pas une interface fonctionnelle" in index
 
 
+def test_video_browse_stays_read_only() -> None:
+    app_source = _app_source()
+    source = _function_source(app_source, "sidebar")
+    assert '"Parcourir une vidéo…"' in app_source
+    assert "BROWSE_VIDEO_LABEL" in source
+    assert "Chemin de la vidéo" in source
+    assert ".mp4" in app_source and ".mkv" in app_source
+    assert "_sha256_file" in app_source
+    assert "sha256" in app_source
+    assert "ne relance pas le pipeline" in source.lower()
+    assert "pipeline.run(" not in app_source
+    assert "st.video(" not in app_source
+
+
+def test_video_path_validation(tmp_path: Path) -> None:
+    from shopsight.dashboard.app import _video_path_error
+
+    assert _video_path_error("") is not None
+    assert _video_path_error(str(tmp_path / "absent.mp4")) is not None
+    wrong = tmp_path / "clip.txt"
+    wrong.write_text("x", encoding="utf-8")
+    assert _video_path_error(str(wrong)) is not None
+    valid = tmp_path / "clip.mp4"
+    valid.write_bytes(b"\x00")
+    assert _video_path_error(str(valid)) is None
+
+
+def test_video_sha256_is_streamed_and_tolerates_missing_file(tmp_path: Path) -> None:
+    import hashlib
+
+    from shopsight.dashboard.app import _sha256_file
+
+    clip = tmp_path / "clip.mkv"
+    clip.write_bytes(b"abc")
+    assert _sha256_file(clip) == hashlib.sha256(b"abc").hexdigest()
+    assert _sha256_file(tmp_path / "absent.mkv") is None
+
+
 def test_heatmap_save_leaves_video_untouched(tmp_path) -> None:
     accumulator = HeatmapAccumulator(width=4, height=3)
     accumulator.add(0, 0)
