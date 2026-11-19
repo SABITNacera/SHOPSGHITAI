@@ -3,7 +3,7 @@
 Lancement :
     streamlit run src/shopsight/dashboard/app.py -- --run runs/<run_id>
 
-Cinq vues : Synthese, Zones, Heatmap, Trajectoires, Preuves M3.
+Cinq vues : Synthèse, Zones, Heatmap, Trajectoires, Preuves M3.
 
 Le dashboard ne recalcule jamais le pipeline : il lit ``manifest.json`` et les
 artefacts deja valides. Aucune image brute de personne n'est affichee : la
@@ -95,19 +95,19 @@ def sidebar(runs_root: str, default_run: str | None) -> str | None:
         return manual or None
 
     options = cached_video_options(tuple(runs))
-    labels = ["Toutes les videos", *sorted(options)]
-    default_label = "Toutes les videos"
+    labels = ["Toutes les vidéos", *sorted(options)]
+    default_label = "Toutes les vidéos"
     if default_run:
         for label, paths in options.items():
             if default_run in paths:
                 default_label = label
                 break
     video_choice = st.sidebar.selectbox(
-        "Video (video_id)",
+        "Vidéo (video_id)",
         labels,
         index=labels.index(default_label),
     )
-    candidates = runs if video_choice == "Toutes les videos" else options.get(video_choice, runs)
+    candidates = runs if video_choice == "Toutes les vidéos" else options.get(video_choice, runs)
     if not candidates:
         candidates = runs
 
@@ -125,28 +125,20 @@ def _fmt(value: Any, digits: int = 1, suffix: str = "") -> str:
         return "n/d"
 
 
+def _field_table(fields: list[tuple[str, Any]]) -> None:
+    """Affiche des paires libellé/valeur sans rendre un dictionnaire Python."""
+    st.dataframe(
+        pd.DataFrame(fields, columns=["Champ", "Valeur"]).astype(str),
+        width="stretch",
+        hide_index=True,
+    )
+
+
 def render_header(data: RunData) -> None:
     manifest = data.manifest
     st.title("ShopSight AI — Engagement par zone")
     st.caption(
         f"`video_id` : {video_id(manifest)} · run : `{manifest.get('run_id', 'inconnu')}`"
-    )
-
-    scope = manifest.get("evaluation_scope", "inconnu")
-    if scope == "same_clip":
-        st.warning(
-            "**Portee de l'evaluation : `same_clip`.** Le modele a ete entraine sur des frames "
-            "du meme clip. Les chiffres ne mesurent pas une generalisation a un autre magasin.",
-            icon="⚠️",
-        )
-    else:
-        st.info(f"Portee de l'evaluation : `{scope}`")
-
-    st.info(
-        "**Engagement observe ≠ intention d'achat.** Le produit mesure un comportement "
-        "dans une zone (temps, proximite, revisites) ; il ne lit pas une intention, "
-        "ni un acte d'achat.",
-        icon="ℹ️",
     )
 
     if data.missing:
@@ -161,7 +153,7 @@ def render_header(data: RunData) -> None:
     violations = column_policy_violations(data.tables)
     if violations:
         st.error(
-            "Colonnes potentiellement PII detectees, affichage interrompu : "
+            "Colonnes potentiellement PII détectées, affichage interrompu : "
             + ", ".join(violations)
         )
 
@@ -170,7 +162,7 @@ def tab_summary(data: RunData) -> None:
     manifest = data.manifest
     if not manifest:
         st.error(
-            "Manifeste absent ou illisible : la synthese ne peut pas etre affichee. "
+            "Manifeste absent ou illisible : la Synthèse ne peut pas être affichée. "
             "Relancez le pipeline pour produire un run complet."
         )
         return
@@ -179,54 +171,64 @@ def tab_summary(data: RunData) -> None:
     summary = manifest.get("summary") or {}
     video = manifest.get("video") or {}
 
-    columns = st.columns(7)
-    columns[0].metric("Tracks suivis", f"{summary.get('n_tracks', 'n/d')}")
-    columns[1].metric("Frames traitees", f"{processing.get('n_frames_processed', 'n/d')}")
-    columns[2].metric("Debit", _fmt(processing.get("fps_throughput"), 1, " fps"))
-    columns[3].metric("Duree du run", _fmt(processing.get("wall_time_s"), 1, " s"))
+    st.subheader("Volume et traitement")
+    volume = st.columns(4)
+    volume[0].metric("Tracks", f"{summary.get('n_tracks', 'n/d')}")
+    volume[1].metric("Frames", f"{processing.get('n_frames_processed', 'n/d')}")
+    volume[2].metric("Débit", _fmt(processing.get("fps_throughput"), 1, " fps"))
+    volume[3].metric("Durée", _fmt(processing.get("wall_time_s"), 1, " s"))
+
+    st.subheader("Engagement et réconciliation")
+    reconciliation = st.columns(3)
     customer_rate = customer_engagement_rate(data)
-    columns[4].metric(
-        "Taux d'engagement (clients)",
+    reconciliation[0].metric(
+        "Engagement clients",
         _fmt(customer_rate * 100, 1, " %") if customer_rate is not None else "n/d",
-        help="Le personnel des zones employee_zone est exclu de ce taux.",
+        help=(
+            "Taux d'engagement (clients) : le personnel des zones employee_zone "
+            "est exclu de ce taux."
+        ),
     )
     in_zones = tracks_in_zones(data.table("observations"))
-    columns[5].metric(
-        TRACKS_IN_ZONES_LABEL,
+    reconciliation[1].metric(
+        "Tracks en zone (hist.)",
         f"{in_zones}" if in_zones is not None else "n/d",
         help=(
-            "Tracks clients distincts vus dans au moins une zone, toutes couches "
-            "confondues. Le personnel est exclu. Cet indicateur n'est pas additif "
-            "avec les compteurs par zone."
+            f"{TRACKS_IN_ZONES_LABEL} (libellé historique, D-31) : tracks clients "
+            "distincts vus dans au moins une zone, toutes couches confondues. Le "
+            "personnel est exclu. Cet indicateur n'est pas additif avec les compteurs "
+            "par zone."
         ),
     )
     observed_in_zone = tracks_observed_in_zone(data.table("observations"))
-    columns[6].metric(
-        TRACKS_OBSERVED_IN_ZONE_LABEL,
+    reconciliation[2].metric(
+        "Tracks en zone",
         f"{observed_in_zone}" if observed_in_zone is not None else "n/d",
         help=(
-            "Tracks distincts ayant au moins une observation en zone valide "
-            "(layer et zone_id, repli zone_name sur les runs anciens). Le personnel "
-            "est exclu ; 0 si aucune observation n'est zonee. Un track n'est pas une "
-            "personne : ce n'est pas un nombre de clients uniques."
+            f"{TRACKS_OBSERVED_IN_ZONE_LABEL} (D-32) : tracks distincts avec au moins "
+            "une observation en zone valide (layer et zone_id, repli zone_name). Le "
+            "personnel est exclu ; 0 si aucune observation n'est zonée. Un track "
+            "n'est pas une personne : ce n'est pas un nombre de clients uniques."
         ),
     )
 
     employees = employee_summary(data)
+    st.subheader("Personnel (heuristique de zone)")
     employee_col1, employee_col2 = st.columns(2)
     employee_col1.metric(
-        "Employés (zones personnel)",
+        "Employés",
         employees["n_tracks"],
         help=(
-            "Pistes ayant au moins une observation dans une zone employee_zone. "
-            "Heuristique de zone, pas une identification de personne."
+            "Employés (zones personnel) : pistes ayant au moins une observation dans "
+            "une zone employee_zone. Heuristique de zone, pas une identification de "
+            "personne."
         ),
     )
     employee_col2.metric(
         "Engagement employés",
         _fmt(employees["mean_score"], 3)
         if employees["mean_score"] is not None else "n/d",
-        help="Score DST moyen des observations employés dans les zones designées.",
+        help="Score DST moyen des observations employés dans les zones désignées.",
     )
     st.caption(
         "Les employés ne sont pas comptés comme clients. Classification heuristique "
@@ -245,17 +247,17 @@ def tab_summary(data: RunData) -> None:
     )
     counts = agreement_counts(m3_frame)
     st.divider()
-    st.subheader("Preuves M3 — etat synthetique")
+    st.subheader("Preuves M3 — état synthétique")
     m3_columns = st.columns(5)
     m3_columns[0].metric("Observations M3", counts["n"])
     m3_columns[1].metric("Accord", counts["agree"])
     m3_columns[2].metric("Partiel", counts["partial"])
-    m3_columns[3].metric("Desaccord", counts["disagree"])
+    m3_columns[3].metric("Désaccord", counts["disagree"])
     m3_columns[4].metric("Taux d'accord", _fmt(float(counts["agreement_rate"]) * 100, 1, " %"))
     if m3_source == "engagement":
         st.caption(
-            "`observations.parquet` absent : compteurs derives de `engagement.parquet` "
-            "avec les memes fonctions que le pipeline."
+            "`observations.parquet` absent : compteurs dérivés de `engagement.parquet` "
+            "avec les mêmes fonctions que le pipeline."
         )
     elif m3_source == "absent":
         st.info("Aucune preuve M3 dans ce run.")
@@ -263,36 +265,40 @@ def tab_summary(data: RunData) -> None:
     st.divider()
     left, right = st.columns(2)
     with left:
-        st.subheader("Video source")
-        st.write(
-            {
-                "Resolution": (
+        st.subheader("Vidéo source")
+        _field_table(
+            [
+                (
+                    "Résolution",
                     f"{video['width']}×{video['height']}"
                     if {"width", "height"} <= set(video)
-                    else "n/d"
+                    else "n/d",
                 ),
-                "FPS": round(video["fps"], 3) if "fps" in video else "n/d",
-                "Frames": video.get("frame_count", "n/d"),
-                "Duree": _fmt(video.get("duration_s"), 1, " s"),
-                "SHA-256": str(video["sha256"])[:16] + "…" if "sha256" in video else "n/d",
-            }
+                ("FPS", round(video["fps"], 3) if "fps" in video else "n/d"),
+                ("Frames", video.get("frame_count", "n/d")),
+                ("Durée", _fmt(video.get("duration_s"), 1, " s")),
+                (
+                    "SHA-256",
+                    str(video["sha256"])[:16] + "…" if "sha256" in video else "n/d",
+                ),
+            ]
         )
     with right:
         st.subheader("Traitement")
-        st.write(
-            {
-                "Stride": processing.get("sample_stride", "n/d"),
-                "FPS effectif": processing.get("fps_effective", "n/d"),
-                "Modele": (manifest.get("model") or {}).get("path", "n/d"),
-                "Croyance moyenne (E)": _fmt(summary.get("mean_belief_e"), 3),
-                "Conflit moyen": _fmt(summary.get("mean_conflict"), 3),
-            }
+        _field_table(
+            [
+                ("Stride", processing.get("sample_stride", "n/d")),
+                ("FPS effectif", processing.get("fps_effective", "n/d")),
+                ("Modèle", (manifest.get("model") or {}).get("path", "n/d")),
+                ("Croyance moyenne (E)", _fmt(summary.get("mean_belief_e"), 3)),
+                ("Conflit moyen", _fmt(summary.get("mean_conflict"), 3)),
+            ]
         )
 
     stages = processing.get("stage_seconds") or {}
     if stages:
         st.divider()
-        st.subheader("Temps par etape")
+        st.subheader("Temps par étape")
         figure = go.Figure(
             go.Bar(
                 x=list(stages.keys()),
@@ -303,37 +309,40 @@ def tab_summary(data: RunData) -> None:
         )
         figure.update_layout(
             height=300,
-            xaxis_title="etape",
+            xaxis_title="étape",
             yaxis_title="secondes",
             showlegend=False,
         )
         st.plotly_chart(figure, width="stretch")
 
-    with st.expander("Qualite, limites et tracabilite"):
-        st.markdown("**Limites assumees**")
+    with st.expander("Qualité, limites et traçabilité"):
+        st.markdown("**Limites assumées**")
         for limitation in manifest.get("limitations", []):
             st.write(f"- {limitation}")
-        st.markdown("**Etats d'evaluation**")
+        st.markdown("**États d'évaluation**")
         reid = manifest.get("reid") or {}
         m3 = manifest.get("m3") or {}
-        st.write(
-            {
-                "evaluation_scope": manifest.get("evaluation_scope", "inconnu"),
-                "tracking": (manifest.get("tracking") or {}).get("metrics_status", "n/d"),
-                "re-id same-camera": reid.get("metrics_status", "n/d"),
-                "re-id cross-camera": reid.get("cross_camera_status", "n/d"),
-                "calibration M3": m3.get("calibration_status", "n/d"),
-            }
+        _field_table(
+            [
+                ("evaluation_scope", manifest.get("evaluation_scope", "inconnu")),
+                (
+                    "tracking",
+                    (manifest.get("tracking") or {}).get("metrics_status", "n/d"),
+                ),
+                ("re-id same-camera", reid.get("metrics_status", "n/d")),
+                ("re-id cross-camera", reid.get("cross_camera_status", "n/d")),
+                ("calibration M3", m3.get("calibration_status", "n/d")),
+            ]
         )
-        st.markdown("**Reproductibilite**")
-        st.write(
-            {
-                "run_id": manifest.get("run_id", "n/d"),
-                "config_sha256": manifest.get("config_sha256", "n/d"),
-                "zones_sha256": (manifest.get("zones") or {}).get("sha256", "n/d"),
-                "debut (UTC)": manifest.get("created_at_utc", "n/d"),
-                "fin (UTC)": manifest.get("finished_at_utc", "n/d"),
-            }
+        st.markdown("**Reproductibilité**")
+        _field_table(
+            [
+                ("run_id", manifest.get("run_id", "n/d")),
+                ("config_sha256", manifest.get("config_sha256", "n/d")),
+                ("zones_sha256", (manifest.get("zones") or {}).get("sha256", "n/d")),
+                ("début (UTC)", manifest.get("created_at_utc", "n/d")),
+                ("fin (UTC)", manifest.get("finished_at_utc", "n/d")),
+            ]
         )
         st.markdown("**Environnement et versions**")
         st.json(
@@ -342,31 +351,33 @@ def tab_summary(data: RunData) -> None:
                 "versions": manifest.get("versions", {}),
             }
         )
-        st.markdown("**Configuration complete**")
+        st.markdown("**Configuration complète**")
         st.json(manifest.get("config", {}))
 
 
 def tab_zones(data: RunData) -> None:
     metrics, metrics_source = customer_zone_metrics(data)
     if metrics.empty:
-        st.info("Aucune zone observee : `zone_metrics.parquet` absent ou vide.")
+        st.info("Aucune zone observée : `zone_metrics.parquet` absent ou vide.")
         return
     employees = employee_summary(data)
     if metrics_source == "all" and employees["n_tracks"]:
         st.warning(
             "Ce run ne contient pas `zone_metrics_customer.parquet` : les "
-            "compteurs de zones affiches incluent le personnel. Relancez le "
+            "compteurs de zones affichés incluent le personnel. Relancez le "
             "pipeline pour obtenir une vue clients.",
             icon="⚠️",
         )
 
+    st.subheader("Filtres")
+    layer_col, category_col, zone_col = st.columns(3)
     layers = sorted(str(value) for value in metrics["layer"].dropna().unique())
-    layer = st.selectbox("Couche", layers, key="zones_layer")
+    layer = layer_col.selectbox("Couche", layers, key="zones_layer")
     subset = filter_metrics(metrics, layer=layer)
     categories = ["Toutes", *choices(subset, "category")]
-    category = st.selectbox("Categorie", categories, key="zones_category")
+    category = category_col.selectbox("Catégorie", categories, key="zones_category")
     zones = ["Toutes", *zone_names(metrics, layer)]
-    zone = st.selectbox("Zone", zones, key="zones_zone")
+    zone = zone_col.selectbox("Zone", zones, key="zones_zone")
 
     filtered = filter_metrics(
         metrics,
@@ -375,7 +386,7 @@ def tab_zones(data: RunData) -> None:
         zone=None if zone == "Toutes" else zone,
     )
     if filtered.empty:
-        st.info("Aucune zone ne correspond a ces filtres.")
+        st.info("Aucune zone ne correspond à ces filtres.")
         return
 
     st.subheader("Indicateurs par zone (clients)")
@@ -385,7 +396,7 @@ def tab_zones(data: RunData) -> None:
         hide_index=True,
     )
 
-    st.subheader("Personnel — zones designees")
+    st.subheader("Personnel — zones désignées")
     if employees["zones"]:
         st.dataframe(
             pd.DataFrame(employees["zones"]).round(3),
@@ -393,10 +404,10 @@ def tab_zones(data: RunData) -> None:
             hide_index=True,
         )
     else:
-        st.info("Aucune piste employe observee dans ce run.")
+        st.info("Aucune piste employée observée dans ce run.")
     st.caption(
-        "Compteurs employes separes des clients. Heuristique de zone : aucune "
-        "identification de personne n'est realizee."
+        "Compteurs employés séparés des clients. Heuristique de zone : aucune "
+        "identification de personne n'est réalisée."
     )
 
     left, right = st.columns(2)
@@ -452,19 +463,20 @@ def tab_heatmap(data: RunData) -> None:
     if snapshot is None:
         st.info(
             "Heatmap absente : `heatmap.npz` est introuvable ou illisible. "
-            "Aucune image de remplacement n'est inventee."
+            "Aucune image de remplacement n'est inventée."
         )
         return
 
+    st.subheader("Indicateurs")
     columns = st.columns(4)
     columns[0].metric("Points de pied", f"{snapshot['n_points']:,}".replace(",", " "))
-    columns[1].metric("Resolution", f"{snapshot['width']}×{snapshot['height']}")
-    columns[2].metric("Pic de densite", _fmt(snapshot["max_count"], 1))
+    columns[1].metric("Résolution", f"{snapshot['width']}×{snapshot['height']}")
+    columns[2].metric("Pic de densité", _fmt(snapshot["max_count"], 1))
     columns[3].metric("Cellules non nulles", f"{snapshot['nonzero_cells']:,}".replace(",", " "))
 
     render = data.root / "heatmap.png"
     if render.is_file():
-        st.subheader("Rendu gaussien (agregat)")
+        st.subheader("Rendu gaussien (agrégat)")
         st.image(str(render), width="stretch")
 
     st.subheader("Matrice brute interactive")
@@ -478,9 +490,9 @@ def tab_heatmap(data: RunData) -> None:
     figure.update_layout(height=430)
     st.plotly_chart(figure, width="stretch")
     st.caption(
-        "Agregat de points de pied a la resolution de la video : aucune image de "
-        "personne, aucun crop et aucune donnee biometrique. La matrice brute de "
-        "`heatmap.npz` reste la donnee ; le PNG n'est qu'un rendu."
+        "Agrégat de points de pied à la résolution de la vidéo : aucune image de "
+        "personne, aucun crop et aucune donnée biométrique. La matrice brute de "
+        "`heatmap.npz` reste la donnée ; le PNG n'est qu'un rendu."
     )
 
 
@@ -492,9 +504,11 @@ def tab_trajectories(data: RunData) -> None:
         st.info("Aucune trajectoire : `tracks.parquet` absent ou vide.")
         return
 
+    st.subheader("Filtres")
+    layer_col, zone_col = st.columns(2)
     zone_metrics = data.table("zone_metrics")
     layers = [("functional", "Fonctionnelle"), ("commercial", "Commerciale")]
-    layer_key = st.selectbox(
+    layer_key = layer_col.selectbox(
         "Couche",
         [key for key, _ in layers],
         format_func=dict(layers).get,
@@ -503,7 +517,7 @@ def tab_trajectories(data: RunData) -> None:
     zone_column = "functional_zone_id" if layer_key == "functional" else "commercial_zone_id"
 
     zones = ["Toutes", *zone_names(zone_metrics, layer_key)] if not zone_metrics.empty else ["Toutes"]
-    zone = st.selectbox("Zone", zones, key="traj_zone")
+    zone = zone_col.selectbox("Zone", zones, key="traj_zone")
 
     subset = tracks
     if zone != "Toutes" and not zone_metrics.empty:
@@ -513,16 +527,16 @@ def tab_trajectories(data: RunData) -> None:
         if not match.empty and zone_column in subset.columns:
             subset = subset[subset[zone_column] == int(match["zone_id"].iloc[0])]
     if subset.empty:
-        st.info("Aucune trajectoire ne correspond a ces filtres.")
+        st.info("Aucune trajectoire ne correspond à ces filtres.")
         return
 
     track_ids = sorted(subset["track_id"].unique())
     if not track_ids:
-        st.info("Aucune trajectoire dans cette selection.")
+        st.info("Aucune trajectoire dans cette sélection.")
         return
     upper = min(30, len(track_ids))
     limit = st.slider(
-        "Nombre de tracks affiches",
+        "Nombre de tracks affichés",
         1,
         upper,
         min(8, upper),
@@ -552,13 +566,13 @@ def tab_trajectories(data: RunData) -> None:
     )
     st.plotly_chart(figure, width="stretch")
     st.caption(
-        "Coordonnees en pixels, sans calibration metrique. Les tracks sont des "
-        "identites de suivi, pas des personnes identifiees."
+        "Coordonnées en pixels, sans calibration métrique. Les tracks sont des "
+        "identités de suivi, pas des personnes identifiées."
     )
 
     visits = data.table("visits")
     if not visits.empty:
-        with st.expander("Visites reconstituees (MS5)"):
+        with st.expander("Visites reconstituées (MS5)"):
             st.dataframe(
                 select_columns(
                     visits,
@@ -596,13 +610,13 @@ def tab_m3(data: RunData) -> None:
     if source == "engagement":
         st.warning(
             "`observations.parquet` absent : repli sur `engagement.parquet`. Les codes "
-            "compacts et l'accord sont recalcules avec la meme regle que le pipeline ; "
-            "aucune decision n'est inventee.",
+            "compacts et l'accord sont recalculés avec la même règle que le pipeline ; "
+            "aucune décision n'est inventée.",
             icon="⚠️",
         )
     st.caption(
-        "Les preuves M3 affichees concernent les clients : les pistes classes "
-        "employes par zone sont exclues."
+        "Les preuves M3 affichées concernent les clients : les pistes classées "
+        "employés par zone sont exclues."
     )
 
     zone_metrics = data.table("zone_metrics")
@@ -611,15 +625,16 @@ def tab_m3(data: RunData) -> None:
         st.info("Aucune couche exploitable dans les preuves M3.")
         return
 
+    st.subheader("Filtres")
     columns = st.columns(5)
     layer = columns[0].selectbox("Couche", layers, key="m3_layer")
     layer_subset = filter_m3(frame, zone_metrics, layer=layer)
     categories = ["Toutes", *choices(layer_subset, "category")]
-    category = columns[1].selectbox("Categorie", categories, key="m3_category")
+    category = columns[1].selectbox("Catégorie", categories, key="m3_category")
     zones = ["Toutes", *zone_names(zone_metrics, layer)]
     zone = columns[2].selectbox("Zone", zones, key="m3_zone")
     decision = columns[3].selectbox(
-        "Decision DST",
+        "Décision DST",
         list(DECISION_LABELS),
         format_func=DECISION_LABELS.get,
         key="m3_decision",
@@ -641,7 +656,7 @@ def tab_m3(data: RunData) -> None:
         agreement=None if agreement == "Toutes" else agreement,
     )
     if filtered.empty:
-        st.info("Aucune observation M3 ne correspond a ces filtres.")
+        st.info("Aucune observation M3 ne correspond à ces filtres.")
         return
 
     counts = agreement_counts(filtered)
@@ -649,10 +664,10 @@ def tab_m3(data: RunData) -> None:
     metrics[0].metric("Observations", counts["n"])
     metrics[1].metric("Accord", counts["agree"])
     metrics[2].metric("Partiel", counts["partial"])
-    metrics[3].metric("Desaccord", counts["disagree"])
+    metrics[3].metric("Désaccord", counts["disagree"])
     metrics[4].metric("Taux d'accord", _fmt(float(counts["agreement_rate"]) * 100, 1, " %"))
 
-    st.subheader("Detail des preuves")
+    st.subheader("Détail des preuves")
     st.dataframe(
         select_columns(filtered, M3_COLUMNS).round(3),
         width="stretch",
@@ -660,7 +675,7 @@ def tab_m3(data: RunData) -> None:
     )
 
     if {"weighted_score", "dst_belief"} <= set(filtered.columns):
-        st.subheader("Score pondere vs croyance Dempster-Shafer")
+        st.subheader("Score pondéré vs croyance Dempster-Shafer")
         figure = px.scatter(
             filtered,
             x="weighted_score",
@@ -671,7 +686,7 @@ def tab_m3(data: RunData) -> None:
                 for column in ("zone_name", "track_uid", "decision", "dst_uncertainty", "dst_conflict")
                 if column in filtered.columns
             ],
-            labels={"weighted_score": "score pondere", "dst_belief": "Bel(E)"},
+            labels={"weighted_score": "score pondéré", "dst_belief": "Bel(E)"},
         )
         figure.add_shape(
             type="line",
@@ -684,8 +699,8 @@ def tab_m3(data: RunData) -> None:
         figure.update_layout(height=430)
         st.plotly_chart(figure, width="stretch")
         st.caption(
-            "Ecart a la diagonale = divergence entre la lecture additive et la theorie "
-            "des fonctions de croyance. `undecided` signale un manque d'evidence, pas "
+            "Écart à la diagonale = divergence entre la lecture additive et la théorie "
+            "des fonctions de croyance. `undecided` signale un manque d'évidence, pas "
             "une erreur."
         )
 
@@ -695,7 +710,7 @@ def tab_m3(data: RunData) -> None:
         if "layer" in display.columns:
             display = display[display["layer"] == layer]
         if not display.empty:
-            st.subheader("Agregation par zone")
+            st.subheader("Agrégation par zone")
             st.dataframe(
                 select_columns(
                     display,
@@ -717,9 +732,9 @@ def tab_m3(data: RunData) -> None:
 
     calibration = (data.manifest.get("m3") or {}).get("calibration_status", "PENDING")
     st.caption(
-        "L'accord mesure la coherence interne de deux heuristiques, pas leur justesse "
-        f"terrain. Calibration M3 : `{calibration}` tant qu'aucune etiquette "
-        "`observation_id,label` n'existe. Engagement observe ≠ intention d'achat."
+        "L'accord mesure la cohérence interne de deux heuristiques, pas leur justesse "
+        f"terrain. Calibration M3 : `{calibration}` tant qu'aucune étiquette "
+        "`observation_id,label` n'existe. Engagement observé ≠ intention d'achat."
     )
 
 
@@ -748,7 +763,7 @@ def main() -> None:
     data = cached_run(str(run_dir))
     render_header(data)
 
-    tabs = st.tabs(["Synthese", "Zones", "Heatmap", "Trajectoires", "Preuves M3"])
+    tabs = st.tabs(["Synthèse", "Zones", "Heatmap", "Trajectoires", "Preuves M3"])
     with tabs[0]:
         tab_summary(data)
     with tabs[1]:

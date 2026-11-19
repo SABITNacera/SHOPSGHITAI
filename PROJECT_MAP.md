@@ -771,14 +771,14 @@ Sur le clip complet, l'ignorance moyenne est **0,0376** (max 0,0689) et le confl
 
 ### 1.17 MS7 — Dashboard analytique (2026-11-14)
 
-**Objet.** MS6 est livré. MS7 demande une GUI locale stable pour restituer les artefacts, avec cinq vues, des états vides explicites, des messages de qualité et l'avertissement « engagement observé ≠ intention d'achat ».
+**Objet.** MS6 est livré. MS7 demande une GUI locale stable pour restituer les artefacts, avec cinq vues, des états vides explicites et des messages de qualité. L'avertissement « engagement observé ≠ intention d'achat » faisait partie de la demande initiale mais a été retiré de l'en-tête à la demande de l'auteur (D-33).
 
 **Livré.**
 
 - `src/shopsight/dashboard/data.py` : couche de données pure, sans Streamlit — chargement tolérant aux artefacts absents ou corrompus, filtres `video_id`/couche/catégorie/zone/décision/accord, normalisation M3 (`observations.parquet` prioritaire, repli `engagement.parquet` avec les **mêmes** fonctions que le pipeline), compteurs d'accord, lecture de la heatmap brute et détection de colonnes PII.
 - `src/shopsight/dashboard/app.py` : rendu Streamlit seul, cinq vues **Synthèse, Zones, Heatmap, Trajectoires, Preuves M3**. La barre latérale filtre d'abord par `video_id` (regroupement des runs partageant la même vidéo et le même SHA-256), puis par run.
 - États vides et messages explicites : manifeste absent, artefact absent ou illisible, run vide, filtres sans résultat. Aucun chiffre n'est fabriqué pour combler une absence.
-- Transparence : avertissement `same_clip`, avertissement sémantique, bloc de qualité (statuts tracking/Re-ID/calibration), limites et traçabilité (hashes, configuration, versions).
+- Transparence (après D-33) : alerte sur les artefacts absents conservée, bloc de qualité (statuts tracking/Re-ID/calibration, `evaluation_scope`), limites et traçabilité (hashes, configuration, versions). Les deux bandeaux conceptuels de l'en-tête ont été retirés ; les garde-fous restent dans la documentation (§1.21).
 - Confidentialité : seules des tables agrégées et la matrice de densité `heatmap.npz` sont lues. Aucune frame vidéo, aucun crop, aucun visage, aucun descripteur biométrique. Une colonne interdite (`face`, `crop`, `image`, `embedding`, etc.) interrompt l'affichage et est signalée.
 - `scripts/bench_dashboard.py` : tuilage d'un run réel court jusqu'à une échelle 1 h, puis exécution du script complet via `streamlit.testing.v1.AppTest` (cinq onglets, données et figures Plotly), à froid puis à chaud.
 - `docs/MS7_ACCEPTANCE.md` : checklist d'acceptation manuelle, volontairement **non signée**.
@@ -787,7 +787,7 @@ Sur le clip complet, l'ignorance moyenne est **0,0376** (max 0,0689) et le confl
 
 **Ce que MS7 ne prouve pas.** Le benchmark porte sur des artefacts **synthétiques d'échelle 1 h**, pas sur une vraie vidéo de 1 h ; il mesure l'exécution headless, pas la peinture du navigateur. Ces deux points restent **`PENDING`** (§5). La checklist d'acceptation manuelle n'est pas signée : l'assistant ne peut pas attester à la place de l'auteur. Aucune de ces limites n'autorise à déclarer la porte MS7 entièrement franchie.
 
-**Décision (D-24) :** le dashboard est livré comme **couche de données testable + rendu Streamlit**, avec cinq vues, filtres `video_id`/couche/catégorie/zone, états vides explicites, garde PII et avertissement sémantique. La performance est vérifiée sur des artefacts tuilés à l'échelle 1 h ; la validation sur une vraie vidéo de 1 h, le rendu navigateur et la signature manuelle restent `PENDING`.
+**Décision (D-24) :** le dashboard est livré comme **couche de données testable + rendu Streamlit**, avec cinq vues, filtres `video_id`/couche/catégorie/zone, états vides explicites, garde PII et, à l'origine, un avertissement sémantique (retiré de l'en-tête par D-33). La performance est vérifiée sur des artefacts tuilés à l'échelle 1 h ; la validation sur une vraie vidéo de 1 h, le rendu navigateur et la signature manuelle restent `PENDING`.
 
 ### 1.18 Correction ciblée des métriques legacy (2026-11-15)
 
@@ -918,6 +918,8 @@ Le déterminisme est donc **indépendant des poids** : la Re-ID n'utilise plus d
 **Règle.** Une revendication de **généralisation du pipeline** ou de **justesse d'identité** ne peut être ajoutée que si la ligne correspondante passe de `PENDING` à « revendiquée » avec sa mesure et son protocole. Le déterminisme, la cohérence arithmétique et la cohérence interne entre deux heuristiques **ne sont pas** des preuves de justesse. Le modèle externe `yolo11n_person_conf050.pt` reste **non adopté** : identique à `T44` (D-17) et inférieur à `best.pt` sur le seul split défendable (0,852 / 0,372 contre 0,911 / 0,594, D-19).
 
 **Décision (D-28) :** registre des revendications adopté ; aucune mention de « généralisation » ou de « justesse d'identité » n'est ajoutée sans la mesure correspondante. `models/best.pt` reste le modèle de production ; le modèle externe n'est pas adopté.
+
+**Mise en œuvre dans l'interface (D-33) :** les bandeaux `same_clip` et « engagement observé ≠ intention d'achat » ne sont plus affichés en haut du dashboard ; l'alerte sur les artefacts absents reste visible et `evaluation_scope` demeure dans le bloc « Qualité, limites et traçabilité ». Le registre ci-dessus reste la référence opposable.
 
 ### 1.22 Port ciblé depuis le zip externe (2026-11-16)
 
@@ -1057,7 +1059,7 @@ historique `Tracks detected in the areas` (D-31).
 
 | Aspect | Comportement retenu |
 |---|---|
-| Libellé | Nouveau KPI français `Tracks observés dans au moins une zone`, affiché dans la vue Synthese à côté du libellé anglais inchangé (dashboard à 7 colonnes). |
+| Libellé | Nouveau KPI français `Tracks observés dans au moins une zone`, affiché à côté du libellé anglais inchangé ; 7 colonnes à la livraison (D-32), réorganisé en sections par D-33. |
 | Calcul | `tracks_observed_in_zone()` dans `dashboard/data.py`, **dédié** : dénombre les `track_uid` distincts ayant au moins une observation en zone valide. `tracks_in_zones()` garde son calcul historique (`None` sur artefact vide, aucun filtre de validité de zone). |
 | Zone valide | `layer` et `zone_id` non nuls ; repli sur `zone_name` pour les runs anciens sans `zone_id`. `zone_id = 0` est une valeur valide (test de non-nullité, pas de vérité). |
 | Cas limites | Une piste vue dans plusieurs zones est comptée une fois ; sans zone valide elle est exclue ; un fichier vide donne `0` ; l'absence d'identifiant de piste exploitable donne `None` (« n/d »), jamais une valeur inventée. |
@@ -1076,6 +1078,32 @@ erreur.
 
 **Décision (D-32) :** calcul dédié sous libellé français, sans altérer D-31.
 Détail : §7.2, D-32.
+
+### 1.26 Refonte de lisibilité du dashboard (2026-11-19)
+
+**Objet.** À la demande de l'auteur, rendre l'interface plus lisible et claire
+dans les **cinq vues**, sans changer les calculs ni les artefacts.
+
+| Vue | Adaptation |
+|---|---|
+| En-tête | Les deux bandeaux conceptuels (`same_clip`, « engagement observé ≠ intention d'achat ») sont retirés ; l'alerte sur les artefacts absents est conservée. `evaluation_scope` reste dans le bloc « Qualité, limites et traçabilité » (§1.21). |
+| Synthèse | 7 métriques sur une seule ligne remplacées par « Volume et traitement » (4), « Engagement et réconciliation » (3) et « Personnel (heuristique de zone) » (2). Libellés courts à l'affichage ; noms exacts D-31/D-32 conservés dans l'aide. |
+| Zones / Trajectoires / Preuves M3 | Filtres regroupés sous un titre « Filtres » et alignés en colonnes. |
+| Toutes les vues | Paires libellé/valeur affichées sous forme de tableau au lieu de dictionnaires Python bruts ; orthographe et accents corrigés. |
+
+**Limite opposable.** Aucune valeur ni méthode de calcul n'est modifiée : les
+deux KPI de pistes gardent leurs libellés exacts dans l'aide et les documents
+(D-31, D-32), et le retrait des bandeaux n'ajoute aucune revendication
+(§1.21). Le personnel reste exclu des compteurs clients et signalé comme
+heuristique.
+
+**Validation exécutée.** 5 tests de structure ajoutés à
+`tests/test_dashboard.py` (sections de la Synthèse, libellés courts et noms
+exacts, absence de dictionnaires bruts, contenu de l'en-tête, groupement des
+filtres), rouges avant implémentation puis verts. Suite **366 → 371 tests**,
+0 échec, Ruff 0 erreur.
+
+**Décision (D-33) :** refonte présentationnelle seule ; détail : §7.2, D-33.
 
 ---
 
@@ -1650,7 +1678,7 @@ Critères de sortie :
 | Invariants de linkage et visites | **clos** | Zéro cycle, zéro chevauchement temporel, un successeur/prédécesseur au plus, couverture complète, `Σ n_observations` conservé ; 15 liens / 82 visites sur le run complet (§1.15). |
 | Invariants M3 (`Bel/Pl/U/K`, `u_max`, accord) | **clos** | 17/17 contrôles sur les deux runs réels ; masses normalisées, `Pl = Bel + U`, aucune décision `E` au-delà de `u_max`, 196 `agree` / 22 `partial` / 2 `disagree` (§1.16, D-23). |
 | Calibration M3 (AUC, Brier) | **`PENDING`** | Fournir `annotations/m3_labels.csv` (`observation_id,label`, ≥ 50 étiquettes avec les deux classes), puis lancer `scripts/evaluate_m3.py --run <run> --labels <csv>` ; sans labels, `metrics = null` et aucune calibration n'est revendiquée (§1.16, D-23). |
-| Dashboard : filtres, états vides, garde PII | **clos** | `tests/test_dashboard.py` couvre chargement, artefacts absents/corrompus, filtres, repli M3, heatmap et colonnes interdites ; `AppTest` exécute les 5 vues sans exception (§1.17, D-24). |
+| Dashboard : filtres, états vides, garde PII | **clos** | `tests/test_dashboard.py` couvre chargement, artefacts absents/corrompus, filtres, repli M3, heatmap, colonnes interdites et structure de lisibilité (D-33) ; `AppTest` exécute les 5 vues sans exception (§1.17, D-24). |
 | Performance dashboard sur artefacts d'échelle 1 h | **clos, portée synthétique** | run réel tuilé ×37 (3 625,678 s) ; médiane à chaud 0,4427 s, max **0,4566 s** < 2 s ; portée `synthetic_1h_scale` (§1.17). |
 | Vraie vidéo de 1 h pour le dashboard | **`PENDING`** | Fournir les artefacts d'une vidéo de 1 h, puis relancer `scripts/bench_dashboard.py --run <run>` sans tuilage ; aucune performance réelle n'est revendiquée avant cette mesure (§1.17, D-24). |
 | Rendu navigateur du dashboard | **`PENDING`** | Instrumenter la peinture et la latence locale dans un navigateur ; le benchmark actuel mesure l'exécution headless, pas le rendu (§1.17, D-24). |
@@ -1745,7 +1773,8 @@ Critères de sortie :
 | D-29 | **Zip externe rejeté, trois idées portées dans le produit (2026-11-16)** : `cctv_heatmap_corrige(5).zip` n'est pas adopté (cp1252, `fuse_score` absent, `UniqueIdGuard` qui réécrit des identifiants valides, compteur de zone périmé, `distance_m` non calibrée par défaut). Sont portés dans `src/shopsight/` : hystérésis temporelle de zone (`zone_enter_frames`/`zone_exit_frames`), revisite seuillée (`zone_min_revisit_absence_s`), couverture caméra (`--coverage`, masque et compteurs dans `heatmap.npz` et le manifeste), distance optionnelle (`--ppm`, `track_metrics.parquet`, `distance_m` seulement si calibrée). | Le legacy reste figé ; les apports sont testés (280 → **325 tests**, 0 échec, Ruff 0 erreur). Aucune revendication nouvelle : le masque de couverture est manuel, `--ppm` ne corrige pas la perspective, et la justesse d'identité ou la généralisation du pipeline restent `PENDING` (§1.21). Détail : §1.22. |
 | D-30 | **Démonstration live séparée, hors produit (2026-11-16)** : `scripts/live_preview.py` affiche YOLO11 + ByteTrack sur webcam, RTSP ou fichier, avec overlay de zones instantanées, débit traité et latence d'inférence. Watermark obligatoire `DEMO LIVE - NON EVALUEE`, identifiants du tracker uniquement, identifiants RTSP masqués, **aucun artefact écrit** et aucune métrique produit calculée. 10 tests dédiés ; suite **329 → 339 tests**, 0 échec, Ruff 0 erreur. | Le produit reste offline : aucune promesse de streaming, aucun mode `shopsight live`. Le smoke test de 2 frames (`0,53 fps`, latence moyenne 1 881,9 ms) n'est pas un benchmark (modèle à froid, CPU 2 cœurs) et n'autorise aucune revendication de temps réel. La fenêtre webcam/RTSP et un éventuel GPU restent `PENDING` sur la machine cible. Détail : §1.23. |
 | D-31 | **Personnel par zone désignée `employee_zone` (2026-11-18, à la demande de l'auteur)** : `caisse` est marquée `employee_zone` dans `config/zones.json` et `legacy/cctv_heatmap/zones.json`. Une piste observée dans une zone désignée est classée employé pour tout le run (`src/shopsight/employee.py`, `legacy/cctv_heatmap/core/employee.py`). Les employés sont exclus des compteurs clients (produit : `zone_metrics_customer.parquet`, `zone_engagement`, M3, heatmap, trajectoires ; legacy : séparation avant Re-ID/linker/métriques/heatmap) et disposent d'un compteur séparé avec score d'engagement (`employee_tracks.parquet`, `manifest.employee_zone`, `employee_metrics_summary.csv`, section dashboard). `n_tracks`, `Tracks par zone` et `Tracks detected in the areas` restent inchangés. 17 tests ajoutés ; suite **339 → 356 tests**, 0 échec, Ruff 0 erreur. | Il s'agit d'une **heuristique de zone**, pas d'une identification : un client traversant la caisse peut être classé employé. Sans vérité terrain annotée, aucune justesse d'identité n'est revendiquée et la validation de cette règle reste `PENDING` (§1.24, §5). Les anciens fichiers `zones.json` sans drapeau restent valides. Détail : §1.24. |
-| D-32 | **KPI « Tracks observés dans au moins une zone » (2026-11-19, à la demande de l'auteur)** : nouveau libellé français et fonction dédiée `tracks_observed_in_zone()` dans `dashboard/data.py`, affichés à côté du KPI historique inchangé (dashboard 7 colonnes). Zone valide = `layer` et `zone_id` non nuls (repli `zone_name`) ; déduplication par `track_uid`, `0` sur fichier vide, `None` si identifiant inexploitable, personnel exclu. 10 tests ajoutés ; suite **356 → 366 tests**, 0 échec, Ruff 0 erreur. | Le calcul historique `tracks_in_zones()` et le libellé `Tracks detected in the areas` ne sont pas modifiés (D-31). Aucun changement de détection, tracking ou Re-ID, aucun artefact nouveau. Ce chiffre compte des pistes, **pas des clients uniques** : aucune revendication d'identité ou de justesse Re-ID. Détail : §1.25. |
+| D-32 | **KPI « Tracks observés dans au moins une zone » (2026-11-19, à la demande de l'auteur)** : nouveau libellé français et fonction dédiée `tracks_observed_in_zone()` dans `dashboard/data.py`, affichés à côté du KPI historique inchangé (7 colonnes à la livraison, réorganisé en sections par D-33). Zone valide = `layer` et `zone_id` non nuls (repli `zone_name`) ; déduplication par `track_uid`, `0` sur fichier vide, `None` si identifiant inexploitable, personnel exclu. 10 tests ajoutés ; suite **356 → 366 tests**, 0 échec, Ruff 0 erreur. | Le calcul historique `tracks_in_zones()` et le libellé `Tracks detected in the areas` ne sont pas modifiés (D-31). Aucun changement de détection, tracking ou Re-ID, aucun artefact nouveau. Ce chiffre compte des pistes, **pas des clients uniques** : aucune revendication d'identité ou de justesse Re-ID. Détail : §1.25. |
+| D-33 | **Refonte de lisibilité du dashboard (2026-11-19, à la demande de l'auteur)** : cinq vues réorganisées — Synthèse en sections « Volume et traitement » / « Engagement et réconciliation » / « Personnel (heuristique de zone) », filtres regroupés dans Zones, Trajectoires et Preuves M3, dictionnaires Python remplacés par des tableaux libellé/valeur, accents corrigés. Libellés courts à l'affichage (`Tracks en zone (hist.)`, `Tracks en zone`, `Engagement clients`, `Employés`) ; noms exacts D-31/D-32 conservés dans l'aide et les docs. Les deux bandeaux conceptuels de l'en-tête sont retirés, l'alerte « artefacts absents » conservée et `evaluation_scope` maintenu dans le bloc qualité. 5 tests de structure ajoutés ; suite **366 → 371 tests**, 0 échec, Ruff 0 erreur. | Présentation seule : aucune valeur, aucun calcul, aucun artefact et aucun mécanisme de détection/tracking/Re-ID modifié. Le retrait des bandeaux n'ajoute aucune revendication (§1.21) et le statut heuristique du personnel reste documenté. Détail : §1.26. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 

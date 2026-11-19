@@ -348,12 +348,81 @@ def test_column_policy_detects_forbidden_columns() -> None:
     assert column_policy_violations({"tracks": pd.DataFrame({"x": [1]})}) == []
 
 
-def test_importing_app_keeps_five_declared_views() -> None:
+def _app_source() -> str:
     app = Path(__file__).resolve().parents[1] / "src" / "shopsight" / "dashboard" / "app.py"
-    source = app.read_text(encoding="utf-8")
-    assert '["Synthese", "Zones", "Heatmap", "Trajectoires", "Preuves M3"]' in source
-    for fragment in ("engagement observe", "Artefacts absents", "Aucun run"):
+    return app.read_text(encoding="utf-8")
+
+
+def _function_source(source: str, name: str) -> str:
+    start = source.index(f"def {name}(")
+    end = source.find("\ndef ", start + 1)
+    return source[start:] if end == -1 else source[start:end]
+
+
+def test_importing_app_keeps_five_declared_views() -> None:
+    source = _app_source()
+    assert (
+        'st.tabs(["Synthèse", "Zones", "Heatmap", "Trajectoires", "Preuves M3"])'
+        in source
+    )
+    for fragment in ("engagement observé", "Artefacts absents", "Aucun run"):
         assert fragment.lower() in source.lower()
+
+
+def test_summary_groups_kpis_into_readable_sections() -> None:
+    source = _function_source(_app_source(), "tab_summary")
+    for heading in (
+        "Volume et traitement",
+        "Engagement et réconciliation",
+        "Personnel (heuristique de zone)",
+    ):
+        assert f'st.subheader("{heading}")' in source
+    assert "st.columns(7)" not in source
+    assert "st.columns(4)" in source
+    assert "st.columns(3)" in source
+
+
+def test_short_kpi_labels_keep_full_names_in_help() -> None:
+    source = _function_source(_app_source(), "tab_summary")
+    data_path = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "shopsight"
+        / "dashboard"
+        / "data.py"
+    )
+    data_source = data_path.read_text(encoding="utf-8")
+    assert '"Tracks en zone (hist.)"' in source
+    assert '"Tracks en zone"' in source
+    assert "TRACKS_IN_ZONES_LABEL" in source
+    assert "TRACKS_OBSERVED_IN_ZONE_LABEL" in source
+    assert 'TRACKS_IN_ZONES_LABEL = "Tracks detected in the areas"' in data_source
+    assert (
+        'TRACKS_OBSERVED_IN_ZONE_LABEL = "Tracks observés dans au moins une zone"'
+        in data_source
+    )
+    assert '"Engagement clients"' in source
+    assert "Taux d'engagement (clients)" in source
+
+
+def test_raw_dictionaries_are_not_rendered() -> None:
+    source = _app_source()
+    assert "st.write({" not in source
+    assert "def _field_table(" in source
+
+
+def test_header_keeps_only_missing_artifact_warning() -> None:
+    source = _function_source(_app_source(), "render_header")
+    assert "Artefacts absents" in source
+    assert "Portee" not in source
+    assert "same_clip" not in source
+    assert "intention d'achat" not in source
+
+
+def test_filters_are_grouped_in_each_view() -> None:
+    source = _app_source()
+    for name in ("tab_zones", "tab_trajectories", "tab_m3"):
+        assert 'st.subheader("Filtres")' in _function_source(source, name)
 
 
 def test_heatmap_save_leaves_video_untouched(tmp_path) -> None:

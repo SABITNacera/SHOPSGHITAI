@@ -374,11 +374,17 @@ relancer le pipeline.
   (`observations.parquet` -> `engagement.parquet` avec les memes fonctions que
   le pipeline), compteurs d'accord, lecture de la heatmap brute et detection de
   colonnes PII.
-- `dashboard/app.py` : cinq vues **Synthese, Zones, Heatmap, Trajectoires,
+- `dashboard/app.py` : cinq vues **Synthèse, Zones, Heatmap, Trajectoires,
   Preuves M3**. La barre laterale filtre d'abord par `video_id`, puis par run.
-- Chaque vue affiche un etat vide explicite et un message de qualite ; les
-  avertissements `same_clip` et « engagement observe != intention d'achat » sont
-  visibles. Aucune image brute de personne, aucun crop, aucune PII.
+  La Synthèse répartit les indicateurs en sections « Volume et traitement »,
+  « Engagement et réconciliation », « Personnel (heuristique de zone) » et
+  « Preuves M3 » ; les filtres des autres vues sont alignés et les paires
+  libellé/valeur remplacent les dictionnaires Python bruts (D-33).
+- Chaque vue affiche un etat vide explicite. L'alerte sur les artefacts absents
+  reste visible ; les deux bandeaux concepts (`same_clip` et « engagement
+  observé ≠ intention d'achat ») ont été retirés de l'en-tête (D-33), la portée
+  restant consultable dans « Qualité, limites et traçabilité ». Aucune image
+  brute de personne, aucun crop, aucune PII.
 - `scripts/bench_dashboard.py` tuile un run reel court jusqu'a 1 h et execute
   le script complet via `streamlit.testing.v1.AppTest`.
 
@@ -492,7 +498,7 @@ d'identite n'est revendiquee ; cette ligne du registre (§1.13) reste
 
 ### 1.16 KPI de reconciliation « Tracks observés dans au moins une zone » (2026-11-19)
 
-Un second KPI est affiche dans la vue Synthese, **a cote** de
+Un second KPI est affiche dans la vue Synthèse, **a cote** de
 `Tracks detected in the areas` qui reste inchange (D-31) :
 
 - entree : `observations.parquet` ; sortie : nombre de `track_uid` distincts
@@ -613,7 +619,7 @@ Checklist d'acceptation manuelle : `docs/MS7_ACCEPTANCE.md` (signature `PENDING`
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
 
-Etat au 2026-11-19 : **366 tests, 0 echec**, Ruff 0 erreur.
+Etat au 2026-11-19 : **371 tests, 0 echec**, Ruff 0 erreur.
 
 ### 3.5 Datasets et evaluation de detection
 
