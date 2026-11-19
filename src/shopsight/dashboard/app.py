@@ -115,6 +115,14 @@ def sidebar(runs_root: str, default_run: str | None) -> str | None:
     selected = st.sidebar.selectbox("Run", candidates, index=index)
     st.sidebar.divider()
     st.sidebar.caption("Le dashboard ne recalcule rien : il lit les artefacts.")
+    with st.sidebar.expander("Site vitrine (hors produit)"):
+        st.markdown(
+            "**Vitrine institutionnelle et commerciale** distincte du produit "
+            "technique évalué. Aucune interface d'analyse vidéo. "
+            "Aucune métrique nouvelle."
+        )
+        st.markdown("[Ouvrir la vitrine](http://127.0.0.1:8765/)")
+        st.caption("Nécessite : `py -3 -m http.server 8765 --directory web`")
     return selected
 
 

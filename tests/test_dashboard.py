@@ -425,6 +425,25 @@ def test_filters_are_grouped_in_each_view() -> None:
         assert 'st.subheader("Filtres")' in _function_source(source, name)
 
 
+def test_sidebar_links_static_showcase_as_out_of_product() -> None:
+    source = _function_source(_app_source(), "sidebar")
+    assert "Site vitrine (hors produit)" in source
+    assert "http://127.0.0.1:8765/" in source
+    assert "py -3 -m http.server 8765 --directory web" in source
+    assert "aucune métrique nouvelle" in source.lower()
+
+
+def test_showcase_documentation_keeps_e6_and_out_of_product_scope() -> None:
+    root = Path(__file__).resolve().parents[1]
+    readme = (root / "web" / "README.md").read_text(encoding="utf-8")
+    assert "Vitrine institutionnelle" in readme
+    assert "E6" in readme
+    assert "0,915" in readme
+    assert "0,911" in readme
+    index = (root / "web" / "index.html").read_text(encoding="utf-8")
+    assert "n'est pas une interface fonctionnelle" in index
+
+
 def test_heatmap_save_leaves_video_untouched(tmp_path) -> None:
     accumulator = HeatmapAccumulator(width=4, height=3)
     accumulator.add(0, 0)
