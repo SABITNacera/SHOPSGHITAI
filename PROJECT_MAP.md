@@ -913,6 +913,7 @@ Le déterminisme est donc **indépendant des poids** : la Re-ID n'utilise plus d
 | **Démonstration live** (`scripts/live_preview.py`) | **Hors produit, non évaluée** | Aucun artefact, watermark `DEMO LIVE - NON EVALUEE`, zones instantanées, identifiants du tracker (D-30) | Ne peut pas être présentée comme le produit, comme une mesure de temps réel ou comme une preuve d'identité ; une revendication exigerait un débit mesuré sur la machine cible et un protocole dédié. |
 | **Reproductibilité legacy** | **Revendiquée** | Deux runs byte-identiques, trois SHA-256 (§1.19) ; indépendant des poids (§1.20) | Déjà mesurée. Ne dit rien de la justesse. |
 | **Classification du personnel** (`employee_zone`) | **Heuristique — non revendiquée comme identité** | Une piste observée en zone désignée (`caisse`) est classée employé pour tout le run (§1.24, D-31) ; aucun visage, aucun descripteur biométrique, aucune vérité terrain | Fournir des labels terrain distincts employés/clients, puis mesurer la justesse de la règle ; un client traversant la caisse peut être classé employé. |
+| **KPI « Tracks observés dans au moins une zone »** | **Mesuré sur artefacts — non revendiqué comme identité** | Comptage dédié des `track_uid` distincts avec observation en zone valide dans `observations.parquet`, personnel exclu (§1.25, D-32) ; 10 tests dédiés | Ne peut pas être présenté comme un nombre de clients uniques : une piste n'est pas nécessairement une personne ; la justesse du Re-ID reste `PENDING`. |
 
 **Règle.** Une revendication de **généralisation du pipeline** ou de **justesse d'identité** ne peut être ajoutée que si la ligne correspondante passe de `PENDING` à « revendiquée » avec sa mesure et son protocole. Le déterminisme, la cohérence arithmétique et la cohérence interne entre deux heuristiques **ne sont pas** des preuves de justesse. Le modèle externe `yolo11n_person_conf050.pt` reste **non adopté** : identique à `T44` (D-17) et inférieur à `best.pt` sur le seul split défendable (0,852 / 0,372 contre 0,911 / 0,594, D-19).
 
@@ -1047,6 +1048,34 @@ compteur et d'un score séparés ; les KPIs `Tracks suivis`, `Tracks par zone` e
 `Tracks detected in the areas` ne sont pas modifiés. Aucune revendication
 d'identité n'est ajoutée : l'heuristique reste explicitement documentée comme
 telle et la vérité terrain nécessaire à sa validation reste `PENDING` (§5).
+
+### 1.25 KPI « Tracks observés dans au moins une zone » (2026-11-19)
+
+**Objet.** À la demande de l'auteur, ajouter un KPI de réconciliation qui compte
+les pistes observées dans au moins une zone du magasin, sans toucher au KPI
+historique `Tracks detected in the areas` (D-31).
+
+| Aspect | Comportement retenu |
+|---|---|
+| Libellé | Nouveau KPI français `Tracks observés dans au moins une zone`, affiché dans la vue Synthese à côté du libellé anglais inchangé (dashboard à 7 colonnes). |
+| Calcul | `tracks_observed_in_zone()` dans `dashboard/data.py`, **dédié** : dénombre les `track_uid` distincts ayant au moins une observation en zone valide. `tracks_in_zones()` garde son calcul historique (`None` sur artefact vide, aucun filtre de validité de zone). |
+| Zone valide | `layer` et `zone_id` non nuls ; repli sur `zone_name` pour les runs anciens sans `zone_id`. `zone_id = 0` est une valeur valide (test de non-nullité, pas de vérité). |
+| Cas limites | Une piste vue dans plusieurs zones est comptée une fois ; sans zone valide elle est exclue ; un fichier vide donne `0` ; l'absence d'identifiant de piste exploitable donne `None` (« n/d »), jamais une valeur inventée. |
+| Compatibilité | colonne `is_employee` : les pistes employés restent exclues. Aucun changement de détection, de tracking ou de Re-ID ; aucun artefact ni schéma modifié. |
+
+**Limite opposable.** Ce KPI mesure des **pistes**, pas des personnes : il n'est
+ni un nombre de clients uniques, ni une preuve que deux observations d'un même
+`track_uid` appartiennent à un même individu. La justesse d'identité reste
+`PENDING` (§1.21, §5) ; aucune affirmation de ce type n'est ajoutée.
+
+**Validation exécutée.** `tests/test_tracks_in_zones_kpi.py` (10 tests :
+invariance de l'ancien KPI, libellé, déduplication, zone invalide, `zone_id = 0`,
+fichier vide, données manquantes, repli `zone_name`, exclusion employés), rouge
+avant implémentation puis vert. Suite **356 → 366 tests**, 0 échec, Ruff 0
+erreur.
+
+**Décision (D-32) :** calcul dédié sous libellé français, sans altérer D-31.
+Détail : §7.2, D-32.
 
 ---
 
@@ -1716,6 +1745,7 @@ Critères de sortie :
 | D-29 | **Zip externe rejeté, trois idées portées dans le produit (2026-11-16)** : `cctv_heatmap_corrige(5).zip` n'est pas adopté (cp1252, `fuse_score` absent, `UniqueIdGuard` qui réécrit des identifiants valides, compteur de zone périmé, `distance_m` non calibrée par défaut). Sont portés dans `src/shopsight/` : hystérésis temporelle de zone (`zone_enter_frames`/`zone_exit_frames`), revisite seuillée (`zone_min_revisit_absence_s`), couverture caméra (`--coverage`, masque et compteurs dans `heatmap.npz` et le manifeste), distance optionnelle (`--ppm`, `track_metrics.parquet`, `distance_m` seulement si calibrée). | Le legacy reste figé ; les apports sont testés (280 → **325 tests**, 0 échec, Ruff 0 erreur). Aucune revendication nouvelle : le masque de couverture est manuel, `--ppm` ne corrige pas la perspective, et la justesse d'identité ou la généralisation du pipeline restent `PENDING` (§1.21). Détail : §1.22. |
 | D-30 | **Démonstration live séparée, hors produit (2026-11-16)** : `scripts/live_preview.py` affiche YOLO11 + ByteTrack sur webcam, RTSP ou fichier, avec overlay de zones instantanées, débit traité et latence d'inférence. Watermark obligatoire `DEMO LIVE - NON EVALUEE`, identifiants du tracker uniquement, identifiants RTSP masqués, **aucun artefact écrit** et aucune métrique produit calculée. 10 tests dédiés ; suite **329 → 339 tests**, 0 échec, Ruff 0 erreur. | Le produit reste offline : aucune promesse de streaming, aucun mode `shopsight live`. Le smoke test de 2 frames (`0,53 fps`, latence moyenne 1 881,9 ms) n'est pas un benchmark (modèle à froid, CPU 2 cœurs) et n'autorise aucune revendication de temps réel. La fenêtre webcam/RTSP et un éventuel GPU restent `PENDING` sur la machine cible. Détail : §1.23. |
 | D-31 | **Personnel par zone désignée `employee_zone` (2026-11-18, à la demande de l'auteur)** : `caisse` est marquée `employee_zone` dans `config/zones.json` et `legacy/cctv_heatmap/zones.json`. Une piste observée dans une zone désignée est classée employé pour tout le run (`src/shopsight/employee.py`, `legacy/cctv_heatmap/core/employee.py`). Les employés sont exclus des compteurs clients (produit : `zone_metrics_customer.parquet`, `zone_engagement`, M3, heatmap, trajectoires ; legacy : séparation avant Re-ID/linker/métriques/heatmap) et disposent d'un compteur séparé avec score d'engagement (`employee_tracks.parquet`, `manifest.employee_zone`, `employee_metrics_summary.csv`, section dashboard). `n_tracks`, `Tracks par zone` et `Tracks detected in the areas` restent inchangés. 17 tests ajoutés ; suite **339 → 356 tests**, 0 échec, Ruff 0 erreur. | Il s'agit d'une **heuristique de zone**, pas d'une identification : un client traversant la caisse peut être classé employé. Sans vérité terrain annotée, aucune justesse d'identité n'est revendiquée et la validation de cette règle reste `PENDING` (§1.24, §5). Les anciens fichiers `zones.json` sans drapeau restent valides. Détail : §1.24. |
+| D-32 | **KPI « Tracks observés dans au moins une zone » (2026-11-19, à la demande de l'auteur)** : nouveau libellé français et fonction dédiée `tracks_observed_in_zone()` dans `dashboard/data.py`, affichés à côté du KPI historique inchangé (dashboard 7 colonnes). Zone valide = `layer` et `zone_id` non nuls (repli `zone_name`) ; déduplication par `track_uid`, `0` sur fichier vide, `None` si identifiant inexploitable, personnel exclu. 10 tests ajoutés ; suite **356 → 366 tests**, 0 échec, Ruff 0 erreur. | Le calcul historique `tracks_in_zones()` et le libellé `Tracks detected in the areas` ne sont pas modifiés (D-31). Aucun changement de détection, tracking ou Re-ID, aucun artefact nouveau. Ce chiffre compte des pistes, **pas des clients uniques** : aucune revendication d'identité ou de justesse Re-ID. Détail : §1.25. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 

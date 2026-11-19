@@ -490,6 +490,24 @@ d'identite n'est revendiquee ; cette ligne du registre (§1.13) reste
 `heuristique, non revendiquee`. Detail et decision :
 `PROJECT_MAP.md` §1.24, D-31.
 
+### 1.16 KPI de reconciliation « Tracks observés dans au moins une zone » (2026-11-19)
+
+Un second KPI est affiche dans la vue Synthese, **a cote** de
+`Tracks detected in the areas` qui reste inchange (D-31) :
+
+- entree : `observations.parquet` ; sortie : nombre de `track_uid` distincts
+  ayant au moins une observation rattachee a une zone valide ;
+- zone valide = `layer` **et** `zone_id` renseignes, avec repli sur `zone_name`
+  pour les runs anciens sans `zone_id` ; `zone_id = 0` est valide ;
+- le comptage est deduplique par piste, le personnel est exclu, et un fichier
+  vide donne `0` ; une donnee sans identifiant de piste exploitable affiche
+  `n/d` plutot qu'un chiffre invente ;
+- **ce KPI n'est pas un nombre de clients uniques** : une piste n'est pas
+  necessairement une personne, et la justesse du Re-ID n'est pas mesuree
+  (§1.13). Aucun mecanisme de detection, tracking ou Re-ID n'est modifie.
+
+Detail et decision : `PROJECT_MAP.md` §1.25, D-32.
+
 ---
 
 ## 2. Installation (Windows, sans ecrire sur C:)
@@ -595,7 +613,7 @@ Checklist d'acceptation manuelle : `docs/MS7_ACCEPTANCE.md` (signature `PENDING`
 & '.\.venv\python.exe' -m ruff check src tests scripts
 ```
 
-Etat au 2026-11-18 : **356 tests, 0 echec**, Ruff 0 erreur.
+Etat au 2026-11-19 : **366 tests, 0 echec**, Ruff 0 erreur.
 
 ### 3.5 Datasets et evaluation de detection
 

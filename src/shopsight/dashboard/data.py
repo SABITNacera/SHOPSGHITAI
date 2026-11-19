@@ -101,8 +101,11 @@ ZONE_COLUMNS = [
 #: zones, ces compteurs ne sont donc pas additifs.
 ZONE_N_TRACKS_LABEL = "Tracks par zone"
 
-#: Libelle du KPI de reconciliation avec le total du run.
+#: Libelle du KPI de reconciliation avec le total du run (D-31, inchange).
 TRACKS_IN_ZONES_LABEL = "Tracks detected in the areas"
+
+#: Libelle du nouveau KPI de reconciliation, au calcul dedie (D-32).
+TRACKS_OBSERVED_IN_ZONE_LABEL = "Tracks observés dans au moins une zone"
 
 
 @dataclass(frozen=True)
@@ -272,6 +275,36 @@ def tracks_in_zones(observations: pd.DataFrame) -> int | None:
     if track_uids.empty:
         return None
     return int(track_uids.nunique())
+
+
+def tracks_observed_in_zone(observations: pd.DataFrame) -> int | None:
+    """Tracks distincts avec au moins une observation en zone valide.
+
+    Une zone est valide si ``layer`` et ``zone_id`` sont renseignes ; les runs
+    anciens sans ``zone_id`` utilisent ``zone_name`` en repli. Le comptage est
+    distinct par ``track_uid`` et exclut le personnel. Un artefact vide ou sans
+    observation zonee donne ``0`` ; ``None`` est reserve a une donnee sans
+    identifiant de piste exploitable, pour ne pas inventer de chiffre.
+
+    Un track n'est pas une identite de personne : ce KPI n'est ni un nombre de
+    clients uniques, ni une mesure de la precision du Re-ID.
+    """
+    if "track_uid" not in observations.columns:
+        return None
+    if observations.empty:
+        return 0
+    frame = observations
+    if "is_employee" in frame.columns:
+        frame = frame[~frame["is_employee"].astype(bool)]
+    if frame.empty:
+        return 0
+    if frame["track_uid"].dropna().empty:
+        return None
+    zone_column = "zone_id" if "zone_id" in frame.columns else "zone_name"
+    if "layer" not in frame.columns or zone_column not in frame.columns:
+        return 0
+    valid_zone = frame["layer"].notna() & frame[zone_column].notna()
+    return int(frame.loc[valid_zone, "track_uid"].nunique())
 
 
 def employee_track_ids(data: RunData) -> set[int]:

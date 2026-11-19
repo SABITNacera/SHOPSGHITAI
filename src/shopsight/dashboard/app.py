@@ -24,6 +24,7 @@ import streamlit as st
 from shopsight.dashboard.data import (
     M3_COLUMNS,
     TRACKS_IN_ZONES_LABEL,
+    TRACKS_OBSERVED_IN_ZONE_LABEL,
     RunData,
     agreement_counts,
     available_runs,
@@ -43,6 +44,7 @@ from shopsight.dashboard.data import (
     normalize_m3,
     select_columns,
     tracks_in_zones,
+    tracks_observed_in_zone,
     video_id,
     video_options,
     zone_names,
@@ -177,7 +179,7 @@ def tab_summary(data: RunData) -> None:
     summary = manifest.get("summary") or {}
     video = manifest.get("video") or {}
 
-    columns = st.columns(6)
+    columns = st.columns(7)
     columns[0].metric("Tracks suivis", f"{summary.get('n_tracks', 'n/d')}")
     columns[1].metric("Frames traitees", f"{processing.get('n_frames_processed', 'n/d')}")
     columns[2].metric("Debit", _fmt(processing.get("fps_throughput"), 1, " fps"))
@@ -196,6 +198,17 @@ def tab_summary(data: RunData) -> None:
             "Tracks clients distincts vus dans au moins une zone, toutes couches "
             "confondues. Le personnel est exclu. Cet indicateur n'est pas additif "
             "avec les compteurs par zone."
+        ),
+    )
+    observed_in_zone = tracks_observed_in_zone(data.table("observations"))
+    columns[6].metric(
+        TRACKS_OBSERVED_IN_ZONE_LABEL,
+        f"{observed_in_zone}" if observed_in_zone is not None else "n/d",
+        help=(
+            "Tracks distincts ayant au moins une observation en zone valide "
+            "(layer et zone_id, repli zone_name sur les runs anciens). Le personnel "
+            "est exclu ; 0 si aucune observation n'est zonee. Un track n'est pas une "
+            "personne : ce n'est pas un nombre de clients uniques."
         ),
     )
 
