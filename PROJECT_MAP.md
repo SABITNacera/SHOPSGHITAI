@@ -1194,6 +1194,33 @@ vidéo vérifiés ; suite **376 tests**, 0 échec, Ruff 0 erreur,
 **Décision (D-36) :** régénération par CLI du run HD_CCTV avec le pipeline
 actuel, ancien run conservé pour traçabilité.
 
+### 1.30 Ouverture contrôlée des portes PENDING (2026-11-20)
+
+**Objet.** À la demande de l'auteur, traiter tout ce qui est closable sans
+donnée externe, sans jamais déclarer `PASS` une mesure absente.
+
+| Élément | Résultat |
+|---|---|
+| Rendu navigateur | Cinq vues exercées dans le navigateur sur `20261120T082434Z_5f8da7`. Latence mesurée : réponse 148 ms, DCL/load 1 591/1 594 ms, 135 ressources, changement d'onglet 218 ms ; trace 1 883 ms, 6 tâches longues (1 110 ms cumulés, max 742 ms). |
+| Repli et garde-fous | Run ancien `20261105T090422Z_171ff1` : bandeau d'artefacts absents et avertissement de repli M3 affichés ; cellule `evaluation_scope = same_clip` confirmée dans le DOM. |
+| Checklist MS7 | Contrôles 1–17 consignés comme `OBSERVÉ` ou `PENDING` dans `docs/MS7_ACCEPTANCE.md` ; **aucune signature ajoutée** : elle appartient à l'auteur. |
+| Gabarits | `annotations/entries.csv`, `reid_pairs.csv`, `m3_labels.csv` (en-têtes seuls) et `annotations/README.md` (formats, seuils, commandes, règle d'indépendance de l'annotation). |
+
+**Portes non closes.** Aucun `gt.txt`, aucune vérité terrain employés, aucune
+vidéo de 1 h n'existent ; l'auteur a indiqué ne pas fournir ces trois jeux. La
+mesure de peinture reste partielle : Paint Timing vide et `requestAnimationFrame`
+bridé dans le navigateur intégré, LCP/INP/CLS non calculés par l'outil de trace.
+MS3, l'heuristique `employee_zone`, la performance sur vraie vidéo de 1 h,
+HOTA, le cross-camera et la signature MS7 restent donc `PENDING` (§5).
+
+**Validation exécutée.** Suite **376 tests**, 0 échec, Ruff 0 erreur,
+`git diff --check` propre. Aucune métrique de qualité inventée.
+
+**Décision (D-37) :** clôture partielle et documentée des portes observables ;
+les gabarits permettent à l'auteur de fournir les trois jeux annoncés (entrées,
+paires Re-ID, labels M3), après quoi les scripts existants produiront les
+rapports de mesure.
+
 ---
 
 ## 2. [SYSTEM_FLOW]
@@ -1280,7 +1307,8 @@ PFE_STRARTUP_RETAIL2027/
 ├─ .condarc                       # pkgs/envs sur D:
 ├─ PROJECT_MAP.md
 ├─ README.md
-├─ docs/MS7_ACCEPTANCE.md          # checklist manuelle du dashboard (PENDING)
+├─ docs/MS7_ACCEPTANCE.md          # checklist manuelle du dashboard (observations 2026-11-20, signature PENDING)
+├─ annotations/                    # gabarits vides + protocole (D-37)
 ├─ .gitignore
 ├─ cctv_heatmap.rar               # archive d'origine (intacte)
 ├─ config/
