@@ -1166,6 +1166,34 @@ Ruff 0 erreur, `git diff --check` propre.
 du dashboard ; l'hypothèse géométrique est documentée, non revendiquée comme
 calibration terrain.
 
+### 1.29 Régénération complète du run HD_CCTV (2026-11-20)
+
+**Objet.** Combler les artefacts absents du run de démonstration
+`20261105T090422Z_171ff1` sans écraser ce dernier ni modifier le produit.
+
+| Élément | Valeur retenue |
+|---|---|
+| Constat | Le run du 05/11 précède MS3/MS4/MS5/D-31 : manifeste sans bloc `tracking`, zones SHA `27cf48fc…`, 10 artefacts seulement. `load_run()` signale à juste titre `flow_matrix`, `events`, `observations`, `visits` absents. |
+| Vidéo | `legacy/cctv_heatmap/HD_CCTV.mp4` : 634×360, 13,093 fps, 1 283 frames, SHA-256 `2e2b3f67d1ac594d31a78fb775501212079057b4cd178493f4e7ff2ef2a2cfc6`. |
+| Commande | `shopsight run --video legacy/cctv_heatmap/HD_CCTV.mp4 --zones config/zones.json --out runs` — aucun code, config ni modèle modifié. |
+| Run | `runs/20261120T082434Z_5f8da7` (non versionné) : 1 283 frames, 97 pistes, 261,228 s à 4,911 fps sur CPU ; `missing = ()`, 13 fichiers parquet, bloc `tracking` présent, zones SHA `42947c99…`. |
+| Ancien run | Conservé tel quel : ses quatre artefacts manquants restent signalés. Les deux runs sont regroupés sous `HD_CCTV.mp4 (2e2b3f67)`. |
+
+**Garde de portée.** HD_CCTV est V01, utilisé à l'entraînement (§1.18) : les
+nouveaux compteurs sont **en distribution** et le run reste
+`evaluation_scope = "same_clip"`. Aucune revendication de justesse, de
+généralisation ou de nombre de clients uniques n'est ajoutée. Le dashboard
+reste lecture seule (D-24/D-34) ; sans `--run`, `available_runs()` sélectionne
+le run le plus récent, donc le run régénéré.
+
+**Validation exécutée.** `load_run()` : `missing = ()` sur le nouveau run,
+4 artefacts manquants confirmés sur l'ancien ; `video_id()` et le SHA-256
+vidéo vérifiés ; suite **376 tests**, 0 échec, Ruff 0 erreur,
+`git diff --check` propre. `README.md` inchangé.
+
+**Décision (D-36) :** régénération par CLI du run HD_CCTV avec le pipeline
+actuel, ancien run conservé pour traçabilité.
+
 ---
 
 ## 2. [SYSTEM_FLOW]
