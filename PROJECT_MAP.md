@@ -1137,6 +1137,35 @@ SHA-256 en flux), rouges avant implémentation puis verts. Suite
 **Décision (D-34) :** ajout d'un parcours de vidéo locale en lecture seule ;
 détail : §7.2, D-34.
 
+### 1.28 Run V02 et zones dérivées (2026-11-20)
+
+**Objet.** Rendre `videos/V02.mp4` analysable par le pipeline batch et
+retrouvable par le dashboard, sans toucher au modèle ni à l'interface.
+
+| Élément | Valeur retenue |
+|---|---|
+| Vidéo | `videos/V02.mp4` : 640×360, 30 fps, 1 810 frames (60,33 s), 3 430 029 octets, SHA-256 `432309a65e5a310443e679f62616cb26f2c4b2b5182f23389f4d14dffb374513`. |
+| Zones | `config/zones_V02.json` : 6 zones dérivées de `config/zones.json` (634×360) par mise à l'échelle des seules coordonnées x, `round(x × 640/634)` ; y, `zone_id`, noms, couches, catégories, priorités, couleurs et `employee_zone` inchangés. |
+| Hypothèse | Géométrie supposée identique à la résolution près : aucun redessin manuel, aucune vérité terrain de zones. Le champ `source` du nouveau fichier trace la dérivation. |
+| Validation | `shopsight validate-zones --zones config/zones_V02.json --video videos/V02.mp4` : 6 zones valides, SHA-256 des zones `369080528c2b79e7c6d746e6451260c634b00777b5bb58d364fcdf8192386f01`. |
+| Run | `runs/20261120T073221Z_208a94` (non versionné) : 1 810 frames, 40 pistes, 308,148 s à 5,874 fps sur CPU ; 16 pistes employés, 24 pistes clients. |
+| Découvrabilité | `available_runs()` liste le run ; `video_id()` donne `V02.mp4 (432309a6)` ; `manifest.video.sha256` vaut `432309a65e5a310443e679f62616cb26f2c4b2b5182f23389f4d14dffb374513`. |
+
+**Portée.** Aucun changement de code, de modèle (`models/best.pt` inchangé) ni
+d'interface : le dashboard reste lecture seule (D-24/D-34) et c'est la CLI qui
+produit le run. Le run porte `evaluation_scope = "same_clip"` : ses compteurs
+décrivent ce clip, ni une généralisation, ni un nombre de clients uniques.
+`README.md` inchangé.
+
+**Validation exécutée.** Dérivation vérifiée mécaniquement (y et métadonnées
+identiques, x = arrondi de x×640/634), `validate-zones` vert, run complet,
+retrouvable par `available_runs()` et par SHA-256. Suite **376 tests**, 0 échec,
+Ruff 0 erreur, `git diff --check` propre.
+
+**Décision (D-35) :** config de zones dérivée et run V02 produits par CLI, hors
+du dashboard ; l'hypothèse géométrique est documentée, non revendiquée comme
+calibration terrain.
+
 ---
 
 ## 2. [SYSTEM_FLOW]
@@ -1228,6 +1257,7 @@ PFE_STRARTUP_RETAIL2027/
 ├─ cctv_heatmap.rar               # archive d'origine (intacte)
 ├─ config/
 │  ├─ zones.json                  # 3 zones fonctionnelles + 3 commerciales, 634x360
+│  ├─ zones_V02.json              # memes zones, x mis a l'echelle 640/634 pour V02 (D-35)
 │  └─ bytetrack.yaml              # track_buffer 26 frames (2 s a 13,09 fps)
 ├─ models/
 │  ├─ best.pt                     # modele fine-tune (principal)

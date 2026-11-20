@@ -1,0 +1,63 @@
+{
+  "version": 2,
+  "video_width": 640,
+  "video_height": 360,
+  "source": "config/zones.json (x mis a l'echelle 640/634 pour V02 le 2026-11-20, y et semantique inchangees)",
+  "zones": [
+    {
+      "zone_id": 0,
+      "name": "caisse",
+      "layer": "functional",
+      "category": "checkout",
+      "polygon": [[1, 5], [253, 4], [217, 357], [4, 354]],
+      "priority": 20,
+      "color_bgr": [255, 100, 100],
+      "employee_zone": true
+    },
+    {
+      "zone_id": 1,
+      "name": "centre",
+      "layer": "functional",
+      "category": "aisle",
+      "polygon": [[259, 5], [462, 5], [428, 353], [224, 353]],
+      "priority": 10,
+      "color_bgr": [100, 255, 100]
+    },
+    {
+      "zone_id": 2,
+      "name": "entree",
+      "layer": "functional",
+      "category": "entrance",
+      "polygon": [[469, 1], [436, 353], [636, 355], [635, 3]],
+      "priority": 10,
+      "color_bgr": [100, 100, 255]
+    },
+    {
+      "zone_id": 0,
+      "name": "point_de_vente",
+      "layer": "commercial",
+      "category": "point_of_sale",
+      "polygon": [[1, 5], [253, 4], [217, 357], [4, 354]],
+      "priority": 20,
+      "color_bgr": [255, 180, 120]
+    },
+    {
+      "zone_id": 1,
+      "name": "zone_produits",
+      "layer": "commercial",
+      "category": "product_area",
+      "polygon": [[259, 5], [462, 5], [428, 353], [224, 353]],
+      "priority": 10,
+      "color_bgr": [120, 255, 180]
+    },
+    {
+      "zone_id": 2,
+      "name": "sas_entree",
+      "layer": "commercial",
+      "category": "entry_area",
+      "polygon": [[469, 1], [436, 353], [636, 355], [635, 3]],
+      "priority": 10,
+      "color_bgr": [120, 180, 255]
+    }
+  ]
+}
