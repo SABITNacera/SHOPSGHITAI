@@ -44,6 +44,9 @@ from shopsight.dashboard.data import (
     m3_thresholds,
     normalize_m3,
     select_columns,
+    tracking_boxes,
+    tracking_frames,
+    tracking_zones,
     tracks_in_zones,
     tracks_observed_in_zone,
     video_id,
@@ -65,6 +68,11 @@ AGREEMENT_LABELS = {
 }
 BROWSE_VIDEO_LABEL = "Parcourir une vidéo…"
 VIDEO_SUFFIXES = (".mp4", ".avi", ".mov", ".mkv", ".webm")
+TRACK_BOX_COLOR = "#2E86DE"
+EMPLOYEE_BOX_COLOR = "#E67E22"
+ZONE_FILL_COLOR = "rgba(120, 160, 220, 0.08)"
+ZONE_LINE_COLOR = "rgba(120, 160, 220, 0.55)"
+MAX_BOX_LABELS = 30
 
 
 def parse_args() -> argparse.Namespace:
@@ -581,12 +589,68 @@ def tab_heatmap(data: RunData) -> None:
     )
 
 
+def tracking_figure(
+    boxes: list[dict[str, Any]],
+    zones: list[dict[str, Any]],
+    width: int,
+    height: int,
+) -> go.Figure:
+    """Figure vectorielle : rectangles de boîtes et polygones de zones uniquement.
+
+    Aucun trace d'image, aucun crop et aucune lecture vidéo : la figure est
+    entierement reconstruite à partir des coordonnees de ``tracks.parquet``.
+    """
+    figure = go.Figure()
+    for zone in zones:
+        polygon = zone.get("polygon") or []
+        if len(polygon) < 3:
+            continue
+        path = "M " + " L ".join(f"{x:g},{y:g}" for x, y in polygon) + " Z"
+        figure.add_shape(
+            type="path",
+            path=path,
+            fillcolor=ZONE_FILL_COLOR,
+            line={"color": ZONE_LINE_COLOR, "width": 1},
+        )
+    for index, box in enumerate(boxes):
+        color = EMPLOYEE_BOX_COLOR if box.get("is_employee") else TRACK_BOX_COLOR
+        figure.add_shape(
+            type="rect",
+            x0=box["x1"],
+            y0=box["y1"],
+            x1=box["x2"],
+            y1=box["y2"],
+            line={"color": color, "width": 2},
+        )
+        if index < MAX_BOX_LABELS:
+            figure.add_annotation(
+                x=box["x1"],
+                y=max(box["y1"] - 6, 0),
+                text=f"#{box['track_id']}",
+                showarrow=False,
+                font={"size": 9, "color": color},
+            )
+    figure.update_layout(
+        height=520,
+        xaxis={"range": [0, width], "scaleanchor": "y", "scaleratio": 1},
+        yaxis={"range": [height, 0]},
+        showlegend=False,
+        margin={"l": 20, "r": 20, "t": 20, "b": 20},
+    )
+    return figure
+
+
 def tab_trajectories(data: RunData) -> None:
-    tracks = data.table("tracks")
+    all_tracks = data.table("tracks")
+    if all_tracks.empty:
+        st.info("Aucune trajectoire : `tracks.parquet` absent ou vide.")
+        return
+
+    tracks = all_tracks
     if not tracks.empty and "is_employee" in tracks.columns:
         tracks = tracks[~tracks["is_employee"].astype(bool)]
     if tracks.empty:
-        st.info("Aucune trajectoire : `tracks.parquet` absent ou vide.")
+        st.info("Aucune trajectoire client : seules des pistes d'employés sont présentes.")
         return
 
     st.subheader("Filtres")
@@ -605,12 +669,14 @@ def tab_trajectories(data: RunData) -> None:
     zone = zone_col.selectbox("Zone", zones, key="traj_zone")
 
     subset = tracks
+    zone_id: int | None = None
     if zone != "Toutes" and not zone_metrics.empty:
         match = zone_metrics[
             (zone_metrics["layer"] == layer_key) & (zone_metrics["zone_name"] == zone)
         ]
         if not match.empty and zone_column in subset.columns:
-            subset = subset[subset[zone_column] == int(match["zone_id"].iloc[0])]
+            zone_id = int(match["zone_id"].iloc[0])
+            subset = subset[subset[zone_column] == zone_id]
     if subset.empty:
         st.info("Aucune trajectoire ne correspond à ces filtres.")
         return
@@ -654,6 +720,45 @@ def tab_trajectories(data: RunData) -> None:
         "Coordonnées en pixels, sans calibration métrique. Les tracks sont des "
         "identités de suivi, pas des personnes identifiées."
     )
+
+    st.subheader("Vue schématique d'une frame")
+    frame_source = all_tracks
+    if zone_id is not None and zone_column in frame_source.columns:
+        frame_source = frame_source[frame_source[zone_column] == zone_id]
+    frames = tracking_frames(frame_source)
+    if not frames:
+        st.info("Aucune frame exploitable pour le rendu vectoriel.")
+    else:
+        video = data.manifest.get("video") or {}
+        fps = float(video.get("fps") or 0)
+        frame_idx = st.selectbox(
+            "Frame",
+            frames,
+            index=len(frames) // 2,
+            format_func=lambda value: str(value)
+            if fps <= 0
+            else f"{value} (t ≈ {value / fps:.2f} s)",
+            key="traj_frame",
+        )
+        boxes = tracking_boxes(frame_source, frame_idx)
+        if not boxes:
+            st.info("Aucune boîte exploitable sur cette frame.")
+        else:
+            width = int(video.get("width") or 640)
+            height = int(video.get("height") or 360)
+            zones = tracking_zones(data.manifest, data.root, layer_key)
+            if not zones:
+                st.info(
+                    "Polygones de zones indisponibles dans le `zones.json` déclaré : "
+                    "le rendu affiche uniquement les boîtes."
+                )
+            st.plotly_chart(tracking_figure(boxes, zones, width, height), width="stretch")
+            st.caption(
+                "Rendu vectoriel reconstruit à partir des boîtes de `tracks.parquet` : "
+                "aucune frame vidéo, aucun crop de personne et aucune biométrie. "
+                "Les numéros sont des identifiants de suivi, pas des personnes "
+                "identifiées. Orange = personnel détecté par heuristique de zone."
+            )
 
     visits = data.table("visits")
     if not visits.empty:

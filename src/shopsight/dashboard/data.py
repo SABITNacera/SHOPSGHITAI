@@ -580,6 +580,141 @@ def heatmap_snapshot(run_dir: str | Path) -> dict[str, Any] | None:
     }
 
 
+#: Colonnes minimales pour reconstruire une vue vectorielle des detections.
+TRACK_BOX_COLUMNS: tuple[str, ...] = (
+    "frame_idx",
+    "track_id",
+    "x1",
+    "y1",
+    "x2",
+    "y2",
+)
+
+
+def tracking_frames(tracks: pd.DataFrame) -> list[int]:
+    """Frames exploitables, triees ; aucune valeur inventee si la colonne manque."""
+    if tracks.empty or "frame_idx" not in tracks.columns:
+        return []
+    values = pd.to_numeric(tracks["frame_idx"], errors="coerce").dropna()
+    return sorted({int(value) for value in values if np.isfinite(value)})
+
+
+def tracking_boxes(
+    tracks: pd.DataFrame,
+    frame_idx: int,
+    *,
+    include_employees: bool = True,
+) -> list[dict[str, Any]]:
+    """Boites d'une frame, reconstruites depuis ``tracks.parquet`` uniquement.
+
+    Aucune image, aucun crop et aucun descripteur n'est lu. Les colonnes
+    interdites par la garde PII font echouer la reconstruction plutot que
+    d'exposer la donnee brute.
+    """
+    needed = set(TRACK_BOX_COLUMNS)
+    if tracks.empty or not needed <= set(tracks.columns):
+        return []
+    if any(
+        any(part in str(column).lower() for part in FORBIDDEN_COLUMN_PARTS)
+        for column in tracks.columns
+    ):
+        return []
+
+    frames = pd.to_numeric(tracks["frame_idx"], errors="coerce")
+    selected = tracks[frames == int(frame_idx)]
+    if not include_employees and "is_employee" in selected.columns:
+        selected = selected[~selected["is_employee"].astype(bool)]
+
+    boxes: list[dict[str, Any]] = []
+    for row in selected.itertuples(index=False):
+        try:
+            x1, y1, x2, y2 = (float(getattr(row, name)) for name in ("x1", "y1", "x2", "y2"))
+        except (TypeError, ValueError):
+            continue
+        if not all(np.isfinite(value) for value in (x1, y1, x2, y2)):
+            continue
+        if x2 <= x1 or y2 <= y1:
+            continue
+        try:
+            conf = float(row.conf) if "conf" in tracks.columns else None
+        except (TypeError, ValueError):
+            conf = None
+        if conf is not None and not np.isfinite(conf):
+            conf = None
+        boxes.append(
+            {
+                "track_id": row.track_id,
+                "x1": x1,
+                "y1": y1,
+                "x2": x2,
+                "y2": y2,
+                "conf": conf,
+                "is_employee": bool(row.is_employee)
+                if "is_employee" in tracks.columns
+                else False,
+            }
+        )
+    return sorted(boxes, key=lambda box: (str(box["track_id"]), box["x1"]))
+
+
+def tracking_zones(
+    manifest: dict[str, Any],
+    run_dir: str | Path,
+    layer: str,
+) -> list[dict[str, Any]]:
+    """Polygones d'une couche, lus depuis le ``zones.json`` declare au run.
+
+    Le fichier est resolu en absolu, puis depuis le dossier du run et son
+    parent (racine du projet). Absent ou illisible : liste vide, jamais une
+    geometrie reinventee.
+    """
+    declared = (manifest.get("zones") or {}).get("path")
+    if not declared:
+        return []
+    declared_path = str(declared)
+    root = Path(run_dir)
+    payload: Any = None
+    for candidate in (Path(declared_path), root / declared_path, root.parent / declared_path):
+        if not candidate.is_file():
+            continue
+        try:
+            loaded = read_json(candidate)
+        except (OSError, ValueError):
+            continue
+        if isinstance(loaded, dict):
+            payload = loaded
+            break
+    if not isinstance(payload, dict):
+        return []
+
+    zones: list[dict[str, Any]] = []
+    for entry in payload.get("zones", []):
+        if not isinstance(entry, dict) or entry.get("layer") != layer:
+            continue
+        raw_polygon = entry.get("polygon")
+        if not isinstance(raw_polygon, list):
+            continue
+        polygon: list[tuple[float, float]] = []
+        for point in raw_polygon:
+            if not isinstance(point, (list, tuple)) or len(point) < 2:
+                continue
+            try:
+                polygon.append((float(point[0]), float(point[1])))
+            except (TypeError, ValueError):
+                continue
+        if len(polygon) < 3:
+            continue
+        zones.append(
+            {
+                "zone_id": entry.get("zone_id"),
+                "name": str(entry.get("name", "")),
+                "polygon": polygon,
+                "employee_zone": bool(entry.get("employee_zone", False)),
+            }
+        )
+    return zones
+
+
 def column_policy_violations(tables: dict[str, pd.DataFrame]) -> list[str]:
     """Colonnes qui trahiraient une donnee brute de personne (aucune attendue)."""
     violations: list[str] = []

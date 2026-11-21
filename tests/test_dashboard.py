@@ -490,3 +490,122 @@ def test_heatmap_save_leaves_video_untouched(tmp_path) -> None:
     assert Path(paths["render"]).is_file()
     saved = np.load(paths["raw"])
     assert int(saved["n_points"]) == 1
+
+
+def test_tracking_frames_are_sorted_and_tolerant() -> None:
+    from shopsight.dashboard.data import tracking_frames
+
+    frames = pd.DataFrame({"frame_idx": [3, 1, 1, None, "x"]})
+    assert tracking_frames(frames) == [1, 3]
+    assert tracking_frames(pd.DataFrame({"other": [1]})) == []
+    assert tracking_frames(pd.DataFrame()) == []
+
+
+def test_tracking_boxes_keep_only_valid_boxes() -> None:
+    from shopsight.dashboard.data import tracking_boxes
+
+    tracks = pd.DataFrame(
+        {
+            "frame_idx": [5, 5, 5, 6],
+            "track_id": [7, 8, 9, 10],
+            "x1": [10, 40, 50, 1],
+            "y1": [20, 20, 20, 1],
+            "x2": [30, 20, 70, 2],
+            "y2": [50, 50, 50, 2],
+            "conf": [0.9, 0.8, 0.7, 0.6],
+            "is_employee": [False, False, True, False],
+        }
+    )
+    boxes = tracking_boxes(tracks, 5)
+    assert [box["track_id"] for box in boxes] == [7, 9]
+    assert boxes[0]["conf"] == pytest.approx(0.9)
+    assert [box["track_id"] for box in tracking_boxes(tracks, 5, include_employees=False)] == [7]
+    assert tracking_boxes(tracks, 99) == []
+    assert tracking_boxes(pd.DataFrame(), 5) == []
+
+
+def test_tracking_boxes_refuse_forbidden_columns() -> None:
+    from shopsight.dashboard.data import tracking_boxes
+
+    tracks = pd.DataFrame(
+        {
+            "frame_idx": [5],
+            "track_id": [7],
+            "x1": [10],
+            "y1": [20],
+            "x2": [30],
+            "y2": [50],
+            "face_crop": [1],
+        }
+    )
+    assert tracking_boxes(tracks, 5) == []
+
+
+def test_tracking_zones_read_declared_config(tmp_path) -> None:
+    from shopsight.dashboard.data import tracking_zones
+
+    root = tmp_path / "run"
+    root.mkdir()
+    payload = {
+        "zones": [
+            {
+                "layer": "functional",
+                "zone_id": 0,
+                "name": "caisse",
+                "polygon": [[1, 2], [3, 4], [5, 6]],
+                "employee_zone": True,
+            },
+            {
+                "layer": "commercial",
+                "zone_id": 0,
+                "name": "point_de_vente",
+                "polygon": [[1, 2], [3, 4], [5, 6]],
+            },
+        ]
+    }
+    config = tmp_path / "zones.json"
+    config.write_text(json.dumps(payload), encoding="utf-8")
+
+    absolute = tracking_zones({"zones": {"path": str(config)}}, root, "functional")
+    assert len(absolute) == 1
+    assert absolute[0]["name"] == "caisse"
+    assert absolute[0]["employee_zone"] is True
+    assert absolute[0]["polygon"] == [(1.0, 2.0), (3.0, 4.0), (5.0, 6.0)]
+    assert len(tracking_zones({"zones": {"path": "zones.json"}}, root, "commercial")) == 1
+    assert tracking_zones({}, root, "functional") == []
+    assert tracking_zones({"zones": {"path": str(tmp_path / "absent.json")}}, root, "functional") == []
+
+
+def test_tracking_figure_is_vector_only() -> None:
+    from shopsight.dashboard.app import tracking_figure
+
+    boxes = [
+        {"track_id": 7, "x1": 10, "y1": 20, "x2": 30, "y2": 50, "conf": 0.9, "is_employee": False},
+        {"track_id": 9, "x1": 50, "y1": 20, "x2": 70, "y2": 50, "conf": 0.7, "is_employee": True},
+    ]
+    zones = [{"name": "caisse", "zone_id": 0, "polygon": [(1, 2), (3, 4), (5, 6)], "employee_zone": True}]
+
+    figure = tracking_figure(boxes, zones, width=100, height=80)
+
+    assert not figure.data
+    assert not figure.layout.images
+    assert len(figure.layout.shapes) == 3
+    assert {shape.type for shape in figure.layout.shapes} == {"rect", "path"}
+    assert any("#7" in annotation.text for annotation in figure.layout.annotations)
+    assert list(figure.layout.xaxis.range) == [0, 100]
+    assert list(figure.layout.yaxis.range) == [80, 0]
+
+
+def test_trajectories_view_stays_vector_and_read_only() -> None:
+    source = _function_source(_app_source(), "tab_trajectories")
+    for fragment in (
+        "Vue schématique d'une frame",
+        "tracking_frames",
+        "tracking_boxes",
+        "tracking_zones",
+        "tracking_figure",
+        "aucune frame vidéo",
+    ):
+        assert fragment in source
+    for forbidden in ("st.video(", "VideoCapture", "overlay.mp4", "cv2.", "st.image("):
+        assert forbidden not in source

@@ -1221,6 +1221,26 @@ les gabarits permettent à l'auteur de fournir les trois jeux annoncés (entrée
 paires Re-ID, labels M3), après quoi les scripts existants produiront les
 rapports de mesure.
 
+### 1.31 Vue vectorielle des détections dans le dashboard (2026-11-21)
+
+**Objet.** À la demande de l'auteur, afficher des « images de détection et de
+tracking » sans introduire de frame vidéo ni de crop de personne dans le
+dashboard.
+
+| Élément | Détail |
+|---|---|
+| P0 arbitré | Rendu vectoriel retenu (boîtes + identifiants de suivi + polygones de zones). Les frames de `overlay.mp4` sont écartées : elles contrediraient D-24/D-34 et les contrôles MS7 n°10–11. |
+| P1 arbitré | Intégration dans l'onglet `Trajectoires` existant ; les cinq vues et la checklist MS7 restent inchangées. |
+| Données | `tracks.parquet` (1 283 frames, `x1/y1/x2/y2`, `track_id`, `conf`, `is_employee`) et le `zones.json` déclaré dans le manifeste. Aucune lecture vidéo, aucun crop, aucun descripteur biométrique. |
+| Rendu | `tracking_figure()` ne produit que des `shapes` rectangulaires/polygonales et des annotations `#track_id` : **0 trace d'image**. Orange = personnel détecté par heuristique de zone, précisé dans la légende. |
+| Tolérance | frames et boîtes invalides ignorées, colonnes interdites refusées, polygones absents signalés par un message explicite. |
+| Vérification | 6 tests écrits rouges puis verts ; suite **402 tests**, 0 échec, 1 skip, Ruff 0 erreur. Onglet Trajectoires rendu sur `20261120T082434Z_5f8da7` : console navigateur sans erreur. |
+
+**Décision (D-38) :** la vue vectorielle remplace l'affichage de frames brutes ;
+aucun artefact n'est écrit, aucun pipeline n'est relancé, aucune métrique ni
+revendication nouvelle n'est ajoutée. `README.md` et
+`docs/MS7_ACCEPTANCE.md` restent inchangés. Détail : §1.31.
+
 ---
 
 ## 2. [SYSTEM_FLOW]
