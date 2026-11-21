@@ -305,29 +305,6 @@ def tab_summary(data: RunData) -> None:
         ),
     )
 
-    employees = employee_summary(data)
-    st.subheader("Personnel (heuristique de zone)")
-    employee_col1, employee_col2 = st.columns(2)
-    employee_col1.metric(
-        "Employés",
-        employees["n_tracks"],
-        help=(
-            "Employés (zones personnel) : pistes ayant au moins une observation dans "
-            "une zone employee_zone. Heuristique de zone, pas une identification de "
-            "personne."
-        ),
-    )
-    employee_col2.metric(
-        "Engagement employés",
-        _fmt(employees["mean_score"], 3)
-        if employees["mean_score"] is not None else "n/d",
-        help="Score DST moyen des observations employés dans les zones désignées.",
-    )
-    st.caption(
-        "Les employés ne sont pas comptés comme clients. Classification heuristique "
-        "par zone : un client traversant la caisse peut être classé employé."
-    )
-
     threshold, margin = m3_thresholds(manifest)
     m3_engagement = data.table("engagement")
     if "is_employee" in m3_engagement.columns:
@@ -487,20 +464,6 @@ def tab_zones(data: RunData) -> None:
         display_zone_metrics(filtered).round(3),
         width="stretch",
         hide_index=True,
-    )
-
-    st.subheader("Personnel — zones désignées")
-    if employees["zones"]:
-        st.dataframe(
-            pd.DataFrame(employees["zones"]).round(3),
-            width="stretch",
-            hide_index=True,
-        )
-    else:
-        st.info("Aucune piste employée observée dans ce run.")
-    st.caption(
-        "Compteurs employés séparés des clients. Heuristique de zone : aucune "
-        "identification de personne n'est réalisée."
     )
 
     left, right = st.columns(2)

@@ -1018,7 +1018,7 @@ restent valides. Les zones désignées sont `caisse` (fonctionnelle) dans
 |---|---|---|
 | Classification | `employee.py` : `employee_track_ids()` sur les observations, `employee_zone_refs()` par `(layer, zone_id)` | `core/employee.py` : `update_employee_ids()` sur le point de pied, « sticky » pour tout le run |
 | Exclusion | pistes employés retirées de `zone_metrics_customer`, `zone_engagement`, `engagement_rate`, M3, trajectoires et heatmap du dashboard | détections employés séparées **avant** Re-ID, linker, `MetricsEngine` et heatmap ; IDs tracker bruts conservés, marqués `EMP` dans la vidéo annotée |
-| Compteur séparé | `manifest.employee_zone` (`n_tracks`, `n_customer_tracks`, score moyen, `status = "heuristic"`, `ground_truth = false`) et KPI dashboard « Employés (zones personnel) » + « Engagement employés » | `MetricsEngine` distinct, `employee_metrics_summary.csv`, section OpenCV dédiée |
+| Compteur séparé | `manifest.employee_zone` (`n_tracks`, `n_customer_tracks`, score moyen, `status = "heuristic"`, `ground_truth = false`) ; les KPI dashboard « Employés (zones personnel) » et « Engagement employés » ont été retirés de l'interface en D-39, artefacts et manifeste conservés | `MetricsEngine` distinct, `employee_metrics_summary.csv`, section OpenCV dédiée |
 | Invariants conservés | `n_tracks`, colonne `Tracks par zone` et KPI `Tracks detected in the areas` (depuis `observations.parquet`) **inchangés** | compteurs clients dédupliqués et distances bornées de D-25 inchangés |
 
 **Artefacts ajoutés.** `employee_tracks.parquet` (une ligne par `(zone employé,
@@ -1240,6 +1240,24 @@ dashboard.
 aucun artefact n'est écrit, aucun pipeline n'est relancé, aucune métrique ni
 revendication nouvelle n'est ajoutée. `README.md` et
 `docs/MS7_ACCEPTANCE.md` restent inchangés. Détail : §1.31.
+
+### 1.32 Retrait des compteurs employés du dashboard (2026-11-21)
+
+**Objet.** À la demande de l'auteur, supprimer l'affichage « Employés (zones
+personnel) » : bloc « Personnel (heuristique de zone) » de `Synthèse` (sous-titre,
+KPI `Employés`, KPI `Engagement employés`, caption) et section « Personnel —
+zones désignées » de `Zones` (tableau et message d'état vide).
+
+| Élément | État |
+|---|---|
+| Conservation | `manifest.employee_zone`, `employee_tracks.parquet`, `zone_metrics_customer.parquet` et la colonne `is_employee` restent produits et inchangés. |
+| Garde-fous conservés | exclusion du personnel des compteurs clients (`is_employee`), avertissement lorsqu'un run ancien n'a pas `zone_metrics_customer.parquet` et que les compteurs affichés incluent le personnel, exclusion des employés de la vue M3 et des trajectoires. |
+| Portée | Affichage seulement : aucune détection, métrique, couleur ou vue nouvelle modifiée ; la vue `Trajectoires` garde la distinction orange des pistes d'employés. |
+| Vérification | 2 tests écrits rouges puis verts ; 2 tests existants adaptés ; suite **404 tests**, 0 échec, 1 skip, Ruff 0 erreur. |
+
+**Décision (D-39) :** retrait d'affichage, pas de fonction : D-31 reste vrai côté
+données, sa description de §1.24 est corrigée pour ne plus annoncer de KPI
+dashboard. `README.md` et `docs/MS7_ACCEPTANCE.md` inchangés.
 
 ---
 

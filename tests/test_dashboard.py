@@ -374,7 +374,6 @@ def test_summary_groups_kpis_into_readable_sections() -> None:
     for heading in (
         "Volume et traitement",
         "Engagement et réconciliation",
-        "Personnel (heuristique de zone)",
     ):
         assert f'st.subheader("{heading}")' in source
     assert "st.columns(7)" not in source
@@ -403,6 +402,32 @@ def test_short_kpi_labels_keep_full_names_in_help() -> None:
     )
     assert '"Engagement clients"' in source
     assert "Taux d'engagement (clients)" in source
+
+
+def test_summary_has_no_employee_kpi_block() -> None:
+    source = _function_source(_app_source(), "tab_summary")
+    for fragment in (
+        "Personnel (heuristique de zone)",
+        "Employés (zones personnel)",
+        '"Employés"',
+        "Engagement employés",
+        "employee_summary(data)",
+    ):
+        assert fragment not in source
+    assert '"is_employee"' in source
+
+
+def test_zones_has_no_employee_section() -> None:
+    source = _function_source(_app_source(), "tab_zones")
+    for fragment in (
+        "Personnel — zones désignées",
+        "Aucune piste employée observée",
+        "Compteurs employés séparés",
+        'pd.DataFrame(employees["zones"])',
+    ):
+        assert fragment not in source
+    assert "employee_summary(data)" in source
+    assert "incluent le personnel" in source
 
 
 def test_raw_dictionaries_are_not_rendered() -> None:
