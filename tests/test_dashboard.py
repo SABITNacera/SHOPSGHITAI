@@ -400,34 +400,21 @@ def test_short_kpi_labels_keep_full_names_in_help() -> None:
         'TRACKS_OBSERVED_IN_ZONE_LABEL = "Tracks observés dans au moins une zone"'
         in data_source
     )
-    assert '"Engagement clients"' in source
-    assert "Taux d'engagement (clients)" in source
+    assert '"Engagement"' in source
+    assert "toutes les observations du run sont comptées" in source
 
 
-def test_summary_has_no_employee_kpi_block() -> None:
-    source = _function_source(_app_source(), "tab_summary")
-    for fragment in (
-        "Personnel (heuristique de zone)",
-        "Employés (zones personnel)",
-        '"Employés"',
-        "Engagement employés",
-        "employee_summary(data)",
-    ):
+def test_dashboard_has_no_employee_rule() -> None:
+    source = _app_source().lower()
+    for fragment in ("employee", "employé", "employe", "personnel"):
         assert fragment not in source
-    assert '"is_employee"' in source
+    assert "zone_metrics" in source
 
 
-def test_zones_has_no_employee_section() -> None:
+def test_zones_reads_all_zone_metrics() -> None:
     source = _function_source(_app_source(), "tab_zones")
-    for fragment in (
-        "Personnel — zones désignées",
-        "Aucune piste employée observée",
-        "Compteurs employés séparés",
-        'pd.DataFrame(employees["zones"])',
-    ):
-        assert fragment not in source
-    assert "employee_summary(data)" in source
-    assert "incluent le personnel" in source
+    assert 'data.table("zone_metrics")' in source
+    assert "Indicateurs par zone" in source
 
 
 def test_raw_dictionaries_are_not_rendered() -> None:
@@ -538,13 +525,12 @@ def test_tracking_boxes_keep_only_valid_boxes() -> None:
             "x2": [30, 20, 70, 2],
             "y2": [50, 50, 50, 2],
             "conf": [0.9, 0.8, 0.7, 0.6],
-            "is_employee": [False, False, True, False],
         }
     )
     boxes = tracking_boxes(tracks, 5)
     assert [box["track_id"] for box in boxes] == [7, 9]
     assert boxes[0]["conf"] == pytest.approx(0.9)
-    assert [box["track_id"] for box in tracking_boxes(tracks, 5, include_employees=False)] == [7]
+    assert all("is_employee" not in box for box in boxes)
     assert tracking_boxes(tracks, 99) == []
     assert tracking_boxes(pd.DataFrame(), 5) == []
 
@@ -578,7 +564,6 @@ def test_tracking_zones_read_declared_config(tmp_path) -> None:
                 "zone_id": 0,
                 "name": "caisse",
                 "polygon": [[1, 2], [3, 4], [5, 6]],
-                "employee_zone": True,
             },
             {
                 "layer": "commercial",
@@ -594,7 +579,6 @@ def test_tracking_zones_read_declared_config(tmp_path) -> None:
     absolute = tracking_zones({"zones": {"path": str(config)}}, root, "functional")
     assert len(absolute) == 1
     assert absolute[0]["name"] == "caisse"
-    assert absolute[0]["employee_zone"] is True
     assert absolute[0]["polygon"] == [(1.0, 2.0), (3.0, 4.0), (5.0, 6.0)]
     assert len(tracking_zones({"zones": {"path": "zones.json"}}, root, "commercial")) == 1
     assert tracking_zones({}, root, "functional") == []
@@ -605,10 +589,10 @@ def test_tracking_figure_is_vector_only() -> None:
     from shopsight.dashboard.app import tracking_figure
 
     boxes = [
-        {"track_id": 7, "x1": 10, "y1": 20, "x2": 30, "y2": 50, "conf": 0.9, "is_employee": False},
-        {"track_id": 9, "x1": 50, "y1": 20, "x2": 70, "y2": 50, "conf": 0.7, "is_employee": True},
+        {"track_id": 7, "x1": 10, "y1": 20, "x2": 30, "y2": 50, "conf": 0.9},
+        {"track_id": 9, "x1": 50, "y1": 20, "x2": 70, "y2": 50, "conf": 0.7},
     ]
-    zones = [{"name": "caisse", "zone_id": 0, "polygon": [(1, 2), (3, 4), (5, 6)], "employee_zone": True}]
+    zones = [{"name": "caisse", "zone_id": 0, "polygon": [(1, 2), (3, 4), (5, 6)]}]
 
     figure = tracking_figure(boxes, zones, width=100, height=80)
 

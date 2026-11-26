@@ -5,11 +5,12 @@ detection + tracking des personnes, affectation a deux couches de zones, fusion
 d'evidences (M3), artefacts auditables et dashboard de restitution.
 
 Prototype de soutenance (Master 2). Il remplace le prototype legacy
-`cctv_heatmap` conserve dans `legacy/`. Trois corrections **ciblees** du legacy
+`cctv_heatmap` conserve dans `legacy/`. Deux corrections **ciblees** du legacy
 ont ete autorisees apres MS7 : la coherence arithmetique des metriques (D-25,
-`PROJECT_MAP.md` §1.18), la suppression de l'horloge murale du Re-ID (D-26,
-§1.19) et la separation du personnel par zone designee (D-31, §1.24). Le produit
-livre reste `src/shopsight/`.
+`PROJECT_MAP.md` §1.18) et la suppression de l'horloge murale du Re-ID (D-26,
+§1.19). La regle de classification du personnel par zone, ajoutee en D-31, a
+ete **integralement supprimee** en D-40 (§1.15). Le produit livre reste
+`src/shopsight/`.
 
 > **Note « temps reel » :** le produit est un **traitement batch** d'une video
 > enregistree, pas un flux. Sur la machine de demonstration (CPU 2 cœurs), le
@@ -42,9 +43,8 @@ livre reste `src/shopsight/`.
   metres n'est produite ; une valeur unique ne corrige pas la perspective ;
 - aucune annotation MOT : pas de MOTA/IDF1/HOTA ;
 - aucune analyse demographique ni reconnaissance faciale ;
-- aucune identification de personne : le personnel est detecte par une
-  **heuristique de zone** (`employee_zone`, ex. `caisse`), pas par recon-
-  naissance ; un client traversant la caisse peut etre classe employe (§1.15).
+- aucune classification ni identification de personne : toutes les pistes sont
+  comptees, y compris celles observees en zone `caisse` (§1.15).
 
 ### 1.1 Resultats mesures (run de reference `20261105T090422Z_171ff1`)
 
@@ -377,9 +377,9 @@ relancer le pipeline.
 - `dashboard/app.py` : cinq vues **Synthèse, Zones, Heatmap, Trajectoires,
   Preuves M3**. La barre laterale filtre d'abord par `video_id`, puis par run.
   La Synthèse répartit les indicateurs en sections « Volume et traitement »,
-  « Engagement et réconciliation », « Personnel (heuristique de zone) » et
-  « Preuves M3 » ; les filtres des autres vues sont alignés et les paires
-  libellé/valeur remplacent les dictionnaires Python bruts (D-33).
+  « Engagement et réconciliation » et « Preuves M3 » ; les filtres des autres
+  vues sont alignés et les paires libellé/valeur remplacent les dictionnaires
+  Python bruts (D-33, D-39, D-40).
 - Chaque vue affiche un etat vide explicite. L'alerte sur les artefacts absents
   reste visible ; les deux bandeaux concepts (`same_clip` et « engagement
   observé ≠ intention d'achat ») ont été retirés de l'en-tête (D-33), la portée
@@ -420,7 +420,7 @@ Le registre complet et opposable est `PROJECT_MAP.md` §1.21 (D-28). Resume :
 | Dashboard 1 h | **revendiquee sur artefacts synthetiques** | mediane 0,4427 s, max 0,4566 s |
 | Demonstration live (`scripts/live_preview.py`) | **hors produit, non evaluee** | aucun artefact, watermark `DEMO LIVE - NON EVALUEE`, aucun debit revendique |
 | Reproductibilite legacy | **revendiquee** | deux runs byte-identiques, trois SHA-256 |
-| Classification du personnel (`employee_zone`) | **heuristique, non revendiquee comme identite** | une piste observee en zone designee (caisse) est classe employe ; aucune verite terrain, aucun visage ni descripteur biometrique |
+| Comptage des pistes | **mesure sur artefacts, non revendique comme identite** | toutes les observations et toutes les pistes sont comptees (y compris en zone `caisse`) ; `n_tracks` n'est pas un nombre de visiteurs uniques (D-40) |
 
 Le determinisme et la coherence arithmetique ne prouvent pas la justesse. Une
 mention de « generalisation » ou de « justesse d'identite » ne peut etre ajoutee
@@ -452,62 +452,41 @@ un trou de tracking n'est jamais comble par une ligne droite. Aucune de ces
 mesures ne devient une revendication de qualite : la justesse d'identite et la
 generalisation du pipeline restent non revendiquees (§1.13).
 
-### 1.15 Personnel par zone designee (2026-11-18)
+### 1.15 Suppression de la classification par zone (2026-11-26, D-40)
 
-La zone `caisse` est desormais **designee pour le personnel** via le flag
-`employee_zone` dans `config/zones.json` (et dans `legacy/cctv_heatmap/zones.json`).
-La regle est identique dans le produit et dans le legacy :
+A la demande de l'auteur, la regle introduite en D-31 a ete **integralement
+supprimee** du produit, du legacy, des runs existants et de la documentation
+fonctionnelle. Aucune piste n'est plus classee ni exclue selon une zone : les
+compteurs par zone, `zone_engagement.csv`, le taux d'engagement et les preuves
+M3 incluent **toutes** les observations, y compris celles de la zone
+fonctionnelle `caisse`.
 
-- des qu'une piste a **au moins une observation confirmee** dans une zone
-  `employee_zone`, **toute la piste** est classee employe (un seul changement de
-  population par identifiant, jamais frame par frame) ;
-- les pistes employes sont **exclues** des compteurs clients, de la heatmap, du
-  taux d'engagement, des preuves M3 et des trajectoires du dashboard ;
-- un compteur employe **separe** et un score d'engagement moyen sont affiches ;
-- `n_tracks`, la colonne `Tracks par zone` et le KPI de reconciliation
-  `Tracks detected in the areas` (calcule depuis `observations.parquet`)
-  **restent inchanges** : le personnel n'est pas soustrait de ces volumes bruts.
-
-Nouveaux artefacts du run produit :
-
-| Artefact | Contenu |
+| Perimetre | Etat apres D-40 |
 |---|---|
-| `employee_tracks.parquet` | une ligne par `(zone employe, piste)` : observations, dwell, score pondere, croyance, incertitude, decision |
-| `zone_metrics_customer.parquet` | indicateurs par zone, personnel exclu (repli sur `zone_metrics.parquet` pour les runs anterieurs) |
-| `manifest.employee_zone` | regle, zones designees, `n_tracks`, `n_customer_tracks`, score moyen, `status = "heuristic"`, `ground_truth = false`, liste des vues exclues |
-| `manifest.summary` | `n_employees` et `n_customer_tracks` en plus de `n_tracks` |
+| Configuration | le champ `employee_zone` est retire de `config/zones.json`, `config/zones_V02.json` et `legacy/cctv_heatmap/zones.json` ; le modele `Zone` (Pydantic, `extra = "forbid"`) le refuse |
+| Produit | module de classification supprime ; plus de colonne `is_employee`, d'artefact `employee_tracks.parquet` / `zone_metrics_customer.parquet`, ni de bloc `manifest.employee_zone` ou de compteurs `n_employees` / `n_customer_tracks` |
+| Dashboard | lecture seule, cinq vues inchangees ; plus de filtre ni de couleur liee a une classe de personne ; le KPI « Engagement » est calcule sur toutes les observations |
+| Legacy | module de classification supprime ; `main.py`, `core/zone_manager.py` et `utils/dashboard.py` ne separent plus aucune detection |
+| Runs existants | quatre runs reecrits apres sauvegarde complete : colonnes, artefacts et manifestes nettoyes, `m3` et `zone_engagement.csv` recalculs sur toutes les pistes ; `evaluation_scope = "same_clip"` conserve |
 
-Les colonnes `is_employee` sont ajoutees a `tracks.parquet`,
-`observations.parquet` et `engagement.parquet`. Les runs sans ces colonnes ou
-sans les deux nouveaux parquet restent lisibles par le dashboard : aucune valeur
-n'est inventee, un avertissement indique que les compteurs de zones incluent le
-personnel.
-
-Dans le legacy, les detections employes sont separees **avant** Re-ID, linkage,
-metriques et heatmap ; elles conservent leur identifiant brut et sont marquees
-`EMP` dans la video annoteee. Un moteur de metriques distinct produit
-`employee_metrics_summary.csv` et alimente la section employe du dashboard OpenCV.
-Les fichiers de sans flag restent valides (`employee_zone` absent = `false`).
-
-**Limite opposable :** cette classification est une **heuristique de zone**,
-pas une reconnaissance de personne. Un client qui traverse la caisse peut etre
-classe employe. Aucune verite terrain n'etant annotee, aucune justesse
-d'identite n'est revendiquee ; cette ligne du registre (§1.13) reste
-`heuristique, non revendiquee`. Detail et decision :
-`PROJECT_MAP.md` §1.24, D-31.
+**Limite opposable.** Aucune classification de personne, aucun visage, aucun
+crop et aucun descripteur biometrique ne sont utilises. Un `track_id` reste un
+identifiant de suivi pseudonyme : `n_tracks` n'est **pas** un nombre de
+visiteurs uniques et la justesse du Re-ID reste `PENDING` (§1.13). Detail et
+decision : `PROJECT_MAP.md` §1.24, D-40 (qui revoque D-23 et D-31).
 
 ### 1.16 KPI de reconciliation « Tracks observés dans au moins une zone » (2026-11-19)
 
 Un second KPI est affiche dans la vue Synthèse, **a cote** de
-`Tracks detected in the areas` qui reste inchange (D-31) :
+`Tracks detected in the areas` qui reste inchange :
 
 - entree : `observations.parquet` ; sortie : nombre de `track_uid` distincts
   ayant au moins une observation rattachee a une zone valide ;
 - zone valide = `layer` **et** `zone_id` renseignes, avec repli sur `zone_name`
   pour les runs anciens sans `zone_id` ; `zone_id = 0` est valide ;
-- le comptage est deduplique par piste, le personnel est exclu, et un fichier
-  vide donne `0` ; une donnee sans identifiant de piste exploitable affiche
-  `n/d` plutot qu'un chiffre invente ;
+- le comptage est deduplique par piste, **toutes les pistes sont incluses**, et
+  un fichier vide donne `0` ; une donnee sans identifiant de piste exploitable
+  affiche `n/d` plutot qu'un chiffre invente ;
 - **ce KPI n'est pas un nombre de clients uniques** : une piste n'est pas
   necessairement une personne, et la justesse du Re-ID n'est pas mesuree
   (§1.13). Aucun mecanisme de detection, tracking ou Re-ID n'est modifie.
@@ -598,13 +577,13 @@ Par defaut il ouvre le run le plus recent ; pour en imposer un :
 & '.\.venv\Scripts\streamlit.exe' run src\shopsight\dashboard\app.py -- --run runs\20261105T090422Z_171ff1
 ```
 
-La vue Synthese affiche un compteur employe separe avec son score d'engagement ;
-les vues Zones, Preuves M3 et Trajectoires excluent le personnel (§1.15). Un
-artefact absent ou illisible affiche un message explicite, jamais un chiffre invente.
-Le dashboard ne montre aucune image brute de personne : la heatmap est un agregat de
-points de pied. Les avertissements `same_clip` et « engagement observe != intention
-d'achat » sont affiches. Pour rejouer le benchmark de performance (artefacts tuiles a
-l'echelle 1 h, execution headless) :
+Toutes les vues lisent les compteurs complets du run : aucune piste n'est exclue
+et aucune classe de personne n'est affichee (§1.15). Un artefact absent ou
+illisible affiche un message explicite, jamais un chiffre invente. Le dashboard
+ne montre aucune image brute de personne : la heatmap est un agregat de points
+de pied. Les avertissements `same_clip` et « engagement observe != intention
+d'achat » sont affiches. Pour rejouer le benchmark de performance (artefacts
+tuiles a l'echelle 1 h, execution headless) :
 
 ```powershell
 & '.\.venv\python.exe' scripts\bench_dashboard.py --run runs\<run_id> --out runs\dashboard_bench\ms7
@@ -850,7 +829,7 @@ Tests dedies : `tests/test_live_preview.py` (10 tests, sans modele reel).
 ```
 runs/<run_id>/
   manifest.json          # source de verite : entrees, config, versions, limites
-  tracks.parquet         # une ligne par (frame, track), zones + is_employee
+  tracks.parquet         # une ligne par (frame, track), zones fonctionnelle/commerciale
   segments.parquet       # segments de visite par couche et par zone
   track_metrics.parquet  # chemin par track : distance_px (+ distance_m si --ppm)
   zone_metrics.parquet   # indicateurs par zone (csv fourni aussi)
@@ -860,11 +839,9 @@ runs/<run_id>/
   links.parquet          # aretes de linkage auditables (score, similarite, gap, zones)
   visits.parquet         # chaines de tracklets : track_uids, zones, revisites
   transitions.csv        # transitions entre zones consecutives (vue dashboard)
-  engagement.parquet     # evidences T/D/V + fusion DST, is_employee
-  observations.parquet   # contrat M3 : 25 colonnes, score + DST + accord + is_employee
-  zone_engagement.csv    # agregation M3 par zone + decision (clients)
-  zone_metrics_customer.parquet  # indicateurs par zone, personnel exclu
-  employee_tracks.parquet # pistes employes + score d'engagement par zone designee
+  engagement.parquet     # evidences T/D/V + fusion DST
+  observations.parquet   # contrat M3 : 24 colonnes, score + DST + accord
+  zone_engagement.csv    # agregation M3 par zone + decision (toutes les pistes)
   heatmap.npz            # matrice brute des points de pied (donnee)
   heatmap.png            # rendu gaussien colore (vue)
   overlay.mp4            # video annotee (zones + tracks)
@@ -893,11 +870,6 @@ masque binaire est stocke dans `heatmap.npz`. `calibration` consigne
 `pixels_per_meter`, `calibrated`, `distance_unit` et les deux garde-fous de
 distance ; `metric_distance_available = false` garantit qu'aucune colonne
 `distance_m` n'est interpretee comme une mesure reelle sans calibration.
-
-Le bloc `employee_zone` (§1.15) consigne la regle, les zones designees,
-`n_tracks`, `n_customer_tracks`, le score moyen et `status = "heuristic"` avec
-`ground_truth = false` ; `manifest.summary` ajoute `n_employees` et
-`n_customer_tracks` sans modifier `n_tracks`.
 
 Le dashboard MS7 est strictement en lecture seule : il charge ces artefacts sans
 relancer le pipeline, signale tout fichier absent ou illisible, et n'expose ni
@@ -965,10 +937,10 @@ est la **meme geometrie relue selon une taxonomie commerciale**. Aucune zone n'a
 ete inventee hors du cadre visible. Chaque couche est resolue separement, avec
 hysteresis de 6 px pour eviter le clignotement aux frontieres.
 
-La zone fonctionnelle `caisse` porte `"employee_zone": true` : les pistes qui
-l'observent sont classees employes et retirees des compteurs clients (§1.15).
-Ce champ est optionnel : un `zones.json` anterieur sans ce flag reste valide et
-ne classe personne. C'est une heuristique de zone, pas une identification.
+La zone fonctionnelle `caisse` est une zone comme les autres : aucune propriete
+ne designe un type de personne et toutes les pistes qui l'observent sont
+comptees dans les indicateurs (§1.15). Aucun champ de classification n'est
+accepte dans `zones.json`.
 
 ---
 
@@ -977,8 +949,8 @@ ne classe personne. C'est une heuristique de zone, pas une identification.
 ```
 config/            zones.json, bytetrack.yaml
 models/            yolo11n.pt (fallback COCO), best.pt (modele fine-tune)
-src/shopsight/     package applicatif (config, zones, employee, video, coverage,
-                   heatmap, m3_metrics, pipeline, cli)
+src/shopsight/     package applicatif (config, zones, video, coverage, heatmap,
+                   m3_metrics, pipeline, cli)
 src/shopsight/dashboard/    app.py (Streamlit, 5 vues, lecture seule), data.py
                             (MS7 : chargement, filtres, repli M3, garde PII)
 src/shopsight/fusion/       __init__.py (contrat public), m3.py (score pondere,
@@ -1004,8 +976,7 @@ scripts/           evaluate.py (E1-E5), evaluate_tracking.py (MS3 : CLEAR-MOT,
 docs/MS7_ACCEPTANCE.md   checklist manuelle du dashboard (PENDING)
 dataset_v2/        dataset YOLO re-split (non versionne)
 videos/            V01/V02/V03 brutes (non versionnees)
-legacy/            prototype d'origine, corrige ciblement (D-25) et separes
-                   personnel/clients par zone (D-31)
+legacy/            prototype d'origine, corrige ciblement (D-25)
 runs/              sorties (non versionnees)
 conda-explicit.txt / requirements.lock.txt   verrouillage des versions
 PROJECT_MAP.md     plan maitre, decisions et etat d'avancement

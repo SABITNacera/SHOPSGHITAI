@@ -31,12 +31,9 @@ from shopsight.dashboard.data import (
     available_runs,
     choices,
     column_policy_violations,
-    customer_engagement_rate,
-    customer_observations,
-    customer_zone_metrics,
     default_index,
     display_zone_metrics,
-    employee_summary,
+    engagement_rate,
     filter_m3,
     filter_metrics,
     heatmap_snapshot,
@@ -69,7 +66,6 @@ AGREEMENT_LABELS = {
 BROWSE_VIDEO_LABEL = "Parcourir une vidéo…"
 VIDEO_SUFFIXES = (".mp4", ".avi", ".mov", ".mkv", ".webm")
 TRACK_BOX_COLOR = "#2E86DE"
-EMPLOYEE_BOX_COLOR = "#E67E22"
 ZONE_FILL_COLOR = "rgba(120, 160, 220, 0.08)"
 ZONE_LINE_COLOR = "rgba(120, 160, 220, 0.55)"
 MAX_BOX_LABELS = 30
@@ -273,24 +269,20 @@ def tab_summary(data: RunData) -> None:
 
     st.subheader("Engagement et réconciliation")
     reconciliation = st.columns(3)
-    customer_rate = customer_engagement_rate(data)
+    rate = engagement_rate(data)
     reconciliation[0].metric(
-        "Engagement clients",
-        _fmt(customer_rate * 100, 1, " %") if customer_rate is not None else "n/d",
-        help=(
-            "Taux d'engagement (clients) : le personnel des zones employee_zone "
-            "est exclu de ce taux."
-        ),
+        "Engagement",
+        _fmt(rate * 100, 1, " %") if rate is not None else "n/d",
+        help="Taux d'engagement : toutes les observations du run sont comptées.",
     )
     in_zones = tracks_in_zones(data.table("observations"))
     reconciliation[1].metric(
         "Tracks en zone (hist.)",
         f"{in_zones}" if in_zones is not None else "n/d",
         help=(
-            f"{TRACKS_IN_ZONES_LABEL} (libellé historique, D-31) : tracks clients "
-            "distincts vus dans au moins une zone, toutes couches confondues. Le "
-            "personnel est exclu. Cet indicateur n'est pas additif avec les compteurs "
-            "par zone."
+            f"{TRACKS_IN_ZONES_LABEL} (libellé historique) : tracks distincts vus "
+            "dans au moins une zone, toutes couches confondues. Cet indicateur "
+            "n'est pas additif avec les compteurs par zone."
         ),
     )
     observed_in_zone = tracks_observed_in_zone(data.table("observations"))
@@ -298,20 +290,17 @@ def tab_summary(data: RunData) -> None:
         "Tracks en zone",
         f"{observed_in_zone}" if observed_in_zone is not None else "n/d",
         help=(
-            f"{TRACKS_OBSERVED_IN_ZONE_LABEL} (D-32) : tracks distincts avec au moins "
-            "une observation en zone valide (layer et zone_id, repli zone_name). Le "
-            "personnel est exclu ; 0 si aucune observation n'est zonée. Un track "
-            "n'est pas une personne : ce n'est pas un nombre de clients uniques."
+            f"{TRACKS_OBSERVED_IN_ZONE_LABEL} : tracks distincts avec au moins "
+            "une observation en zone valide (layer et zone_id, repli zone_name) ; "
+            "0 si aucune observation n'est zonée. Un track n'est pas une personne : "
+            "ce n'est pas un nombre de visiteurs uniques."
         ),
     )
 
     threshold, margin = m3_thresholds(manifest)
-    m3_engagement = data.table("engagement")
-    if "is_employee" in m3_engagement.columns:
-        m3_engagement = m3_engagement[~m3_engagement["is_employee"].astype(bool)]
     m3_frame, m3_source = normalize_m3(
-        customer_observations(data),
-        m3_engagement,
+        data.table("observations"),
+        data.table("engagement"),
         threshold=threshold,
         margin=margin,
     )
@@ -426,18 +415,10 @@ def tab_summary(data: RunData) -> None:
 
 
 def tab_zones(data: RunData) -> None:
-    metrics, metrics_source = customer_zone_metrics(data)
+    metrics = data.table("zone_metrics")
     if metrics.empty:
         st.info("Aucune zone observée : `zone_metrics.parquet` absent ou vide.")
         return
-    employees = employee_summary(data)
-    if metrics_source == "all" and employees["n_tracks"]:
-        st.warning(
-            "Ce run ne contient pas `zone_metrics_customer.parquet` : les "
-            "compteurs de zones affichés incluent le personnel. Relancez le "
-            "pipeline pour obtenir une vue clients.",
-            icon="⚠️",
-        )
 
     st.subheader("Filtres")
     layer_col, category_col, zone_col = st.columns(3)
@@ -459,7 +440,7 @@ def tab_zones(data: RunData) -> None:
         st.info("Aucune zone ne correspond à ces filtres.")
         return
 
-    st.subheader("Indicateurs par zone (clients)")
+    st.subheader("Indicateurs par zone")
     st.dataframe(
         display_zone_metrics(filtered).round(3),
         width="stretch",
@@ -576,14 +557,13 @@ def tracking_figure(
             line={"color": ZONE_LINE_COLOR, "width": 1},
         )
     for index, box in enumerate(boxes):
-        color = EMPLOYEE_BOX_COLOR if box.get("is_employee") else TRACK_BOX_COLOR
         figure.add_shape(
             type="rect",
             x0=box["x1"],
             y0=box["y1"],
             x1=box["x2"],
             y1=box["y2"],
-            line={"color": color, "width": 2},
+            line={"color": TRACK_BOX_COLOR, "width": 2},
         )
         if index < MAX_BOX_LABELS:
             figure.add_annotation(
@@ -591,7 +571,7 @@ def tracking_figure(
                 y=max(box["y1"] - 6, 0),
                 text=f"#{box['track_id']}",
                 showarrow=False,
-                font={"size": 9, "color": color},
+                font={"size": 9, "color": TRACK_BOX_COLOR},
             )
     figure.update_layout(
         height=520,
@@ -610,11 +590,6 @@ def tab_trajectories(data: RunData) -> None:
         return
 
     tracks = all_tracks
-    if not tracks.empty and "is_employee" in tracks.columns:
-        tracks = tracks[~tracks["is_employee"].astype(bool)]
-    if tracks.empty:
-        st.info("Aucune trajectoire client : seules des pistes d'employés sont présentes.")
-        return
 
     st.subheader("Filtres")
     layer_col, zone_col = st.columns(2)
@@ -720,7 +695,7 @@ def tab_trajectories(data: RunData) -> None:
                 "Rendu vectoriel reconstruit à partir des boîtes de `tracks.parquet` : "
                 "aucune frame vidéo, aucun crop de personne et aucune biométrie. "
                 "Les numéros sont des identifiants de suivi, pas des personnes "
-                "identifiées. Orange = personnel détecté par heuristique de zone."
+                "identifiées."
             )
 
     visits = data.table("visits")
@@ -745,12 +720,9 @@ def tab_trajectories(data: RunData) -> None:
 
 def tab_m3(data: RunData) -> None:
     threshold, margin = m3_thresholds(data.manifest)
-    engagement = data.table("engagement")
-    if "is_employee" in engagement.columns:
-        engagement = engagement[~engagement["is_employee"].astype(bool)]
     frame, source = normalize_m3(
-        customer_observations(data),
-        engagement,
+        data.table("observations"),
+        data.table("engagement"),
         threshold=threshold,
         margin=margin,
     )
@@ -767,10 +739,7 @@ def tab_m3(data: RunData) -> None:
             "aucune décision n'est inventée.",
             icon="⚠️",
         )
-    st.caption(
-        "Les preuves M3 affichées concernent les clients : les pistes classées "
-        "employés par zone sont exclues."
-    )
+    st.caption("Preuves M3 : toutes les observations du run sont affichées.")
 
     zone_metrics = data.table("zone_metrics")
     layers = sorted(str(value) for value in frame["layer"].dropna().unique())

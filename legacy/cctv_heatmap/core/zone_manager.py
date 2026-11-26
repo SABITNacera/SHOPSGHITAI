@@ -14,8 +14,6 @@ class Zone:
     name: str
     polygon: List[Tuple[int, int]]
     color_bgr: Tuple[int, int, int] = (100, 255, 100)
-    #: Zone reservee au personnel (caisse). Absent = false dans les anciens JSON.
-    employee_zone: bool = False
     center: Tuple[float, float] = field(init=False)
     area_px: float = field(init=False)
 
@@ -36,16 +34,13 @@ class Zone:
     def to_dict(self) -> dict:
         payload = {"zone_id": self.zone_id, "name": self.name,
                    "polygon": self.polygon, "color_bgr": list(self.color_bgr)}
-        if self.employee_zone:
-            payload["employee_zone"] = True
         return payload
 
     @classmethod
     def from_dict(cls, d: dict) -> "Zone":
         return cls(zone_id=d["zone_id"], name=d["name"],
                    polygon=[tuple(p) for p in d["polygon"]],
-                   color_bgr=tuple(d["color_bgr"]),
-                   employee_zone=bool(d.get("employee_zone", False)))
+                   color_bgr=tuple(d["color_bgr"]))
 
 
 class ZoneAnnotator:

@@ -32,14 +32,6 @@ from shopsight.artifacts import (
 )
 from shopsight.config import PipelineConfig
 from shopsight.coverage import load_coverage
-from shopsight.employee import (
-    EMPLOYEE_RULE,
-    customer_frame,
-    employee_summary,
-    employee_track_ids,
-    employee_zone_refs,
-    employee_zones,
-)
 from shopsight.fusion import agreement, fuse, short_decision, weighted_decision
 from shopsight.heatmap import HeatmapAccumulator
 from shopsight.logging_setup import LogHandle, configure_logging
@@ -82,14 +74,11 @@ LIMITATIONS = [
     "Aucune annotation MOT : pas de MOTA/IDF1/HOTA.",
     "Aucune etiquette d'engagement annotee : AUC et Brier M3 restent PENDING.",
     "Aucune analyse demographique ni reconnaissance faciale.",
-    "Personnel identifie par heuristique de zone (employee_zone) : un client "
-    "passant par la caisse peut etre classe employe ; aucune justesse d'identite "
-    "n'est revendiquee sans verite terrain annotee.",
 ]
 
 TRACK_COLUMNS = [
     "frame_idx", "ts", "track_id", "x", "y", "x1", "y1", "x2", "y2", "conf",
-    "functional_zone_id", "commercial_zone_id", "is_employee",
+    "functional_zone_id", "commercial_zone_id",
 ]
 TRACK_DISTANCE_COLUMNS = [
     "track_id", "n_points", "distance_px", "calibrated", "pixels_per_meter",
@@ -123,7 +112,6 @@ ENGAGEMENT_COLUMNS = [
     "layer", "zone_id", "zone_name", "track_id", "dwell_s", "n_visits", "revisits",
     "mean_dist_norm", "v_T", "v_D", "v_V", "m_e", "m_n", "m_u", "belief_e",
     "plausibility_e", "uncertainty", "conflict", "weighted_score", "decision",
-    "is_employee",
 ]
 OBSERVATION_COLUMNS = [
     "observation_id", "layer", "zone_id", "zone_name", "track_uid", "visit_id",
@@ -132,7 +120,7 @@ OBSERVATION_COLUMNS = [
     "weighted_score", "weighted_decision",
     "m_e", "m_n", "m_u",
     "dst_belief", "dst_plausibility", "dst_uncertainty", "dst_conflict",
-    "decision", "agreement", "is_employee",
+    "decision", "agreement",
 ]
 
 
@@ -401,14 +389,6 @@ def run(
             enter_frames=cfg.zone_enter_frames,
             exit_frames=cfg.zone_exit_frames,
         )
-        employee_ids = employee_track_ids(observations, zone_set)
-        employee_refs = employee_zone_refs(zone_set)
-        customer_observations = [
-            observation
-            for observation in observations
-            if observation.track_id not in employee_ids
-        ]
-
         tracks_df = _frame_or_empty(detection_rows, TRACK_COLUMNS[:10])
         zone_df = _frame_or_empty(
             [
@@ -423,7 +403,6 @@ def run(
             ["frame_idx", "track_id", "functional_zone_id", "commercial_zone_id"],
         )
         tracks_df = tracks_df.merge(zone_df, on=["frame_idx", "track_id"], how="left")
-        tracks_df["is_employee"] = tracks_df["track_id"].isin(employee_ids)
         tracks_df = tracks_df[TRACK_COLUMNS]
 
         segments_by_layer = {
@@ -435,13 +414,6 @@ def run(
                 max_gap_frames=cfg.max_gap_frames,
                 min_revisit_absence_s=cfg.zone_min_revisit_absence_s,
             )
-            for layer in LAYERS
-        }
-        customer_segments_by_layer = {
-            layer: [
-                segment for segment in segments_by_layer[layer]
-                if segment.track_id not in employee_ids
-            ]
             for layer in LAYERS
         }
         segments_df = _frame_or_empty(
@@ -556,19 +528,6 @@ def run(
             )
 
         zone_metrics_df = pd.concat(metrics_frames, ignore_index=True)
-        customer_metrics_frames = [
-            pd.DataFrame(
-                zone_metrics(
-                    customer_observations,
-                    customer_segments_by_layer[layer],
-                    zone_set,
-                    layer,
-                    n_frames_processed=n_processed,
-                )
-            )
-            for layer in LAYERS
-        ]
-        customer_zone_metrics_df = pd.concat(customer_metrics_frames, ignore_index=True)
         transitions_df = pd.concat(transitions_frames, ignore_index=True)
         flow_df = pd.concat(flow_frames, ignore_index=True)
         events_df = pd.concat(event_frames, ignore_index=True)
@@ -608,13 +567,7 @@ def run(
                     margin=cfg.fusion.decision_margin,
                     u_max=cfg.fusion.u_max,
                 )
-                engagement_rows.append(
-                    {
-                        **evidence_row,
-                        **result.to_dict(),
-                        "is_employee": int(evidence_row["track_id"]) in employee_ids,
-                    }
-                )
+                engagement_rows.append({**evidence_row, **result.to_dict()})
 
                 weighted = weighted_decision(
                     result.weighted_score,
@@ -649,19 +602,13 @@ def run(
                         "dst_conflict": result.conflict,
                         "decision": short_decision(result.decision),
                         "agreement": agreement(weighted, result.decision),
-                        "is_employee": track_id in employee_ids,
                     }
                 )
 
         engagement_df = _frame_or_empty(engagement_rows, ENGAGEMENT_COLUMNS)
         observations_df = _frame_or_empty(observation_rows, OBSERVATION_COLUMNS)
-        customer_engagement_df = customer_frame(engagement_df, employee_ids, column="track_id")
-        customer_observations_df = customer_frame(observations_df, employee_ids)
-        employee_df = employee_summary(observations_df, employee_refs, employee_ids)
-        zone_engagement_df = _aggregate_engagement(
-            customer_engagement_df, customer_zone_metrics_df
-        )
-        m3_summary = summarize_observations(customer_observations_df, cfg.fusion.u_max)
+        zone_engagement_df = _aggregate_engagement(engagement_df, zone_metrics_df)
+        m3_summary = summarize_observations(observations_df, cfg.fusion.u_max)
         stage_fusion_s = time.perf_counter() - stage_start
 
         stage_start = time.perf_counter()
@@ -680,9 +627,6 @@ def run(
         write_table(track_metrics_df, run_dir / "track_metrics.parquet")
         write_table(zone_metrics_df, run_dir / "zone_metrics.parquet")
         write_table(zone_metrics_df, run_dir / "zone_metrics.csv")
-        write_table(
-            customer_zone_metrics_df, run_dir / "zone_metrics_customer.parquet"
-        )
         write_table(transitions_df, run_dir / "transitions.csv")
         write_table(flow_df, run_dir / "flow_matrix.parquet")
         write_table(events_df, run_dir / "events.parquet")
@@ -691,22 +635,21 @@ def run(
         write_table(visits_df, run_dir / "visits.parquet")
         write_table(engagement_df, run_dir / "engagement.parquet")
         write_table(observations_df, run_dir / "observations.parquet")
-        write_table(employee_df, run_dir / "employee_tracks.parquet")
         write_table(zone_engagement_df, run_dir / "zone_engagement.csv")
         stage_write_s = time.perf_counter() - stage_start
 
-        if customer_engagement_df.empty:
+        if engagement_df.empty:
             n_engaged_visits = 0
             n_decided_visits = 0
             mean_belief_e = 0.0
             mean_conflict = 0.0
         else:
-            n_engaged_visits = int((customer_engagement_df["decision"] == "engaged").sum())
+            n_engaged_visits = int((engagement_df["decision"] == "engaged").sum())
             n_decided_visits = int(
-                customer_engagement_df["decision"].isin(("engaged", "not_engaged")).sum()
+                engagement_df["decision"].isin(("engaged", "not_engaged")).sum()
             )
-            mean_belief_e = float(customer_engagement_df["belief_e"].mean())
-            mean_conflict = float(customer_engagement_df["conflict"].mean())
+            mean_belief_e = float(engagement_df["belief_e"].mean())
+            mean_conflict = float(engagement_df["conflict"].mean())
         engagement_rate = n_engaged_visits / n_decided_visits if n_decided_visits else 0.0
 
         wall_time = time.perf_counter() - wall_start
@@ -721,32 +664,6 @@ def run(
                 "sha256": sha256_zones(zones_path),
                 "n_zones": len(zone_set.zones),
                 "layers": list(LAYERS),
-            },
-            "employee_zone": {
-                "enabled": bool(employee_refs),
-                "rule": EMPLOYEE_RULE,
-                "status": "heuristic",
-                "ground_truth": False,
-                "zones": [
-                    {
-                        "layer": zone.layer,
-                        "zone_id": zone.zone_id,
-                        "name": zone.name,
-                    }
-                    for zone in employee_zones(zone_set)
-                ],
-                "n_tracks": len(employee_ids),
-                "n_customer_tracks": len(set(
-                    observation.track_id for observation in customer_observations
-                )),
-                "mean_engagement_score": (
-                    round(float(employee_df["mean_weighted_score"].mean()), 6)
-                    if not employee_df.empty else 0.0
-                ),
-                "excluded_from": [
-                    "zone_metrics_customer", "zone_engagement", "engagement_rate",
-                    "M3 observations", "dashboard customer counters",
-                ],
             },
             "zone_hysteresis": {
                 "geometric_px": cfg.zone_hysteresis_px,
@@ -853,10 +770,6 @@ def run(
             },
             "summary": {
                 "n_tracks": total_tracks(observations),
-                "n_employees": len(employee_ids),
-                "n_customer_tracks": len(set(
-                    observation.track_id for observation in customer_observations
-                )),
                 "n_observations": len(observations),
                 "n_segments": {layer: len(segments_by_layer[layer]) for layer in LAYERS},
                 "n_track_metrics": len(distances),
@@ -882,8 +795,6 @@ def run(
                 "track_metrics": "track_metrics.parquet",
                 "zone_metrics_parquet": "zone_metrics.parquet",
                 "zone_metrics_csv": "zone_metrics.csv",
-                "zone_metrics_customer": "zone_metrics_customer.parquet",
-                "employee_tracks": "employee_tracks.parquet",
                 "transitions": "transitions.csv",
                 "flow_matrix": "flow_matrix.parquet",
                 "events": "events.parquet",

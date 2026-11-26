@@ -156,16 +156,11 @@ class DashboardWindow:
                zone_dwell_avgs: Dict[str, float],    # ← clés = zone.name (str)
                engagement_scores: Dict[int, EngagementScore],
                fps: float = 0.0,
-               lost_tracks: int = 0,
-               employee_zone_counts: Dict[str, int] | None = None,
-               employee_engagement_scores: Dict[int, EngagementScore] | None = None):
+               lost_tracks: int = 0):
         img = np.full((self.H, self.W, 3), C_BG, dtype=np.uint8)
 
         y = self._header(img, fps)
         y = self._section_global(img, y, total_customers, unique_customers, lost_tracks)
-        y = self._section_employees(
-            img, y, employee_zone_counts or {}, employee_engagement_scores or {}
-        )
         y = self._section_zones(img, y, zone_counts, zone_dwell_avgs)
         y = self._section_engagement(img, y, engagement_scores)
         y = self._section_legend(img, y)
@@ -232,45 +227,6 @@ class DashboardWindow:
         _text(img, f"{icon} Pistes en attente Re-ID : {lost}", PAD, y,
               scale=0.46, color=lost_col)
         y += 18
-        _separator(img, PAD, W - PAD, y)
-        return y + 12
-
-    # ── Personnel (jamais inclus dans les compteurs clients) ──────────────────
-
-    def _section_employees(self, img, y, zone_counts, scores) -> int:
-        W, PAD = self.W, self.PAD
-        zone_names = [
-            zone.name for zone in self.zones
-            if getattr(zone, "employee_zone", False)
-        ]
-        if not zone_names and not scores:
-            return y
-
-        self._section_label(img, y, "EMPLOYES (hors clients)")
-        y += 16
-
-        card_h = 38
-        _rect(img, PAD, y, W - PAD, y + card_h, C_PANEL, radius=6)
-        _border(img, PAD, y, W - PAD, y + card_h, C_PURPLE, radius=6)
-
-        usable = [score for score in scores.values() if score is not None]
-        n_tracks = len({score.track_id for score in usable}) if usable else sum(zone_counts.values())
-        mean_score = (
-            sum(score.final_score for score in usable) / len(usable) if usable else None
-        )
-        _text(img, "Pistes", PAD + 10, y + 15, scale=0.40, color=C_DARK_GRAY)
-        _text(img, str(n_tracks), PAD + 10, y + 32, scale=0.70, color=C_PURPLE, bold=True)
-        _text(img, "Engagement moyen", PAD + 110, y + 15, scale=0.40, color=C_DARK_GRAY)
-        score_text = f"{mean_score:.3f}" if mean_score is not None else "n/d"
-        _text(img, score_text, PAD + 110, y + 32, scale=0.70, color=C_PURPLE, bold=True)
-        y += card_h + 6
-
-        for name in zone_names or sorted(zone_counts):
-            count = zone_counts.get(name, 0)
-            _text(img, f"  {name} : {count} employe(s)", PAD, y,
-                  scale=0.40, color=C_GRAY)
-            y += 15
-
         _separator(img, PAD, W - PAD, y)
         return y + 12
 

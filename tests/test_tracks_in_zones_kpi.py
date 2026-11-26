@@ -108,14 +108,13 @@ def test_older_runs_fall_back_to_zone_name() -> None:
     assert tracks_observed_in_zone(observations) == 1
 
 
-def test_employee_tracks_are_excluded() -> None:
+def test_all_tracks_are_counted() -> None:
     observations = pd.DataFrame(
         {
             "layer": ["functional", "functional"],
             "zone_id": [0, 0],
             "track_uid": [10, 11],
-            "is_employee": [False, True],
         }
     )
 
-    assert tracks_observed_in_zone(observations) == 1
+    assert tracks_observed_in_zone(observations) == 2

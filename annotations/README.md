@@ -70,7 +70,6 @@ Colonnes : `observation_id,label`.
 | Porte | Donnée requise | Statut |
 |---|---|---|
 | IDF1 / MOTA / IDSW (MS3) | `gt.txt` MOTChallenge avec identités stables | `PENDING` |
-| Justesse `employee_zone` | labels employés/clients indépendants | `PENDING` |
 | Performance sur vraie vidéo de 1 h | vidéo de 1 h (les vidéos fournies font ≤ 98 s) | `PENDING` |
 | Re-ID cross-camera | jeu inter-caméras | hors périmètre v1 |
 | Checklist MS7 | exécution et signature par l'auteur | `PENDING` |

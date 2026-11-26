@@ -11,8 +11,7 @@
       "category": "checkout",
       "polygon": [[1, 5], [253, 4], [217, 357], [4, 354]],
       "priority": 20,
-      "color_bgr": [255, 100, 100],
-      "employee_zone": true
+      "color_bgr": [255, 100, 100]
     },
     {
       "zone_id": 1,
