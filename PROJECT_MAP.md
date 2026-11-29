@@ -1,6 +1,6 @@
 # PROJECT_MAP — ShopSight AI
 
-> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6) ; re-split `dataset_v2` audité le 2026-11-07 (§1.8, D-15) ; split par vidéo reproductible et mesuré le 2026-11-07 (§1.9, D-16) ; modèle externe `yolo11n_person_conf050.pt` audité le 2026-11-12 avec son export d'entraînement et **non adopté** (§1.10, D-17) ; split §1.9 dérivé de cet export construit et mesuré, 135/19/139 (§1.11, D-18) ; réentraînement de ce split exécuté le 2026-11-13 sur T4 et **non adopté** (§1.12, D-19) ; **MS2 validé par l'auteur le 2026-11-13** ; **MS3 livré le 2026-11-13** (tracker épinglé et hashé dans le manifeste, métriques MOT outillées, reproductibilité ±1 % atteinte), sa porte IDF1/MOTA/IDSW restant **`PENDING`** faute de vérité terrain MOT (§1.13, D-20) ; **MS4 livré le 2026-11-13** (spatial en paquet, `events.parquet` et `flow_matrix.parquet`, invariants de dwell/flux/heatmap vérifiés), son contrôle manuel de 5 min restant **`PENDING`** faute de comptage humain (§1.14, D-21) ; **MS5 livré le 2026-11-14** (descripteurs d'apparence HSV déterministes, linkage post-hoc, `visits.parquet` auditables, zéro cycle et zéro chevauchement), son évaluation par paires annotées et le cross-camera restant **`PENDING`** (§1.15, D-22) ; **suppression complète de la règle de personnel par zone le 2026-11-26** (§1.24, D-40), les runs existants ayant été réécrits après sauvegarde ; **outillage d'évaluation MOT17 public livré le 2026-11-29** (§1.33, D-41) : TrackEval 1.3.0 en backend optionnel, format d'annotation documenté, métriques réelles `PENDING` faute de vérité terrain fournie.
+> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6) ; re-split `dataset_v2` audité le 2026-11-07 (§1.8, D-15) ; split par vidéo reproductible et mesuré le 2026-11-07 (§1.9, D-16) ; modèle externe `yolo11n_person_conf050.pt` audité le 2026-11-12 avec son export d'entraînement et **non adopté** (§1.10, D-17) ; split §1.9 dérivé de cet export construit et mesuré, 135/19/139 (§1.11, D-18) ; réentraînement de ce split exécuté le 2026-11-13 sur T4 et **non adopté** (§1.12, D-19) ; **MS2 validé par l'auteur le 2026-11-13** ; **MS3 livré le 2026-11-13** (tracker épinglé et hashé dans le manifeste, métriques MOT outillées, reproductibilité ±1 % atteinte), sa porte IDF1/MOTA/IDSW restant **`PENDING`** faute de vérité terrain MOT (§1.13, D-20) ; **MS4 livré le 2026-11-13** (spatial en paquet, `events.parquet` et `flow_matrix.parquet`, invariants de dwell/flux/heatmap vérifiés), son contrôle manuel de 5 min restant **`PENDING`** faute de comptage humain (§1.14, D-21) ; **MS5 livré le 2026-11-14** (descripteurs d'apparence HSV déterministes, linkage post-hoc, `visits.parquet` auditables, zéro cycle et zéro chevauchement), son évaluation par paires annotées et le cross-camera restant **`PENDING`** (§1.15, D-22) ; **suppression complète de la règle de personnel par zone le 2026-11-26** (§1.24, D-40), les runs existants ayant été réécrits après sauvegarde ; **outillage d'évaluation MOT17 public livré le 2026-11-29** (§1.33, D-41) : TrackEval 1.3.0 en backend optionnel, format d'annotation documenté, métriques réelles `PENDING` faute de vérité terrain fournie ; **distance au trait d'étagère livrée en V1 pixels le 2026-11-29** (§1.34, D-42), géométrie à fournir par l'auteur et calibration mètres en attente.
 > **Date de référence système :** 2026-11-14 (Europe/Paris).
 > **Périmètre :** prototype de recherche mono-magasin, mono-caméra, traitement offline de vidéos CCTV.
 > **Règle :** toute déviation de ce document doit être approuvée explicitement (pas de feature creep).
@@ -1302,6 +1302,74 @@ moteur interne et son périmètre `same_clip` ne sont pas remplacés. Détail du
 format et commande de mesure : `annotations/README.md` ; état des portes : §4 et
 §5.
 
+### 1.34 Distance du client au trait d'étagère — V1 pixels (2026-11-29)
+
+**Objet.** À la demande de l'auteur, ajouter une métrique de distance entre le
+client et le trait dessiné dans l'étagère. Choix actés : **segment à deux
+extrémités** et **position du client = centre inférieur de la boîte** (point de
+pied déjà produit par le détecteur). L'auteur ayant demandé de poursuivre
+l'implémentation sans arbitrer les deux dernières questions, la V1 retient les
+options proposées par défaut : distance **normalisée en pixels**, calibration
+en mètres dans une **deuxième étape**.
+
+**Arbitrage P0/P1 validé avant code.**
+
+- **P0 :** segment fourni par un JSON optionnel `--shelf-line` ; distance
+  euclidienne au segment avec projection bornée dans `[0, 1]` ; normalisation
+  par la diagonale de l'image ; artefact dédié et bloc manifeste distinct.
+- **P1 :** aucune coordonnée inventée (sans fichier, bloc `PENDING` et aucun
+  artefact), aucun mètre ni calibration dans cette version, aucun changement de
+  schéma pour `tracks.parquet` et `observations.parquet`, aucune revendication
+  d'engagement ou de généralisation. `README.md` inchangé (accord explicite
+  requis). Touch-list fermée : `src/shopsight/shelf_distance.py`,
+  `src/shopsight/pipeline.py`, `src/shopsight/cli.py`, leurs tests et
+  `PROJECT_MAP.md`.
+
+**Livré.**
+
+| Élément | Détail |
+|---|---|
+| `src/shopsight/shelf_distance.py` | `ShelfSegment` (quatre coordonnées finies, extrémités distinctes, dans l'image, champs interdits en plus), chargement JSON strict, distance point–segment, tri déterministe par `(frame_idx, track_id)`, résumé sans valeur inventée (`None` si aucune observation), blocs manifeste `MEASURED`/`PENDING`. |
+| `src/shopsight/pipeline.py` | `run(..., shelf_line_path=None)` ; calcul à partir des `TrackPoint` (pied), écriture optionnelle de `shelf_distance.parquet`, bloc `shelf_line_distance` avec géométrie, empreinte SHA-256 du fichier, point, normalisation, statistiques et `evaluation_scope = "same_clip"`. |
+| `src/shopsight/cli.py` | option `--shelf-line <fichier.json>` ; configuration invalide = échec explicite du run, jamais une géométrie par défaut. |
+| `shelf_distance.parquet` | `frame_idx, track_id, point_x, point_y, projection_t, distance_px, distance_norm_diag` ; `distance_norm_diag = distance_px / hypot(largeur, hauteur)` ; aucune colonne `distance_m`. |
+| Manifeste | `distance_unit = "pixels"`, `distance_m = null`, `calibration_status = "PENDING"` ; sans segment, `status = "PENDING"` avec raison et `artifact = null`. |
+
+**Géométrie à fournir par l'auteur** (aucune valeur par défaut). Exemple de
+syntaxe uniquement, **pas un tracé recommandé** :
+
+```json
+{"x1": 0, "y1": 50, "x2": 634, "y2": 50}
+```
+
+Les quatre nombres sont des pixels de l'image source (`634×360` pour
+`HD_CCTV.mp4`). Le tracé doit être validé par l'auteur avant toute mesure
+publiée ; `zones.json` reste inchangé.
+
+```powershell
+& '.\.venv\python.exe' -m shopsight run --video legacy\cctv_heatmap\HD_CCTV.mp4 `
+  --zones config\zones.json --shelf-line config\shelf_line.json --out runs
+```
+
+**Validation exécutée.** Quatorze tests écrits **rouges** avant le code (11
+géométrie/configuration, 3 intégration pipeline), puis verts : distance au
+segment avec projection bornée, segment diagonal, JSON valide/invalide, tri et
+normalisation, résumé sans observation, artefact et manifeste avec/sans
+segment, refus d'une configuration dégénérée. Suite ciblée **14 passed** ; suite complète **412 passed, 1 skipped** ; Ruff 0
+erreur ; `git diff --check` propre.
+
+**Limites.** Aucune coordonnée d'étagère n'a été fournie : aucun résultat réel
+n'est publié et le bloc manifeste reste `PENDING` sans `--shelf-line`. La V1
+ne produit pas de mètres : la calibration (homographie ou échelle) est une
+deuxième étape. Une distance au trait ne mesure ni l'engagement, ni une
+présence « face à l'étagère » validée, ni la généralisation à un autre magasin ;
+le périmètre reste `same_clip` sur une seule vidéo.
+
+**Décision (D-42) :** métrique de distance au trait livrée comme extension
+optionnelle en pixels normalisés, avec géométrie explicitement fournie et
+garde-fou `PENDING` ; aucun artefact canonique existant n'est modifié. Détail :
+`src/shopsight/shelf_distance.py` ; portée : §5.
+
 ---
 
 ## 2. [SYSTEM_FLOW]
@@ -1332,6 +1400,8 @@ CCTV MP4
   │                  events.parquet (dwell, entrées/sorties, revisites)
   │
   ├─[5] indicators.py ──> zone_metrics.parquet, flow_matrix.parquet, heatmap.npz
+  │
+  ├─[5b] shelf_line.json (optionnel) ──> shelf_distance.parquet (pied -> segment, pixels)
   │
   ├─[6] fusion/m3.py ──> engagement.parquet + observations.parquet (24 colonnes, score pondéré vs DST)
   │
@@ -1869,6 +1939,7 @@ Critères de sortie :
 |---|---|---|
 | IDF1, MOTA, IDSW, Frag du tracking | **`PENDING`** | Fournir une GT MOTChallenge complète sur le clip (5 min / ~3 000 frames, ≥ 2 personnes simultanées, identités stables) puis lancer `scripts/evaluate_tracking.py --gt <gt.txt> --pred <run>` ; seuils `IDF1 ≥ 0,65`, `MOTA ≥ 0,60`, `IDSW ≤ 15 %` (§1.13, D-20). |
 | HOTA | **`PENDING` sur le clip magasin ; outillé sur MOT17 public** | Depuis D-41, TrackEval 1.3.0 calcule HOTA sur MOT17 via `--backend trackeval` ; fournir `gt.txt` et `seqinfo.ini` (§1.33, `annotations/README.md`). Le moteur interne reste sans HOTA et la porte MS3 ne l'exige pas. |
+| Distance au trait d'étagère (D-42) | **outillée en V1 pixels, `PENDING`** | Fournir `--shelf-line <JSON x1,y1,x2,y2>` pour produire `shelf_distance.parquet` et le bloc manifeste ; sans géométrie validée, aucun chiffre. Mètres et calibration en deuxième étape (§1.34). |
 | Reproductibilité du tracking | **clos** | Deux paires de runs, écart max **0,0 %** sur les compteurs, verdict `PASS` (§1.13). |
 | Contrôle manuel des entrées (5 min, ≤ 5 %) | **`PENDING`** | Fournir `annotations/entries.csv` (`layer,zone_id,entries`) sur un clip continu ≥ 300 s, puis lancer `scripts/audit_spatial.py --run <run> --manual <csv>` ; `PASS` seulement si tous les écarts sont ≤ 5 % (§1.14, D-21). |
 | Invariants spatiaux internes | **clos** | `enter = visites`, flux = segments, dwell ≤ durée + 1 frame, heatmap = observations : 0 violation sur le run réel (§1.14). |
@@ -1976,6 +2047,7 @@ Critères de sortie :
 | D-34 | **Sélection d'une vidéo locale depuis le dashboard (2026-11-19, à la demande de l'auteur)** : option « Parcourir une vidéo… » dans `Vidéo (video_id)`, saisie d'un chemin côté serveur validé (fichier existant, extension vidéo), SHA-256 calculé en flux pour retrouver le run correspondant ; sinon message « le dashboard ne relance pas le pipeline ». 3 tests ajoutés ; suite **373 → 376 tests**, 0 échec, Ruff 0 erreur. | Lecture seule maintenue après arbitrage P0/P1 : aucun appel à `pipeline.run()`, aucun artefact écrit, aucune frame affichée, aucune métrique nouvelle. D-24 et H-08 inchangés ; pas de champ `zones.json` (sans objet sans relance), `README.md` mis à jour en D-40 avec l'accord explicite de l'auteur. Détail : §1.27. |
 | D-40 | **Suppression complète de la règle de personnel par zone (2026-11-26, à la demande de l'auteur)** : arbitrage P0/P1 validé avant code (option « réécrire les runs » retenue contre « ignorer à la lecture »), sauvegarde préalable de 882 fichiers (0,467 GiB), touch-list stricte et 7 tests rouges écrits avant toute modification. Retrait du champ `employee_zone`, des modules de classification (produit et legacy), des colonnes `is_employee`, des artefacts `employee_tracks.parquet` / `zone_metrics_customer.parquet`, des compteurs et du bloc de manifeste associés ; réécriture des 4 runs, recalcul de `m3` et de `zone_engagement.csv` sur **toutes** les pistes, y compris celles passant par la caisse ; dashboard en lecture seule sans filtre ni couleur de classe, KPI « Engagement » sur toutes les observations, `evaluation_scope = "same_clip"` conservé. `README.md`, `annotations/README.md` et `PROJECT_MAP.md` synchronisés avec l'accord explicite de l'auteur. Suite ciblée **75 tests** verts ; suite complète **394 passed, 1 skipped** ; Ruff 0 erreur ; `git diff --check` propre. | Aucune classification, identification ou biométrie de personne n'est utilisée : le produit ne revendique aucune justesse d'identité et `n_tracks` n'est pas un nombre de visiteurs uniques. D-23 et D-31 sont révoqués pour la partie classification, D-32 et D-39 alignés sur le comptage intégral ; la porte de vérité terrain associée est retirée du registre (§5). Aucun fichier non suivi préexistant n'est indexé. Détail : §1.24. |
 | D-41 | **Dataset public MOT17 et pipeline TrackEval livrés (2026-11-29, à la demande de l'auteur)** : arbitrage P0/P1 validé avant code ; MOT17 split `train`, séquence `MOT17-04-FRCNN`, TrackEval **1.3.0**, métriques `CLEAR`, `Identity`, `HOTA`. `src/shopsight/mot_eval.py` convertit `tracks.parquet` en MOTChallenge 1-based (`class = 1`, `visibility = -1`) et produit un rapport avec version, empreintes des entrées et portée explicite ; `scripts/evaluate_tracking.py` ajoute `--backend trackeval`, `--seq-name`, `--seq-length` sans remplacer le moteur interne (`internal` reste le défaut) ni le mode `--repro`. Format exact des annotations et commande documentés dans `annotations/README.md`. Douze tests rouges puis verts ; suite ciblée **12 passed** ; suite complète **398 passed, 1 skipped** ; Ruff 0 erreur ; `git diff --check` propre. | Aucun téléchargement automatique : la licence MOTChallenge doit être acceptée par l'auteur et la GT placée localement. Aucun score réel publié sans GT. `evaluation_scope = "mot17_public_benchmark"` : un résultat sur MOT17 ne prouve ni la généralisation au magasin, ni la justesse du Re-ID, ni la qualité des comptages clients. `README.md` non modifié. Aucun fichier non suivi préexistant n'est indexé. Détail : §1.33. |
+| D-42 | **Distance du client au trait d'étagère livrée en V1 pixels (2026-11-29, à la demande de l'auteur)** : choix actés par l'auteur pour la géométrie (segment à deux extrémités) et la position du client (centre inférieur de la boîte) ; pour le type de distance et la calibration, l'auteur a demandé de poursuivre, donc options par défaut retenues : pixels normalisés d'abord, mètres en deuxième étape. Arbitrage P0/P1 avant code, 14 tests rouges puis verts (11 géométrie/configuration, 3 intégration). `src/shopsight/shelf_distance.py` valide un JSON strict (quatre coordonnées finies, distinctes, dans l'image), calcule la distance point–segment avec projection bornée, normalise par la diagonale et produit des statistiques sans valeur inventée ; `run(..., shelf_line_path=None)` écrit `shelf_distance.parquet` et un bloc manifeste `shelf_line_distance` (`MEASURED` ou `PENDING`), sans modifier les schémas `tracks`/`observations` ; `--shelf-line` ajouté au CLI. Suite ciblée **14 passed** ; suite complète **412 passed, 1 skipped** ; Ruff 0 erreur ; `git diff --check` propre. | Aucune coordonnée d'étagère fournie ni validée : aucun résultat réel publié et bloc `PENDING` sans `--shelf-line`. `distance_m = null`, `calibration_status = "PENDING"` ; une distance au trait ne mesure ni engagement, ni généralisation. `README.md` non modifié. Aucun fichier non suivi préexistant n'est indexé. Détail : §1.34. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 

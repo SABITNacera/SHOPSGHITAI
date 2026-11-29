@@ -43,6 +43,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="calibration pixels par metre (optionnelle : sans elle, distances en pixels)",
     )
     run_parser.add_argument(
+        "--shelf-line",
+        type=Path,
+        default=None,
+        help="JSON du trait d'etagere {x1,y1,x2,y2} en pixels (facultatif)",
+    )
+    run_parser.add_argument(
         "--zone-enter-frames",
         type=int,
         default=None,
@@ -114,6 +120,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         config=config,
         model_path=args.model,
         coverage_path=args.coverage,
+        shelf_line_path=args.shelf_line,
     )
     print(summarize_manifest(manifest))
     print(f"artefacts : {Path(args.out) / manifest['run_id']}")

@@ -48,6 +48,14 @@ from shopsight.perception import (
     select_links,
     tracker_fingerprint,
 )
+from shopsight.shelf_distance import (
+    SHELF_ARTIFACT,
+    SHELF_DISTANCE_COLUMNS,
+    compute_shelf_distances,
+    load_shelf_segment,
+    measured_block,
+    pending_block,
+)
 from shopsight.spatial import (
     TrackPoint,
     assign_zones,
@@ -191,6 +199,7 @@ def run(
     model_path: str | None = None,
     coverage_path: str | Path | None = None,
     logger: logging.Logger | None = None,
+    shelf_line_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Execute le pipeline complet et retourne le manifeste ecrit."""
     cfg = config or PipelineConfig()
@@ -252,6 +261,17 @@ def run(
                     "n_points": len(coverage.points),
                 },
             )
+
+        shelf_segment = None
+        if shelf_line_path is not None:
+            try:
+                shelf_segment = load_shelf_segment(
+                    shelf_line_path, width=video.width, height=video.height
+                )
+            except (FileNotFoundError, ValueError) as error:
+                raise ValueError(
+                    f"configuration du trait d'etagere invalide : {error}"
+                ) from error
 
         detector = PersonDetector(cfg.detector, logger=log)
         fps_effective = video.fps / cfg.sample_stride
@@ -436,6 +456,13 @@ def run(
         track_metrics_df = _frame_or_empty(
             [distance.to_dict() for distance in distances],
             distance_columns,
+        )
+        shelf_frame = (
+            compute_shelf_distances(
+                track_points, shelf_segment, width=video.width, height=video.height
+            )
+            if shelf_segment is not None
+            else _frame_or_empty([], SHELF_DISTANCE_COLUMNS)
         )
 
         stage_reid_start = time.perf_counter()
@@ -636,6 +663,8 @@ def run(
         write_table(engagement_df, run_dir / "engagement.parquet")
         write_table(observations_df, run_dir / "observations.parquet")
         write_table(zone_engagement_df, run_dir / "zone_engagement.csv")
+        if shelf_segment is not None:
+            write_table(shelf_frame, run_dir / SHELF_ARTIFACT)
         stage_write_s = time.perf_counter() - stage_start
 
         if engagement_df.empty:
@@ -698,6 +727,17 @@ def run(
                     else "non calibre : aucune distance en metres n'est produite"
                 ),
             },
+            "shelf_line_distance": (
+                measured_block(
+                    shelf_segment,
+                    shelf_line_path,
+                    shelf_frame,
+                    width=video.width,
+                    height=video.height,
+                )
+                if shelf_segment is not None
+                else pending_block("aucun segment d'etagere fourni (--shelf-line)")
+            ),
             "tracking": tracker_block,
             "reid": {
                 "enabled": cfg.reid.enabled,
@@ -804,6 +844,7 @@ def run(
                 "engagement": "engagement.parquet",
                 "observations": "observations.parquet",
                 "zone_engagement": "zone_engagement.csv",
+                "shelf_distance": SHELF_ARTIFACT if shelf_segment is not None else None,
                 "heatmap_raw": Path(heatmap_paths["raw"]).name,
                 "heatmap_render": Path(heatmap_paths["render"]).name,
                 "overlay": "overlay.mp4" if (run_dir / "overlay.mp4").is_file() else None,
