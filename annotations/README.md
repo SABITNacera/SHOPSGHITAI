@@ -65,11 +65,76 @@ Colonnes : `observation_id,label`.
 & '.\.venv\python.exe' scripts\evaluate_m3.py --run runs\<id> --labels annotations\m3_labels.csv
 ```
 
+## 4. MOT17 public — évaluation TrackEval (MS3)
+
+Le jeu public retenu est **MOT17**, split `train`, séquence `MOT17-04-FRCNN`.
+Il fournit des identités stables et le format MOTChallenge attendu par
+TrackEval 1.3.0. Le split `test` ne publie pas sa vérité terrain : ne pas
+utiliser ses images pour une mesure locale. Le téléchargement n'est pas fait
+par le dépôt : MOTChallenge impose l'acceptation de sa licence.
+
+### Arborescence exacte à fournir
+
+```text
+datasets/MOT17/train/MOT17-04-FRCNN/
+  seqinfo.ini          # [Sequence] seqLength = 1050
+  gt/gt.txt            # vérité terrain, une ligne par détection
+```
+
+`seqinfo.ini` n'est pas lu par l'adaptateur si `--seq-length` est fourni :
+sans cette option, la longueur est déduite de la dernière frame de `gt.txt`.
+Placez les fichiers hors Git (`datasets/` est ignoré) et ne recopiez jamais
+les sorties du pipeline dans `gt.txt`.
+
+### Format exact de `gt.txt`
+
+```
+frame,id,bb_left,bb_top,bb_width,bb_height,conf,class,visibility
+```
+
+- séparateur : virgule ou espace ;
+- `frame` : **1-based**, de `1` à `seqLength` ;
+- `id` : identité stable et positive, réutilisée à chaque frame où la personne est visible, jamais réattribuée après sa sortie ;
+- `bb_left`, `bb_top`, `bb_width`, `bb_height` : boîte en pixels de l'image d'origine (pas de letterbox), `width > 0`, `height > 0` ;
+- `conf` : `1` pour une annotation sûre ; `0` marque une région à ignorer ;
+- `class` : `1` = `pedestrian` (seule classe évaluée) ;
+- `visibility` : nombre dans `[0, 1]` ; `-1` est accepté par TrackEval pour une visibilité inconnue ;
+- une ligne par personne et par frame ; une frame sans personne ne produit aucune ligne mais reste dans la plage `1..seqLength` ;
+- les régions à ignorer portent `id = -1` ou `conf = 0`.
+
+Exemple :
+
+```text
+1,12,318,86,42,97,1,1,0.83
+2,12,320,88,43,98,1,1,0.84
+3,-1,100,200,60,80,0,1,-1
+```
+
+### Commande
+
+```powershell
+& '.\.venv\python.exe' scripts\evaluate_tracking.py `
+  --backend trackeval `
+  --gt datasets\MOT17\train\MOT17-04-FRCNN\gt\gt.txt `
+  --pred runs\<id> `
+  --seq-name MOT17-04-FRCNN `
+  --out runs\<id>\evaluation\tracking_trackeval.json
+```
+
+Les prédictions `tracks.parquet` sont converties automatiquement en
+MOTChallenge 1-based avec `class = 1` et `visibility = -1` : aucun `det.txt`
+à écrire à la main. Le rapport porte
+`evaluation_scope = "mot17_public_benchmark"`, la version de TrackEval, le
+jeu/split/séquence, les empreintes des entrées et les métriques
+`HOTA/MOTA/IDF1/IDSW`.
+Ce benchmark externe mesure le tracking **sur MOT17** : il ne prouve ni la
+généralisation au magasin, ni la justesse du Re-ID.
+
 ## Portes non couvertes par ces gabarits
 
 | Porte | Donnée requise | Statut |
 |---|---|---|
-| IDF1 / MOTA / IDSW (MS3) | `gt.txt` MOTChallenge avec identités stables | `PENDING` |
+| IDF1 / MOTA / IDSW (MS3) | `gt.txt` MOTChallenge avec identités stables | `PENDING` sur le clip magasin ; **outillé** sur MOT17 public (GT à placer) |
 | Performance sur vraie vidéo de 1 h | vidéo de 1 h (les vidéos fournies font ≤ 98 s) | `PENDING` |
 | Re-ID cross-camera | jeu inter-caméras | hors périmètre v1 |
 | Checklist MS7 | exécution et signature par l'auteur | `PENDING` |

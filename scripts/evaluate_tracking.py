@@ -20,10 +20,16 @@ import argparse
 import datetime as dt
 import json
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from shopsight.artifacts import write_json
+from shopsight.mot_eval import (
+    DEFAULT_SEQUENCE,
+    MOT17_SPEC,
+    trackeval_report,
+)
 from shopsight.perception.tracker import sha256_file
 from shopsight.tracking_metrics import (
     DEFAULT_IOU_THRESHOLD,
@@ -124,25 +130,35 @@ def default_report_path(prediction_argument: str | Path | None) -> Path:
     return Path("runs") / "tracking_eval" / "tracking_metrics.json"
 
 
-def gate_report(metrics: TrackingMetrics) -> dict[str, Any]:
+def gate_report(metrics: TrackingMetrics | Mapping[str, Any]) -> dict[str, Any]:
+    """Applique les seuils MS3 aux metriques internes ou a TrackEval."""
+
+    def value(name: str, attribute: str) -> Any:
+        if isinstance(metrics, Mapping):
+            return metrics.get(name)
+        return getattr(metrics, attribute)
+
     checks = {
         "IDF1": {
-            "value": metrics.idf1,
+            "value": value("IDF1", "idf1"),
             "threshold": GATE_THRESHOLDS["IDF1"],
             "operator": ">=",
-            "ok": metrics.idf1 is not None and metrics.idf1 >= GATE_THRESHOLDS["IDF1"],
+            "ok": value("IDF1", "idf1") is not None
+            and value("IDF1", "idf1") >= GATE_THRESHOLDS["IDF1"],
         },
         "MOTA": {
-            "value": metrics.mota,
+            "value": value("MOTA", "mota"),
             "threshold": GATE_THRESHOLDS["MOTA"],
             "operator": ">=",
-            "ok": metrics.mota is not None and metrics.mota >= GATE_THRESHOLDS["MOTA"],
+            "ok": value("MOTA", "mota") is not None
+            and value("MOTA", "mota") >= GATE_THRESHOLDS["MOTA"],
         },
         "IDSW_rate": {
-            "value": metrics.idsw_rate,
+            "value": value("IDSW_rate", "idsw_rate"),
             "threshold": GATE_THRESHOLDS["IDSW_rate"],
             "operator": "<=",
-            "ok": metrics.idsw_rate is not None and metrics.idsw_rate <= GATE_THRESHOLDS["IDSW_rate"],
+            "ok": value("IDSW_rate", "idsw_rate") is not None
+            and value("IDSW_rate", "idsw_rate") <= GATE_THRESHOLDS["IDSW_rate"],
         },
     }
     return {
@@ -156,11 +172,15 @@ def pending_report(
     gt_argument: str | Path | None,
     prediction_argument: str | Path | None,
     reason: str,
+    *,
+    backend: str = "internal",
 ) -> dict[str, Any]:
     """Rapport sans aucun chiffre de performance : GT absente."""
+    public = backend == "trackeval"
     return {
         "status": "PENDING",
         "milestone": "MS3",
+        "backend": backend,
         "checked_at_utc": _now_utc(),
         "reason": reason,
         "ground_truth": {
@@ -171,11 +191,11 @@ def pending_report(
             "argument": str(prediction_argument) if prediction_argument is not None else None,
             "found": resolve_predictions(prediction_argument) is not None,
         },
-        "evaluation_scope": "same_clip",
+        "evaluation_scope": "mot17_public_benchmark" if public else "same_clip",
         "metrics": None,
         "gate_thresholds": dict(GATE_THRESHOLDS),
         "gate_reached": False,
-        "annotation_spec": ANNOTATION_SPEC,
+        "annotation_spec": MOT17_SPEC if public else ANNOTATION_SPEC,
         "note": "Aucune metrique n'est produite sans verite terrain MOT annotée.",
     }
 
@@ -335,8 +355,24 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Evaluation du tracking MS3 (CLEAR-MOT, IDF1) et reproductibilite."
     )
+    parser.add_argument(
+        "--backend",
+        choices=("internal", "trackeval"),
+        default="internal",
+        help="moteur de metriques : interne (defaut) ou TrackEval/MOT17",
+    )
     parser.add_argument("--gt", type=Path, help="fichier MOTChallenge ou dossier contenant gt.txt")
     parser.add_argument("--pred", type=Path, help="dossier de run ou tracks.parquet")
+    parser.add_argument(
+        "--seq-name",
+        default=DEFAULT_SEQUENCE,
+        help="nom de sequence TrackEval (defaut: MOT17-04-FRCNN)",
+    )
+    parser.add_argument(
+        "--seq-length",
+        type=int,
+        help="longueur de sequence ; par defaut deduite de la derniere frame GT",
+    )
     parser.add_argument("--out", type=Path, help="rapport JSON a ecrire")
     parser.add_argument(
         "--iou",
@@ -393,7 +429,7 @@ def main(argv: list[str] | None = None) -> int:
             "aucune verite terrain MOT fournie : annoter le clip selon "
             "annotation_spec avant toute mesure"
         )
-        report = pending_report(args.gt, args.pred, reason)
+        report = pending_report(args.gt, args.pred, reason, backend=args.backend)
         write_json(report, report_path)
         print(f"PENDING : {reason}")
         print(f"rapport ecrit : {report_path}")
@@ -401,11 +437,39 @@ def main(argv: list[str] | None = None) -> int:
 
     if pred_path is None:
         reason = f"tracks.parquet introuvable dans {args.pred}"
-        report = pending_report(args.gt, args.pred, reason)
+        report = pending_report(args.gt, args.pred, reason, backend=args.backend)
         report["status"] = "ERROR"
         write_json(report, report_path)
         print(f"ERREUR : {reason}", file=sys.stderr)
         return 3
+
+    if args.backend == "trackeval":
+        try:
+            report = trackeval_report(
+                gt_path,
+                pred_path,
+                seq_name=args.seq_name,
+                seq_length=args.seq_length,
+                iou_threshold=args.iou,
+                min_confidence=args.min_conf,
+            )
+            report["checked_at_utc"] = _now_utc()
+            n_gt_ids = report["ground_truth"]["n_ids"]
+            idsw_rate = (
+                report["metrics"]["IDSW"] / n_gt_ids if n_gt_ids > 0 else None
+            )
+            report["metrics"]["IDSW_rate"] = idsw_rate
+            report["gate"] = gate_report(report["metrics"])
+        except (ValueError, FileNotFoundError, RuntimeError, ImportError) as error:
+            report = pending_report(args.gt, args.pred, str(error), backend="trackeval")
+            report["status"] = "ERROR"
+            write_json(report, report_path)
+            print(f"ERREUR : {error}", file=sys.stderr)
+            return 4
+        write_json(report, report_path)
+        _print_measured(report)
+        print(f"rapport ecrit : {report_path}")
+        return 0
 
     try:
         report = evaluate_tracking_report(

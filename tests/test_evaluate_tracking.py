@@ -164,6 +164,39 @@ def test_reproducibility_passes_on_identical_counters(tmp_path: Path) -> None:
     assert all(row["ok"] for row in report["counters"])
 
 
+def test_trackeval_backend_writes_public_benchmark_report(tmp_path: Path) -> None:
+    gt = _write_gt(
+        tmp_path / "MOT17-04-FRCNN" / "gt" / "gt.txt",
+        [
+            "1,5,10,20,30,40,1,1,1",
+            "2,5,10,20,30,40,1,1,1",
+        ],
+    )
+    run_dir = _write_tracks(tmp_path / "run", [_track_row(0, 5), _track_row(1, 5)])
+    report_path = tmp_path / "tracking_trackeval.json"
+
+    code = main(
+        [
+            "--backend",
+            "trackeval",
+            "--gt",
+            str(gt),
+            "--pred",
+            str(run_dir),
+            "--out",
+            str(report_path),
+        ]
+    )
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert code == 0
+    assert report["backend"] == "trackeval"
+    assert report["evaluation_scope"] == "mot17_public_benchmark"
+    assert report["metrics"]["MOTA"] == pytest.approx(1.0)
+    assert report["metrics"]["IDF1"] == pytest.approx(1.0)
+    assert report["metrics"]["HOTA"] == pytest.approx(1.0)
+
+
 def test_reproducibility_fails_above_one_percent(tmp_path: Path) -> None:
     run_a = _write_manifest(tmp_path / "a", n_tracks=2)
     run_b = _write_manifest(tmp_path / "b", n_tracks=3)

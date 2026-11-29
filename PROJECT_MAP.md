@@ -1,6 +1,6 @@
 # PROJECT_MAP — ShopSight AI
 
-> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6) ; re-split `dataset_v2` audité le 2026-11-07 (§1.8, D-15) ; split par vidéo reproductible et mesuré le 2026-11-07 (§1.9, D-16) ; modèle externe `yolo11n_person_conf050.pt` audité le 2026-11-12 avec son export d'entraînement et **non adopté** (§1.10, D-17) ; split §1.9 dérivé de cet export construit et mesuré, 135/19/139 (§1.11, D-18) ; réentraînement de ce split exécuté le 2026-11-13 sur T4 et **non adopté** (§1.12, D-19) ; **MS2 validé par l'auteur le 2026-11-13** ; **MS3 livré le 2026-11-13** (tracker épinglé et hashé dans le manifeste, métriques MOT outillées, reproductibilité ±1 % atteinte), sa porte IDF1/MOTA/IDSW restant **`PENDING`** faute de vérité terrain MOT (§1.13, D-20) ; **MS4 livré le 2026-11-13** (spatial en paquet, `events.parquet` et `flow_matrix.parquet`, invariants de dwell/flux/heatmap vérifiés), son contrôle manuel de 5 min restant **`PENDING`** faute de comptage humain (§1.14, D-21) ; **MS5 livré le 2026-11-14** (descripteurs d'apparence HSV déterministes, linkage post-hoc, `visits.parquet` auditables, zéro cycle et zéro chevauchement), son évaluation par paires annotées et le cross-camera restant **`PENDING`** (§1.15, D-22) ; **suppression complète de la règle de personnel par zone le 2026-11-26** (§1.24, D-40), les runs existants ayant été réécrits après sauvegarde.
+> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6) ; re-split `dataset_v2` audité le 2026-11-07 (§1.8, D-15) ; split par vidéo reproductible et mesuré le 2026-11-07 (§1.9, D-16) ; modèle externe `yolo11n_person_conf050.pt` audité le 2026-11-12 avec son export d'entraînement et **non adopté** (§1.10, D-17) ; split §1.9 dérivé de cet export construit et mesuré, 135/19/139 (§1.11, D-18) ; réentraînement de ce split exécuté le 2026-11-13 sur T4 et **non adopté** (§1.12, D-19) ; **MS2 validé par l'auteur le 2026-11-13** ; **MS3 livré le 2026-11-13** (tracker épinglé et hashé dans le manifeste, métriques MOT outillées, reproductibilité ±1 % atteinte), sa porte IDF1/MOTA/IDSW restant **`PENDING`** faute de vérité terrain MOT (§1.13, D-20) ; **MS4 livré le 2026-11-13** (spatial en paquet, `events.parquet` et `flow_matrix.parquet`, invariants de dwell/flux/heatmap vérifiés), son contrôle manuel de 5 min restant **`PENDING`** faute de comptage humain (§1.14, D-21) ; **MS5 livré le 2026-11-14** (descripteurs d'apparence HSV déterministes, linkage post-hoc, `visits.parquet` auditables, zéro cycle et zéro chevauchement), son évaluation par paires annotées et le cross-camera restant **`PENDING`** (§1.15, D-22) ; **suppression complète de la règle de personnel par zone le 2026-11-26** (§1.24, D-40), les runs existants ayant été réécrits après sauvegarde ; **outillage d'évaluation MOT17 public livré le 2026-11-29** (§1.33, D-41) : TrackEval 1.3.0 en backend optionnel, format d'annotation documenté, métriques réelles `PENDING` faute de vérité terrain fournie.
 > **Date de référence système :** 2026-11-14 (Europe/Paris).
 > **Périmètre :** prototype de recherche mono-magasin, mono-caméra, traitement offline de vidéos CCTV.
 > **Règle :** toute déviation de ce document doit être approuvée explicitement (pas de feature creep).
@@ -648,8 +648,9 @@ Sorties attendues dans `MyDrive/PFEPFR/runs_export_video_split/` : `best.pt`, `l
 - `src/shopsight/perception/` remplace `perception.py` : `detector.py` (wrapper YOLO11 + ByteTrack, contrat public inchangé), `tracker.py` (parseur YAML plat, validation des sept clés ByteTrack, SHA-256, conversion du buffer en secondes) et `__init__.py` (ré-export). Le chemin `perception/tracker.py` demandé par la feuille de route est donc respecté ; `from shopsight.perception import Detection, PersonDetector` continue de fonctionner.
 - `config/bytetrack.yaml` reste la configuration épinglée : `track_high_thresh 0,35`, `track_low_thresh 0,10`, `new_track_thresh 0,45`, `track_buffer 26`, `match_thresh 0,80`, `fuse_score true`. SHA-256 : `f1b0c21c98e9f6071859111671d2f4792ebf351eb075e36049e831de7e857197`. À 13,09 fps, `track_buffer` vaut **1,986 s** (et non les 6,9 s du legacy, §1.5).
 - Le manifeste contient désormais un bloc `tracking` : chemin, SHA-256, type, paramètres résolus, `track_buffer_frames`, `track_buffer_s` calculé avec le FPS **effectif** (après `sample_stride`), point de pied (`bottom_center`), portée `same_clip`, et `metrics_status = "PENDING"` avec sa raison. Le détecteur résout le tracker sur la racine du dépôt, donc le fichier hashé est exactement celui chargé.
-- `src/shopsight/tracking_metrics.py` implémente CLEAR-MOT et IDF1 **purs** : appariement hongrois par IoU, MOTA, MOTP (IoU moyen), IDSW, IDSW %, IDF1/IDP/IDR, fragmentation et compteurs. Les entrées vides ou non annotées donnent `None`, jamais zéro. **HOTA est explicitement `PENDING`** (non implémenté, hors porte MS3) plutôt que approximé.
+- `src/shopsight/tracking_metrics.py` implémente CLEAR-MOT et IDF1 **purs** : appariement hongrois par IoU, MOTA, MOTP (IoU moyen), IDSW, IDSW %, IDF1/IDP/IDR, fragmentation et compteurs. Les entrées vides ou non annotées donnent `None`, jamais zéro. **HOTA est explicitement `PENDING` dans le moteur interne** (non implémenté, hors porte MS3) plutôt que approximé ; D-41 l'a rendu mesurable via TrackEval sur MOT17 public (§1.33), sans modifier ce moteur.
 - `scripts/evaluate_tracking.py` mesure un run contre un `gt.txt` MOTChallenge, ou écrit un rapport `PENDING` sans aucun chiffre si la GT manque (code de sortie 2). Le mode `--repro A B` compare les compteurs de deux runs à ±1 %. 38 tests ajoutés (144 au total), Ruff propre.
+- **D-41 (2026-11-29) :** `src/shopsight/mot_eval.py` convertit `tracks.parquet` en MOTChallenge 1-based (`class = 1`, `visibility = -1`) et appelle TrackEval 1.3.0 (`CLEAR`, `Identity`, `HOTA`) via `--backend trackeval`, sans remplacer le moteur interne ni son défaut `internal`. Le rapport porte `evaluation_scope = "mot17_public_benchmark"` (§1.33).
 
 **Reproductibilité (porte ±1 %) — atteinte.** Deux paires indépendantes, rapport généré par l'outil :
 
@@ -673,7 +674,7 @@ Spécification d'annotation nécessaire pour clore la porte :
 
 Une fois la GT fournie, la même commande calcule IDF1/MOTA/IDSW/Frag et applique les seuils **IDF1 ≥ 0,65**, **MOTA ≥ 0,60**, **IDSW ≤ 15 %** des identités GT. Tant que la GT manque, MS3 reste livré côté outillage et **PENDING** côté métrique.
 
-**Décision (D-20) :** le tracking est évalué uniquement contre une GT MOT explicite ; sans elle, aucun score n'est produit. La reproductibilité ±1 % est vérifiée sur les compteurs, les paramètres du tracker sont hashés dans chaque manifeste, et HOTA reste `PENDING` (non requis par la porte).
+**Décision (D-20) :** le tracking est évalué uniquement contre une GT MOT explicite ; sans elle, aucun score n'est produit. La reproductibilité ±1 % est vérifiée sur les compteurs, les paramètres du tracker sont hashés dans chaque manifeste, et HOTA reste `PENDING` dans le moteur interne (non requis par la porte) ; D-41 ajoute la mesure HOTA via TrackEval sur MOT17 public (§1.33), sans changement de portée.
 
 ### 1.14 MS4 — indicateurs spatiaux vérifiés (2026-11-13)
 
@@ -1202,7 +1203,9 @@ indiqué ne pas fournir ces deux jeux. La mesure de peinture reste partielle :
 Paint Timing vide et `requestAnimationFrame` bridé dans le navigateur intégré,
 LCP/INP/CLS non calculés par l'outil de trace. MS3, la performance sur vraie
 vidéo de 1 h, HOTA, le cross-camera et la signature MS7 restent donc `PENDING`
-(§5). La porte de vérité terrain de l'ancienne règle de personnel est retirée
+sur le clip magasin (§5). D-41 (2026-11-29) outille HOTA et CLEAR/Identity sur
+MOT17 public avec TrackEval 1.3.0, sans fournir de GT ni publier de score réel
+(§1.33). La porte de vérité terrain de l'ancienne règle de personnel est retirée
 du registre en D-40.
 
 **Validation exécutée.** Suite **376 tests**, 0 échec, Ruff 0 erreur,
@@ -1248,6 +1251,56 @@ KPI dashboard. `README.md` et `docs/MS7_ACCEPTANCE.md` étaient inchangés.
 ses filtres et sa couleur sont supprimés partout ; voir §1.24 pour l'état courant.
 Les 2 tests rouges puis verts de D-39 et la suite **404 tests** de l'époque sont
 consignés à titre historique.
+
+### 1.33 Évaluation MOT publique reproductible — MOT17 / TrackEval (2026-11-29)
+
+**Objet.** À la demande de l'auteur : choisir un dataset public annoté, installer
+TrackEval, préparer le pipeline de métriques et documenter le format exact des
+annotations. La demande sur la distance au trait d'étagère (métrique DST) reste
+une question séparée : aucune géométrie n'a été fournie ni validée.
+
+**Arbitrage P0/P1 validé avant code.**
+
+- **P0 :** MOT17, split `train`, séquence `MOT17-04-FRCNN` ; TrackEval **1.3.0** ;
+  métriques `CLEAR`, `Identity`, `HOTA` ; backend `--backend trackeval` ajouté
+  à côté du moteur interne, rapport JSON distinct, défaut `internal` inchangé.
+- **P1 :** aucun téléchargement automatique (licence MOTChallenge à accepter par
+  l'auteur), aucun score publié sans GT, aucun rapport présenté comme une preuve
+  de généralisation ou de justesse Re-ID. Touch-list fermée :
+  `src/shopsight/mot_eval.py`, `scripts/evaluate_tracking.py`, leurs tests,
+  `requirements.txt`, `requirements.lock.txt`, `annotations/README.md` et
+  `PROJECT_MAP.md`. `README.md` non modifié (accord explicite requis).
+
+**Livré.**
+
+| Élément | Détail |
+|---|---|
+| `src/shopsight/mot_eval.py` | conversion de `tracks.parquet` en MOTChallenge 1-based (`class = 1 = pedestrian`, `visibility = -1`), layout temporaire pour TrackEval, rapport avec version, empreintes SHA-256 des entrées, longueur de séquence et métriques `HOTA/DetA/AssA/MOTA/MOTP/IDF1/IDP/IDR/IDSW/Frag`. |
+| `scripts/evaluate_tracking.py` | `--backend trackeval`, `--seq-name`, `--seq-length` ; garde-fou d'entrées et rapports `PENDING`/`ERROR` sans chiffre si la GT manque ; le backend interne et le mode `--repro` restent inchangés. |
+| Dépendances | `trackeval==1.3.0`, `pycocotools==2.0.11`, `tabulate==0.10.0` épinglés dans `requirements.txt` et `requirements.lock.txt`. L'installation avait monté `numpy` et `opencv-python` au-delà des versions du projet (`2.2.6`, `4.12.0.88`), qui ont été restaurées ; l'import TrackEval a été vérifié. |
+| `annotations/README.md` | arborescence MOT17, format exact `frame,id,bb_left,bb_top,bb_width,bb_height,conf,class,visibility`, règles d'identité et de visibilité, commande de mesure. |
+| Conflit TrackEval | `Evaluator.evaluate()` retourne `(results, messages)` ; `HOTA` est un vecteur de seuils, moyenné dans le rapport. |
+
+**Validation exécutée.** Douze tests écrits **rouges** avant le code dans
+`tests/test_mot_eval.py` et `tests/test_evaluate_tracking.py`, puis verts :
+conversion 1-based/classe 1, rapport sur pistes parfaites (HOTA/MOTA/IDF1 = 1,
+IDSW = 0), entrées absentes, backend CLI. Suite ciblée **12 passed** ; suite
+complète **398 passed, 1 skipped** ; Ruff 0 erreur ; `git diff --check` propre.
+Aucun fichier non suivi préexistant n'est indexé.
+
+**Limites et portée.** Aucune GT MOT17 n'a été fournie : l'outillage est prêt,
+mais **aucune métrique réelle n'est publiée** et la porte de vérité terrain du
+clip magasin reste `PENDING`. Le rapport porte explicitement
+`evaluation_scope = "mot17_public_benchmark"` : MOT17 est un benchmark piéton
+urbain, pas un magasin. Une mesure sur cette séquence ne prouve ni la
+généralisation du pipeline au domaine retail, ni la justesse du Re-ID, ni la
+qualité des comptages clients.
+
+**Décision (D-41) :** dataset public MOT17 (split `train`), TrackEval 1.3.0 en
+backend optionnel et format MOTChallenge documenté comme contrat d'entrée ; le
+moteur interne et son périmètre `same_clip` ne sont pas remplacés. Détail du
+format et commande de mesure : `annotations/README.md` ; état des portes : §4 et
+§5.
 
 ---
 
@@ -1697,7 +1750,8 @@ Critères de sortie (conditionnels à la disponibilité des annotations) :
 | Reproductibilité : mêmes compteurs à ±1 % | **fait** | deux paires, écart max **0,0 %**, verdict `PASS` |
 | Rapport MOTA/IDF1/IDSW/Frag | **outillé, `PENDING`** | `scripts/evaluate_tracking.py` ; aucun chiffre émis sans GT |
 | Ground truth MOT | **`PENDING`** | spécification MOTChallenge complète en §1.13 |
-| HOTA | **`PENDING`** | non implémenté ; hors porte MS3, jamais approximé |
+| HOTA | **`PENDING` sur le clip magasin ; outillé sur MOT17 public** | `CLEAR`/`Identity`/`HOTA` via TrackEval 1.3.0 (`--backend trackeval`) ; moteur interne inchangé, aucune GT fournie, aucun score publié (§1.33, D-41) |
+| Backend MOT17 public (D-41) | **outillé, `PENDING`** | `src/shopsight/mot_eval.py`, rapport `evaluation_scope = "mot17_public_benchmark"` ; GT MOT17 à fournir sous licence MOTChallenge (§1.33) |
 | `IDF1 ≥ 0,65`, `MOTA ≥ 0,60`, `IDSW ≤ 15 %` des identités GT | **`PENDING`** | aucune identité GT disponible ; les boîtes de détection seules ne suffisent pas |
 
 ### MS4 — Indicateurs spatiaux
@@ -1814,7 +1868,7 @@ Critères de sortie :
 | Élément | Statut | Condition de clôture |
 |---|---|---|
 | IDF1, MOTA, IDSW, Frag du tracking | **`PENDING`** | Fournir une GT MOTChallenge complète sur le clip (5 min / ~3 000 frames, ≥ 2 personnes simultanées, identités stables) puis lancer `scripts/evaluate_tracking.py --gt <gt.txt> --pred <run>` ; seuils `IDF1 ≥ 0,65`, `MOTA ≥ 0,60`, `IDSW ≤ 15 %` (§1.13, D-20). |
-| HOTA | **`PENDING`** | Implémenter et tester HOTA, ou maintenir son absence explicite ; non requis par la porte MS3. |
+| HOTA | **`PENDING` sur le clip magasin ; outillé sur MOT17 public** | Depuis D-41, TrackEval 1.3.0 calcule HOTA sur MOT17 via `--backend trackeval` ; fournir `gt.txt` et `seqinfo.ini` (§1.33, `annotations/README.md`). Le moteur interne reste sans HOTA et la porte MS3 ne l'exige pas. |
 | Reproductibilité du tracking | **clos** | Deux paires de runs, écart max **0,0 %** sur les compteurs, verdict `PASS` (§1.13). |
 | Contrôle manuel des entrées (5 min, ≤ 5 %) | **`PENDING`** | Fournir `annotations/entries.csv` (`layer,zone_id,entries`) sur un clip continu ≥ 300 s, puis lancer `scripts/audit_spatial.py --run <run> --manual <csv>` ; `PASS` seulement si tous les écarts sont ≤ 5 % (§1.14, D-21). |
 | Invariants spatiaux internes | **clos** | `enter = visites`, flux = segments, dwell ≤ durée + 1 frame, heatmap = observations : 0 violation sur le run réel (§1.14). |
@@ -1921,6 +1975,7 @@ Critères de sortie :
 | D-33 | **Refonte de lisibilité du dashboard (2026-11-19, à la demande de l'auteur)** : cinq vues réorganisées — Synthèse en sections « Volume et traitement » / « Engagement et réconciliation » / « Preuves M3 » (la section « Personnel (heuristique de zone) » de l'époque a été retirée en D-39 puis la règle supprimée en D-40), filtres regroupés dans Zones, Trajectoires et Preuves M3, dictionnaires Python remplacés par des tableaux libellé/valeur, accents corrigés. Libellés courts à l'affichage (`Tracks en zone (hist.)`, `Tracks en zone`, `Engagement`, libellé `Engagement clients` remplacé en D-40) ; noms exacts D-32 conservés dans l'aide et les docs. Les deux bandeaux conceptuels de l'en-tête sont retirés, l'alerte « artefacts absents » conservée et `evaluation_scope` maintenu dans le bloc qualité. 5 tests de structure ajoutés ; suite **366 → 371 tests**, 0 échec, Ruff 0 erreur. | Présentation seule : aucune valeur, aucun calcul, aucun artefact et aucun mécanisme de détection/tracking/Re-ID modifié. Le retrait des bandeaux n'ajoute aucune revendication (§1.21) ; depuis D-40, aucune classe de personne n'est documentée ni affichée. Détail : §1.26. |
 | D-34 | **Sélection d'une vidéo locale depuis le dashboard (2026-11-19, à la demande de l'auteur)** : option « Parcourir une vidéo… » dans `Vidéo (video_id)`, saisie d'un chemin côté serveur validé (fichier existant, extension vidéo), SHA-256 calculé en flux pour retrouver le run correspondant ; sinon message « le dashboard ne relance pas le pipeline ». 3 tests ajoutés ; suite **373 → 376 tests**, 0 échec, Ruff 0 erreur. | Lecture seule maintenue après arbitrage P0/P1 : aucun appel à `pipeline.run()`, aucun artefact écrit, aucune frame affichée, aucune métrique nouvelle. D-24 et H-08 inchangés ; pas de champ `zones.json` (sans objet sans relance), `README.md` mis à jour en D-40 avec l'accord explicite de l'auteur. Détail : §1.27. |
 | D-40 | **Suppression complète de la règle de personnel par zone (2026-11-26, à la demande de l'auteur)** : arbitrage P0/P1 validé avant code (option « réécrire les runs » retenue contre « ignorer à la lecture »), sauvegarde préalable de 882 fichiers (0,467 GiB), touch-list stricte et 7 tests rouges écrits avant toute modification. Retrait du champ `employee_zone`, des modules de classification (produit et legacy), des colonnes `is_employee`, des artefacts `employee_tracks.parquet` / `zone_metrics_customer.parquet`, des compteurs et du bloc de manifeste associés ; réécriture des 4 runs, recalcul de `m3` et de `zone_engagement.csv` sur **toutes** les pistes, y compris celles passant par la caisse ; dashboard en lecture seule sans filtre ni couleur de classe, KPI « Engagement » sur toutes les observations, `evaluation_scope = "same_clip"` conservé. `README.md`, `annotations/README.md` et `PROJECT_MAP.md` synchronisés avec l'accord explicite de l'auteur. Suite ciblée **75 tests** verts ; suite complète **394 passed, 1 skipped** ; Ruff 0 erreur ; `git diff --check` propre. | Aucune classification, identification ou biométrie de personne n'est utilisée : le produit ne revendique aucune justesse d'identité et `n_tracks` n'est pas un nombre de visiteurs uniques. D-23 et D-31 sont révoqués pour la partie classification, D-32 et D-39 alignés sur le comptage intégral ; la porte de vérité terrain associée est retirée du registre (§5). Aucun fichier non suivi préexistant n'est indexé. Détail : §1.24. |
+| D-41 | **Dataset public MOT17 et pipeline TrackEval livrés (2026-11-29, à la demande de l'auteur)** : arbitrage P0/P1 validé avant code ; MOT17 split `train`, séquence `MOT17-04-FRCNN`, TrackEval **1.3.0**, métriques `CLEAR`, `Identity`, `HOTA`. `src/shopsight/mot_eval.py` convertit `tracks.parquet` en MOTChallenge 1-based (`class = 1`, `visibility = -1`) et produit un rapport avec version, empreintes des entrées et portée explicite ; `scripts/evaluate_tracking.py` ajoute `--backend trackeval`, `--seq-name`, `--seq-length` sans remplacer le moteur interne (`internal` reste le défaut) ni le mode `--repro`. Format exact des annotations et commande documentés dans `annotations/README.md`. Douze tests rouges puis verts ; suite ciblée **12 passed** ; suite complète **398 passed, 1 skipped** ; Ruff 0 erreur ; `git diff --check` propre. | Aucun téléchargement automatique : la licence MOTChallenge doit être acceptée par l'auteur et la GT placée localement. Aucun score réel publié sans GT. `evaluation_scope = "mot17_public_benchmark"` : un résultat sur MOT17 ne prouve ni la généralisation au magasin, ni la justesse du Re-ID, ni la qualité des comptages clients. `README.md` non modifié. Aucun fichier non suivi préexistant n'est indexé. Détail : §1.33. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 
