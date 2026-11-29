@@ -1,32 +1,29 @@
-"""Distance du point de pied au trait d'etagere, en pixels (V1).
+"""Pont entre le pipeline et la géométrie partagée du trait d'étagère.
 
-Le trait est un **segment a deux extremites**, fourni explicitement par un
-fichier JSON ``{"x1": ..., "y1": ..., "x2": ..., "y2": ...}`` : aucun point
-n'est invente par le produit. La position du client est le point de pied deja
-produit par le detecteur (centre de l'arete basse de la boite, ``Detection.foot``).
-
-V1 : distance euclidienne au segment, puis normalisation par la diagonale de
-l'image, comme la distance Re-ID deja en usage. Aucune distance en metres ni
-calibration dans cette version : ``distance_m`` reste explicitement ``null``.
-Le resultat est un artefact distinct : les schemas de ``tracks.parquet`` et
-``observations.parquet`` ne changent pas.
+Le calcul pur vit dans ``shopsight.geometry``. Ce module conserve les noms
+publics utilisés par le pipeline D-42 et ajoute les champs de la mission :
+``shelf_distance_norm``, ``shelf_proximity_score``, ``shelf_geometry_valid`` et
+``shelf_line_id``. Aucune géométrie non validée ne produit d'artefact ou de score.
 """
 
 from __future__ import annotations
 
-import json
 import math
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
+from shopsight.geometry import (
+    ShelfLineGeometry,
+    compute_shelf_distance_from_point,
+    load_shelf_line,
+)
 from shopsight.perception.tracker import sha256_file
 from shopsight.spatial.distance import TrackPoint
 
 SHELF_ARTIFACT = "shelf_distance.parquet"
-SHELF_DISTANCE_COLUMNS = [
+LEGACY_SHELF_DISTANCE_COLUMNS = [
     "frame_idx",
     "track_id",
     "point_x",
@@ -35,118 +32,65 @@ SHELF_DISTANCE_COLUMNS = [
     "distance_px",
     "distance_norm_diag",
 ]
+SHELF_DISTANCE_COLUMNS = [
+    *LEGACY_SHELF_DISTANCE_COLUMNS,
+    "shelf_distance_norm",
+    "shelf_proximity_score",
+    "shelf_geometry_valid",
+    "shelf_line_id",
+]
 NORMALIZATION = "distance_px / hypot(video_width, video_height)"
+V_D_SEMANTICS = "shelf_proximity_score (v_D historique au centroïde inchangé)"
 
 
-class ShelfSegment(BaseModel):
-    """Segment d'etagere dans le plan image, en pixels."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    x1: float
-    y1: float
-    x2: float
-    y2: float
-
-    @property
-    def length_px(self) -> float:
-        return math.hypot(self.x2 - self.x1, self.y2 - self.y1)
-
-    @model_validator(mode="after")
-    def _validate_geometry(self) -> ShelfSegment:
-        values = (self.x1, self.y1, self.x2, self.y2)
-        if not all(math.isfinite(value) for value in values):
-            raise ValueError("les coordonnees du segment doivent etre finies")
-        if self.length_px == 0.0:
-            raise ValueError("les deux extremites du segment doivent etre distinctes")
-        return self
-
-    def to_dict(self) -> dict[str, float]:
-        return {
-            "x1": self.x1,
-            "y1": self.y1,
-            "x2": self.x2,
-            "y2": self.y2,
-            "length_px": round(self.length_px, 6),
-        }
-
-
-def load_shelf_segment(path: str | Path, *, width: int, height: int) -> ShelfSegment:
-    """Charge et valide un segment : quatre nombres finis, dans l'image."""
-    target = Path(path)
-    if not target.is_file():
-        raise FileNotFoundError(f"configuration du trait d'etagere introuvable : {target}")
-    if width <= 0 or height <= 0:
-        raise ValueError(f"dimensions d'image invalides : {width}x{height}")
-    try:
-        payload = json.loads(target.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as error:
-        raise ValueError(f"JSON invalide dans {target} : {error}") from error
-    if not isinstance(payload, dict):
-        raise ValueError(f"le trait d'etagere doit etre un objet JSON : {target}")
-    try:
-        segment = ShelfSegment(**payload)
-    except ValidationError as error:
-        raise ValueError(f"trait d'etagere invalide dans {target} : {error}") from error
-    for name, value, bound in (
-        ("x1", segment.x1, width),
-        ("x2", segment.x2, width),
-        ("y1", segment.y1, height),
-        ("y2", segment.y2, height),
-    ):
-        if not 0.0 <= value <= bound:
-            raise ValueError(
-                f"{name}={value} hors de l'image {width}x{height} dans {target}"
-            )
-    return segment
-
-
-def point_to_segment_distance(
-    x: float,
-    y: float,
-    segment: ShelfSegment,
-) -> tuple[float, float]:
-    """Distance euclidienne au segment et parametre de projection dans [0, 1]."""
-    vx = segment.x2 - segment.x1
-    vy = segment.y2 - segment.y1
-    denominator = vx * vx + vy * vy
-    projection = ((x - segment.x1) * vx + (y - segment.y1) * vy) / denominator
-    projection = min(1.0, max(0.0, projection))
-    nearest_x = segment.x1 + projection * vx
-    nearest_y = segment.y1 + projection * vy
-    return math.hypot(x - nearest_x, y - nearest_y), projection
+def load_shelf_segment(path: str | Path, *, width: int, height: int) -> ShelfLineGeometry:
+    """Charge la géométrie via le validateur strict partagé."""
+    return load_shelf_line(path, width=width, height=height)
 
 
 def compute_shelf_distances(
     points: list[TrackPoint],
-    segment: ShelfSegment,
+    geometry: ShelfLineGeometry,
     *,
     width: int,
     height: int,
+    d_ref: float | None = None,
 ) -> pd.DataFrame:
-    """Une ligne par observation, triee par frame puis identifiant."""
-    if width <= 0 or height <= 0:
-        raise ValueError(f"dimensions d'image invalides : {width}x{height}")
-    diagonal = math.hypot(width, height)
+    """Une ligne par observation, triée par frame puis identifiant."""
     rows: list[dict[str, Any]] = []
     for point in sorted(points, key=lambda item: (item.frame_idx, item.track_id)):
-        distance_px, projection = point_to_segment_distance(point.x, point.y, segment)
+        result = compute_shelf_distance_from_point(
+            point.x, point.y, geometry, width=width, height=height, d_ref=d_ref
+        )
         rows.append(
             {
                 "frame_idx": point.frame_idx,
                 "track_id": point.track_id,
                 "point_x": round(point.x, 6),
                 "point_y": round(point.y, 6),
-                "projection_t": round(projection, 6),
-                "distance_px": round(distance_px, 6),
-                "distance_norm_diag": round(distance_px / diagonal, 6),
+                "projection_t": result.projection_t,
+                "distance_px": result.distance_px,
+                "distance_norm_diag": result.shelf_distance_norm,
+                "shelf_distance_norm": result.shelf_distance_norm,
+                "shelf_proximity_score": result.shelf_proximity_score,
+                "shelf_geometry_valid": result.shelf_geometry_valid,
+                "shelf_line_id": result.shelf_line_id,
             }
         )
     return pd.DataFrame(rows, columns=SHELF_DISTANCE_COLUMNS)
 
 
+def _mean_or_none(frame: pd.DataFrame, column: str) -> float | None:
+    if column not in frame.columns or frame.empty:
+        return None
+    value = frame[column].mean(skipna=True)
+    if value is None or not math.isfinite(float(value)):
+        return None
+    return round(float(value), 6)
+
+
 def summarize_shelf_distances(frame: pd.DataFrame) -> dict[str, Any]:
-    """Statistiques sans valeur inventee : ``None`` si aucune observation."""
+    """Statistiques sans valeur inventée : ``None`` si aucune observation."""
     n_observations = len(frame)
     if n_observations == 0:
         return {
@@ -156,6 +100,8 @@ def summarize_shelf_distances(frame: pd.DataFrame) -> dict[str, Any]:
             "min_distance_px": None,
             "max_distance_px": None,
             "mean_distance_norm_diag": None,
+            "mean_shelf_distance_norm": None,
+            "mean_shelf_proximity_score": None,
         }
     distances = frame["distance_px"]
     return {
@@ -164,49 +110,72 @@ def summarize_shelf_distances(frame: pd.DataFrame) -> dict[str, Any]:
         "mean_distance_px": round(float(distances.mean()), 6),
         "min_distance_px": round(float(distances.min()), 6),
         "max_distance_px": round(float(distances.max()), 6),
-        "mean_distance_norm_diag": round(float(frame["distance_norm_diag"].mean()), 6),
+        "mean_distance_norm_diag": _mean_or_none(frame, "distance_norm_diag"),
+        "mean_shelf_distance_norm": _mean_or_none(frame, "shelf_distance_norm"),
+        "mean_shelf_proximity_score": _mean_or_none(frame, "shelf_proximity_score"),
     }
 
 
 def measured_block(
-    segment: ShelfSegment,
+    geometry: ShelfLineGeometry,
     config_path: str | Path,
     frame: pd.DataFrame,
     *,
     width: int,
     height: int,
+    d_ref: float | None = None,
 ) -> dict[str, Any]:
-    """Bloc manifeste d'une mesure reelle, sans metres ni calibration."""
+    """Bloc manifeste d'une mesure validée, sans mètres ni calibration."""
+    summary = summarize_shelf_distances(frame)
+    effective_d_ref = d_ref if d_ref is not None else geometry.d_ref
+    coordinates = geometry.coordinates
     return {
         "status": "MEASURED",
         "point": "bottom_center",
         "geometry": {
             "path": str(config_path),
             "sha256": sha256_file(config_path),
-            **segment.to_dict(),
+            **coordinates,
         },
+        "coordinates": coordinates,
+        "shelf_line_id": geometry.line_id,
+        "shelf_geometry_valid": True,
+        "shelf_distance_norm": summary["mean_shelf_distance_norm"],
+        "shelf_proximity_score": summary["mean_shelf_proximity_score"],
+        "d_ref": effective_d_ref,
+        "v_D_semantics": V_D_SEMANTICS,
         "video_size": [width, height],
         "normalization": NORMALIZATION,
         "distance_unit": "pixels",
         "distance_m": None,
         "calibration_status": "PENDING",
         "artifact": SHELF_ARTIFACT,
-        **summarize_shelf_distances(frame),
+        **summary,
         "evaluation_scope": "same_clip",
         "note": (
             "Distance au segment en pixels seulement : aucun etalonnage metres, "
-            "aucune interpretation en engagement ni generalisation."
+            "aucune interpretation en engagement ni generalisation. Le score de "
+            "proximite n'est pas injecte dans la composante v_D historique."
         ),
     }
 
 
 def pending_block(reason: str) -> dict[str, Any]:
-    """Bloc manifeste sans geometrie : aucun chiffre n'est produit."""
+    """Bloc manifeste sans géométrie validée : aucun chiffre n'est produit."""
+    empty_coordinates = {name: None for name in ("x1", "y1", "x2", "y2")}
     return {
         "status": "PENDING",
         "reason": reason,
         "point": "bottom_center",
         "geometry": None,
+        "coordinates": empty_coordinates,
+        "shelf_line_id": None,
+        "shelf_geometry_valid": False,
+        "shelf_distance_norm": None,
+        "shelf_proximity_score": None,
+        "d_ref": None,
+        "v_D_semantics": V_D_SEMANTICS,
+        "video_size": None,
         "normalization": NORMALIZATION,
         "distance_unit": "pixels",
         "distance_m": None,
@@ -214,5 +183,8 @@ def pending_block(reason: str) -> dict[str, Any]:
         "artifact": None,
         **summarize_shelf_distances(pd.DataFrame(columns=SHELF_DISTANCE_COLUMNS)),
         "evaluation_scope": "same_clip",
-        "note": "Aucun segment d'etagere fourni : aucune distance n'est calculee.",
+        "note": (
+            "Geometrie non validee : coordonnees nulles, aucune distance et aucun "
+            "score calcules. Une preuve visuelle est requise."
+        ),
     }

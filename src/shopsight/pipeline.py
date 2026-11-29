@@ -79,6 +79,8 @@ LIMITATIONS = [
     "Evaluation en distribution (meme clip) : voir evaluation_scope.",
     "Calibration metrique optionnelle (--ppm) : une valeur unique ne corrige pas "
     "la perspective ; sans calibration, toutes les distances restent en pixels.",
+    "Trait d'etagere : sans preuve visuelle, la geometrie reste non validee "
+    "(coordonnees nulles) et aucun score de proximite n'est calcule.",
     "Aucune annotation MOT : pas de MOTA/IDF1/HOTA.",
     "Aucune etiquette d'engagement annotee : AUC et Brier M3 restent PENDING.",
     "Aucune analyse demographique ni reconnaissance faciale.",
@@ -200,8 +202,13 @@ def run(
     coverage_path: str | Path | None = None,
     logger: logging.Logger | None = None,
     shelf_line_path: str | Path | None = None,
+    shelf_d_ref: float | None = None,
 ) -> dict[str, Any]:
     """Execute le pipeline complet et retourne le manifeste ecrit."""
+    if shelf_d_ref is not None and (
+        not math.isfinite(shelf_d_ref) or shelf_d_ref <= 0.0
+    ):
+        raise ValueError("shelf_d_ref doit etre strictement positif et fini")
     cfg = config or PipelineConfig()
     if model_path is not None:
         cfg = cfg.model_copy(
@@ -262,16 +269,28 @@ def run(
                 },
             )
 
-        shelf_segment = None
+        shelf_geometry = None
+        shelf_pending_reason: str | None = None
         if shelf_line_path is not None:
             try:
-                shelf_segment = load_shelf_segment(
+                shelf_geometry = load_shelf_segment(
                     shelf_line_path, width=video.width, height=video.height
                 )
             except (FileNotFoundError, ValueError) as error:
                 raise ValueError(
                     f"configuration du trait d'etagere invalide : {error}"
                 ) from error
+            if not shelf_geometry.validated:
+                shelf_pending_reason = (
+                    "geometrie non validee : preuve visuelle requise "
+                    "(validated=true et visual_evidence_ref)"
+                )
+                log.warning(
+                    "trait d'etagere non valide : aucune distance ni score",
+                    extra={"event": "shelf_geometry_pending"},
+                )
+        else:
+            shelf_pending_reason = "aucun segment d'etagere fourni (--shelf-line)"
 
         detector = PersonDetector(cfg.detector, logger=log)
         fps_effective = video.fps / cfg.sample_stride
@@ -457,11 +476,16 @@ def run(
             [distance.to_dict() for distance in distances],
             distance_columns,
         )
+        shelf_measured = shelf_geometry is not None and shelf_pending_reason is None
         shelf_frame = (
             compute_shelf_distances(
-                track_points, shelf_segment, width=video.width, height=video.height
+                track_points,
+                shelf_geometry,
+                width=video.width,
+                height=video.height,
+                d_ref=shelf_d_ref,
             )
-            if shelf_segment is not None
+            if shelf_measured
             else _frame_or_empty([], SHELF_DISTANCE_COLUMNS)
         )
 
@@ -663,7 +687,7 @@ def run(
         write_table(engagement_df, run_dir / "engagement.parquet")
         write_table(observations_df, run_dir / "observations.parquet")
         write_table(zone_engagement_df, run_dir / "zone_engagement.csv")
-        if shelf_segment is not None:
+        if shelf_measured:
             write_table(shelf_frame, run_dir / SHELF_ARTIFACT)
         stage_write_s = time.perf_counter() - stage_start
 
@@ -729,14 +753,17 @@ def run(
             },
             "shelf_line_distance": (
                 measured_block(
-                    shelf_segment,
+                    shelf_geometry,
                     shelf_line_path,
                     shelf_frame,
                     width=video.width,
                     height=video.height,
+                    d_ref=shelf_d_ref,
                 )
-                if shelf_segment is not None
-                else pending_block("aucun segment d'etagere fourni (--shelf-line)")
+                if shelf_measured
+                else pending_block(
+                    shelf_pending_reason or "geometrie d'etagere indisponible"
+                )
             ),
             "tracking": tracker_block,
             "reid": {
@@ -844,7 +871,7 @@ def run(
                 "engagement": "engagement.parquet",
                 "observations": "observations.parquet",
                 "zone_engagement": "zone_engagement.csv",
-                "shelf_distance": SHELF_ARTIFACT if shelf_segment is not None else None,
+                "shelf_distance": SHELF_ARTIFACT if shelf_measured else None,
                 "heatmap_raw": Path(heatmap_paths["raw"]).name,
                 "heatmap_render": Path(heatmap_paths["render"]).name,
                 "overlay": "overlay.mp4" if (run_dir / "overlay.mp4").is_file() else None,

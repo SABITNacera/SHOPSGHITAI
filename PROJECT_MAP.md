@@ -1370,6 +1370,79 @@ optionnelle en pixels normalisés, avec géométrie explicitement fournie et
 garde-fou `PENDING` ; aucun artefact canonique existant n'est modifié. Détail :
 `src/shopsight/shelf_distance.py` ; portée : §5.
 
+### 1.35 Distance au trait d'étagère — garde-fou de validation et score `v_D` préparé (2026-11-29)
+
+**Objet.** La mission suivante supersède D-42 sur un point précis : D-42
+acceptait quatre coordonnées seules comme géométrie « fournie » et produisait
+alors une mesure. La mission impose désormais que les coordonnées restent
+**nulles** tant que la géométrie réelle n'est pas validée par une **preuve
+visuelle**, et qu'aucun score ne soit calculé dans cet état. Le calcul doit être
+partagé entre batch et streaming, et la calibration physique reste reportée.
+
+**Audit initial consigné avant code.**
+
+- `config/zones.json` : `version 2`, `634×360`, six zones, aucun champ de trait ;
+  `ZoneSet` interdit les champs supplémentaires (`extra="forbid"`).
+- `Detection.bbox = (x1, y1, x2, y2)` et `Detection.foot = ((x1+x2)/2, y2)` :
+  le bottom-center existe déjà et sert de point client (`detector.py:21-35`).
+- `v_D` historique dans `segment_evidence()` (`indicators.py:344-384`) :
+  `exp(-reach_k * mean_dist_norm)` au centroïde de zone, `reach_k = 1.5`.
+  Aucun `d_ref` n'existe et aucune valeur de seuil expérimental n'est fournie.
+- D-42 produisait `distance_norm_diag` mais pas les quatre champs demandés,
+  et ne disposait d'aucun contrôle de preuve visuelle.
+- Streaming audité en lecture seule (`src/shopsight/streaming/**`, tests et docs
+  non suivis) : aucun artefact Parquet, aucun manifeste, aucune fonction de
+  distance/proximité. Le module géométrique doit donc rester pur et l'artefact
+  additif pour ne casser ni le socle actuel ni une future intégration B1/B3.
+
+**Arbitrage P0/P1 validé avant code.**
+
+- **P0 :** calcul pur dans `src/shopsight/geometry/` (`shelf_line.py`,
+  `distance.py`, `validation.py`) ; validation stricte avec preuve visuelle ;
+  projection orthogonale bornée ; normalisation par la diagonale ; `d_ref`
+  explicite ; champs `shelf_distance_norm`, `shelf_proximity_score`,
+  `shelf_geometry_valid`, `shelf_line_id`.
+- **P1 :** coordonnées nulles et aucun score sans validation ; distance jamais
+  présentée en mètres ; `v_D` DST/M3 historique inchangé ; schémas
+  `tracks.parquet` et `observations.parquet` inchangés ; `README.md` inchangé ;
+  fichiers non suivis préexistants non indexés.
+
+**Livré.**
+
+| Élément | Détail |
+|---|---|
+| `src/shopsight/geometry/shelf_line.py` | `ShelfLineGeometry` : `validated=False` par défaut, coordonnées masquées à `None` tant que la validation n'est pas prouvée, `d_ref` sans valeur par défaut. |
+| `src/shopsight/geometry/validation.py` | `validate_shelf_line()` / `load_shelf_line()` : quatre coordonnées finies, extrémités distinctes, dans l'image et fichier de preuve visuelle présent ; sinon géométrie non validée. |
+| `src/shopsight/geometry/distance.py` | `bottom_center()`, `project_to_segment()`, `normalized_distance()`, `shelf_proximity_vd()` et `compute_shelf_distance*()`. Score `exp(-d/d_ref)` uniquement avec `d_ref` explicite ; jamais de mètres. |
+| `src/shopsight/shelf_distance.py` | Pont D-42 : conserve `shelf_distance.parquet`, ajoute les quatre champs demandés et un bloc manifeste `PENDING` sans chiffre. |
+| `src/shopsight/pipeline.py` | `run(..., shelf_line_path=None, shelf_d_ref=None)` : sans preuve visuelle, aucun artefact, `PENDING` avec raison ; avec preuve, artefact dédié et bloc `MEASURED`. |
+| `src/shopsight/cli.py` | `--shelf-line` exige une géométrie validée ; `--shelf-d-ref` optionnel, sans valeur par défaut. |
+
+**Champs de sortie.** `shelf_distance_norm` (pixels normalisés par
+`hypot(largeur, hauteur)`), `shelf_proximity_score` (score `v_D` candidat, `null`
+sans géométrie validée ou sans `d_ref`), `shelf_geometry_valid`,
+`shelf_line_id`. Le bloc manifeste porte `v_D_semantics` pour indiquer que le
+score n'est **pas** injecté dans le `v_D` historique : toute intégration DST/M3
+devra faire l'objet d'un arbitrage explicite distinct.
+
+**Validation exécutée.** Douze tests unitaires nommés T01 à T12, écrits rouges
+avant le code, puis verts, couvrent : schéma `zones.json`, géométrie nulle par
+défaut, bottom-center, validation, preuve visuelle, projection bornée, segment
+oblique, normalisation pixels, `d_ref` absent/explicite, garde-fou et
+non-régression DST/M3. Sept tests d'intégration vérifient l'artefact, le
+manifeste, les options CLI et l'absence de colonnes de proximité dans
+`observations.parquet`. Suite ciblée **19 passed** ; suite complète **417 passed,
+1 skipped** ; Ruff 0 erreur ; `git diff --check` propre.
+
+**Limites.** Aucune coordonnée réelle ni preuve visuelle de l'étagère n'a été
+fournie : la géométrie reste non validée sur la vidéo source et aucun résultat
+terrain n'est publié. La calibration mètres, la décision d'injecter le score
+dans la fusion DST/M3 et le seuil éventuel restent des arbitrages futurs.
+
+**Décision (D-43) :** garde-fou de validation ajouté à la distance au trait ;
+le score de proximité est préparé comme champ distinct, sans modifier les
+résultats historiques ni la compatibilité batch/streaming. Détail : §1.35.
+
 ---
 
 ## 2. [SYSTEM_FLOW]
@@ -1401,7 +1474,7 @@ CCTV MP4
   │
   ├─[5] indicators.py ──> zone_metrics.parquet, flow_matrix.parquet, heatmap.npz
   │
-  ├─[5b] shelf_line.json (optionnel) ──> shelf_distance.parquet (pied -> segment, pixels)
+  ├─[5b] shelf_line.json valide (preuve visuelle) ──> shelf_distance.parquet (pied -> segment, pixels)
   │
   ├─[6] fusion/m3.py ──> engagement.parquet + observations.parquet (24 colonnes, score pondéré vs DST)
   │
@@ -1939,7 +2012,7 @@ Critères de sortie :
 |---|---|---|
 | IDF1, MOTA, IDSW, Frag du tracking | **`PENDING`** | Fournir une GT MOTChallenge complète sur le clip (5 min / ~3 000 frames, ≥ 2 personnes simultanées, identités stables) puis lancer `scripts/evaluate_tracking.py --gt <gt.txt> --pred <run>` ; seuils `IDF1 ≥ 0,65`, `MOTA ≥ 0,60`, `IDSW ≤ 15 %` (§1.13, D-20). |
 | HOTA | **`PENDING` sur le clip magasin ; outillé sur MOT17 public** | Depuis D-41, TrackEval 1.3.0 calcule HOTA sur MOT17 via `--backend trackeval` ; fournir `gt.txt` et `seqinfo.ini` (§1.33, `annotations/README.md`). Le moteur interne reste sans HOTA et la porte MS3 ne l'exige pas. |
-| Distance au trait d'étagère (D-42) | **outillée en V1 pixels, `PENDING`** | Fournir `--shelf-line <JSON x1,y1,x2,y2>` pour produire `shelf_distance.parquet` et le bloc manifeste ; sans géométrie validée, aucun chiffre. Mètres et calibration en deuxième étape (§1.34). |
+| Distance au trait d'étagère (D-42, D-43) | **`PENDING` sur la vidéo réelle** | Fournir `--shelf-line <JSON x1,y1,x2,y2,validated=true,visual_evidence_ref>` avec une preuve visuelle pour produire `shelf_distance.parquet` et le bloc manifeste ; sans validation, coordonnées nulles et aucun chiffre. `d_ref` explicite requis pour le score ; mètres et calibration en deuxième étape (§1.35). |
 | Reproductibilité du tracking | **clos** | Deux paires de runs, écart max **0,0 %** sur les compteurs, verdict `PASS` (§1.13). |
 | Contrôle manuel des entrées (5 min, ≤ 5 %) | **`PENDING`** | Fournir `annotations/entries.csv` (`layer,zone_id,entries`) sur un clip continu ≥ 300 s, puis lancer `scripts/audit_spatial.py --run <run> --manual <csv>` ; `PASS` seulement si tous les écarts sont ≤ 5 % (§1.14, D-21). |
 | Invariants spatiaux internes | **clos** | `enter = visites`, flux = segments, dwell ≤ durée + 1 frame, heatmap = observations : 0 violation sur le run réel (§1.14). |
@@ -2048,6 +2121,7 @@ Critères de sortie :
 | D-40 | **Suppression complète de la règle de personnel par zone (2026-11-26, à la demande de l'auteur)** : arbitrage P0/P1 validé avant code (option « réécrire les runs » retenue contre « ignorer à la lecture »), sauvegarde préalable de 882 fichiers (0,467 GiB), touch-list stricte et 7 tests rouges écrits avant toute modification. Retrait du champ `employee_zone`, des modules de classification (produit et legacy), des colonnes `is_employee`, des artefacts `employee_tracks.parquet` / `zone_metrics_customer.parquet`, des compteurs et du bloc de manifeste associés ; réécriture des 4 runs, recalcul de `m3` et de `zone_engagement.csv` sur **toutes** les pistes, y compris celles passant par la caisse ; dashboard en lecture seule sans filtre ni couleur de classe, KPI « Engagement » sur toutes les observations, `evaluation_scope = "same_clip"` conservé. `README.md`, `annotations/README.md` et `PROJECT_MAP.md` synchronisés avec l'accord explicite de l'auteur. Suite ciblée **75 tests** verts ; suite complète **394 passed, 1 skipped** ; Ruff 0 erreur ; `git diff --check` propre. | Aucune classification, identification ou biométrie de personne n'est utilisée : le produit ne revendique aucune justesse d'identité et `n_tracks` n'est pas un nombre de visiteurs uniques. D-23 et D-31 sont révoqués pour la partie classification, D-32 et D-39 alignés sur le comptage intégral ; la porte de vérité terrain associée est retirée du registre (§5). Aucun fichier non suivi préexistant n'est indexé. Détail : §1.24. |
 | D-41 | **Dataset public MOT17 et pipeline TrackEval livrés (2026-11-29, à la demande de l'auteur)** : arbitrage P0/P1 validé avant code ; MOT17 split `train`, séquence `MOT17-04-FRCNN`, TrackEval **1.3.0**, métriques `CLEAR`, `Identity`, `HOTA`. `src/shopsight/mot_eval.py` convertit `tracks.parquet` en MOTChallenge 1-based (`class = 1`, `visibility = -1`) et produit un rapport avec version, empreintes des entrées et portée explicite ; `scripts/evaluate_tracking.py` ajoute `--backend trackeval`, `--seq-name`, `--seq-length` sans remplacer le moteur interne (`internal` reste le défaut) ni le mode `--repro`. Format exact des annotations et commande documentés dans `annotations/README.md`. Douze tests rouges puis verts ; suite ciblée **12 passed** ; suite complète **398 passed, 1 skipped** ; Ruff 0 erreur ; `git diff --check` propre. | Aucun téléchargement automatique : la licence MOTChallenge doit être acceptée par l'auteur et la GT placée localement. Aucun score réel publié sans GT. `evaluation_scope = "mot17_public_benchmark"` : un résultat sur MOT17 ne prouve ni la généralisation au magasin, ni la justesse du Re-ID, ni la qualité des comptages clients. `README.md` non modifié. Aucun fichier non suivi préexistant n'est indexé. Détail : §1.33. |
 | D-42 | **Distance du client au trait d'étagère livrée en V1 pixels (2026-11-29, à la demande de l'auteur)** : choix actés par l'auteur pour la géométrie (segment à deux extrémités) et la position du client (centre inférieur de la boîte) ; pour le type de distance et la calibration, l'auteur a demandé de poursuivre, donc options par défaut retenues : pixels normalisés d'abord, mètres en deuxième étape. Arbitrage P0/P1 avant code, 14 tests rouges puis verts (11 géométrie/configuration, 3 intégration). `src/shopsight/shelf_distance.py` valide un JSON strict (quatre coordonnées finies, distinctes, dans l'image), calcule la distance point–segment avec projection bornée, normalise par la diagonale et produit des statistiques sans valeur inventée ; `run(..., shelf_line_path=None)` écrit `shelf_distance.parquet` et un bloc manifeste `shelf_line_distance` (`MEASURED` ou `PENDING`), sans modifier les schémas `tracks`/`observations` ; `--shelf-line` ajouté au CLI. Suite ciblée **14 passed** ; suite complète **412 passed, 1 skipped** ; Ruff 0 erreur ; `git diff --check` propre. | Aucune coordonnée d'étagère fournie ni validée : aucun résultat réel publié et bloc `PENDING` sans `--shelf-line`. `distance_m = null`, `calibration_status = "PENDING"` ; une distance au trait ne mesure ni engagement, ni généralisation. `README.md` non modifié. Aucun fichier non suivi préexistant n'est indexé. Détail : §1.34. |
+| D-43 | **Garde-fou de validation et score de proximité préparé pour le trait d'étagère (2026-11-29)** : audit initial consigné avant code (zones sans segment, bbox/foot existants, `v_D` historique au centroïde, streaming sans artefact). Arbitrage P0/P1 avant code. Nouveau package `src/shopsight/geometry/` (`shelf_line.py`, `distance.py`, `validation.py`) avec calcul pur partageable batch/streaming : coordonnées nulles et `validated=False` par défaut, preuve visuelle obligatoire, projection orthogonale bornée, normalisation par la diagonale et `shelf_proximity_vd = exp(-d/d_ref)` sans valeur par défaut pour `d_ref`. `shelf_distance.py` devient un pont compatible D-42 et ajoute `shelf_distance_norm`, `shelf_proximity_score`, `shelf_geometry_valid`, `shelf_line_id` ; `run(..., shelf_d_ref=None)` et `--shelf-d-ref` permettent de fournir `d_ref` explicitement. Sans preuve visuelle : bloc `PENDING`, coordonnées nulles, aucun artefact ni score. Le `v_D` DST/M3 historique et les colonnes de `observations.parquet` sont inchangés. Douze tests T01 à T12 rouges puis verts, sept tests d'intégration ; suite ciblée **19 passed** ; suite complète **417 passed, 1 skipped** ; Ruff 0 erreur ; `git diff --check` propre. | Aucune coordonnée réelle ni preuve visuelle de l'étagère n'est fournie : géométrie non validée sur la vidéo source, aucun résultat terrain publié. Calibration mètres et injection du score dans la fusion DST/M3 restent des arbitrages futurs distincts. `README.md` non modifié ; fichiers non suivis préexistants non indexés. Détail : §1.35. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 

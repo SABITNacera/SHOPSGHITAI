@@ -46,7 +46,16 @@ def _build_parser() -> argparse.ArgumentParser:
         "--shelf-line",
         type=Path,
         default=None,
-        help="JSON du trait d'etagere {x1,y1,x2,y2} en pixels (facultatif)",
+        help="JSON du trait d'etagere valide (coordonnees + preuve visuelle)",
+    )
+    run_parser.add_argument(
+        "--shelf-d-ref",
+        type=float,
+        default=None,
+        help=(
+            "distance de reference pour le score de proximite du trait d'etagere "
+            "(sans valeur par defaut : sans elle, le score reste null)"
+        ),
     )
     run_parser.add_argument(
         "--zone-enter-frames",
@@ -121,6 +130,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         model_path=args.model,
         coverage_path=args.coverage,
         shelf_line_path=args.shelf_line,
+        shelf_d_ref=args.shelf_d_ref,
     )
     print(summarize_manifest(manifest))
     print(f"artefacts : {Path(args.out) / manifest['run_id']}")
