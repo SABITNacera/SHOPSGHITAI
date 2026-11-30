@@ -11,6 +11,7 @@ import json
 import math
 from pathlib import Path
 
+import numpy as np
 import pytest
 from pydantic import ValidationError
 
@@ -309,6 +310,37 @@ def test_streaming_sink_uses_the_same_pure_geometry(tmp_path) -> None:
     assert outputs[0].shelf_distance_norm == pytest.approx(
         round(40.0 / math.hypot(WIDTH, HEIGHT), 6)
     )
+
+
+def test_relative_config_path_keeps_a_usable_evidence_reference(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Un chemin de preuve relatif ne doit pas être préfixé deux fois au rechargement."""
+    from shopsight.shelf_segment_annotation import (
+        build_segment_entry,
+        save_segment_set,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    frame = np.full((100, 160, 3), 40, dtype=np.uint8)
+    relative = Path("segments.json")
+    entry = build_segment_entry(
+        "a",
+        zone_layer="commercial",
+        zone_id=0,
+        points=[(10, 50), (150, 50)],
+        width=160,
+        height=100,
+        evidence_path=relative.with_name("segments_evidence.png"),
+    )
+    entry["visual_confirmed"] = True
+    entry["visual_confirmation_note"] = "fixture de test"
+    save_segment_set(relative, frame, [entry], source_image="source.png")
+
+    loaded = load_shelf_segment_set(relative, width=160, height=100)
+    assert loaded.segments[0].visual_confirmed is True
+    assert Path(loaded.segments[0].visual_evidence_ref).is_file()
+    assert loaded.source_image == str(tmp_path / "source.png")
 
 
 def test_segment_set_helper_filters_by_zone_and_publication() -> None:

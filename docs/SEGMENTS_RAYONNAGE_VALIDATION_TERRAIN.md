@@ -48,7 +48,31 @@ le dépôt : seul le mécanisme de référence de preuve est implémenté.
 | Injection du score dans DST/M3 | **Reportée** ; `v_D` historique inchangé |
 | Publication terrain | **Bloquée** tant que A et B ne sont pas réunis |
 
-## 4. Commande de mise en œuvre (une fois les étapes 1–5 réalisées)
+## 4. Commandes de mise en œuvre
+
+### 4.1 Annotation des façades (étapes 1–5)
+
+Extraire d'abord une frame à la **résolution exacte** de la vidéo source
+(634×360 pour `config/zones.json`), puis ouvrir l'annotateur standalone :
+
+```bash
+python legacy/cctv_heatmap/core/zone_manager.py \
+  --image <frame_source_634x360.png> \
+  --preload-zones config/zones.json \
+  --shelf-segments <configuration_annotee.json>
+```
+
+`--preload-zones` affiche les polygones existants **dans l'écran d'annotation**
+et ne réécrit pas `config/zones.json`. `--load` ne donne qu'un aperçu et ferme
+l'écran : il ne doit pas être utilisé pour dessiner les façades.
+
+Dans la fenêtre : outil `3` pour sélectionner la zone commerciale, outil `2`
+puis deux clics par façade, `N` pour ajouter avec un identifiant unique, puis
+outil `3` + `C` pour confirmer chaque segment avec une note explicite. Le fichier
+`<configuration_annotee>_evidence.png` est écrit à côté du JSON : l'ouvrir pour
+le contrôle visuel. `Q` termine sans toucher aux zones préchargées.
+
+### 4.2 Calcul (une fois les étapes 1–8 réalisées)
 
 ```bash
 python -m shopsight.cli run \

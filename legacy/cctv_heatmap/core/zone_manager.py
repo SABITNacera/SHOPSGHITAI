@@ -109,6 +109,8 @@ class ZoneAnnotator:
         self.segment_draft: List[Tuple[float, float]] = []
         self._active_segment_id: Optional[str] = None
         self._segment_dirty = False
+        self._zones_readonly = False
+        self._preload_path: Optional[str] = None
         if self._multi_mode and Path(self.shelf_segments_file).is_file():
             self.segment_payload = load_segment_payload(self.shelf_segments_file)
 
@@ -148,11 +150,32 @@ class ZoneAnnotator:
 
     @staticmethod
     def load(path: str) -> List[Zone]:
-        with open(path, "r", encoding="utf-8") as f:
+        """Charge un JSON de zones legacy (liste) ou v2 (objet ``{"zones": []}``)."""
+        with open(path, encoding="utf-8") as f:
             data = json.load(f)
-        zones = [Zone.from_dict(d) for d in data]
+        entries = data.get("zones", []) if isinstance(data, dict) else data
+        zones = [Zone.from_dict(d) for d in entries]
         print(f"[ZoneAnnotator] {len(zones)} zones chargees depuis {path}")
         return zones
+
+    def preload_zones(self, path: str) -> None:
+        """Charge des zones existantes dans l'écran d'annotation interactif.
+
+        Les zones préchargées sont référentielles : ``annotate()`` ne les
+        réécrira pas, afin de ne pas écraser un ``zones.json`` v2 avec une
+        liste legacy ni modifier des polygones déjà validés.
+        """
+        self.zones = self.load(path)
+        self._color_idx = len(self.zones)
+        self._zones_readonly = True
+        self._preload_path = path
+
+    def _save_zones_if_writable(self) -> None:
+        """Évite d'écraser un zones.json préchargé à la fermeture de l'écran."""
+        if self._zones_readonly:
+            print(f"  Zones préchargées conservées telles quelles : {self._preload_path}")
+            return
+        self.save()
 
     # ── Dessin ────────────────────────────────────────────────────────────────
     def _get_composed_frame(
@@ -579,7 +602,7 @@ class ZoneAnnotator:
                 continue
 
         cv2.destroyWindow(win)
-        self.save()
+        self._save_zones_if_writable()
         if self._multi_mode:
             published = sum(
                 1 for entry in self.segment_payload
@@ -625,7 +648,10 @@ if __name__ == "__main__":
     parser.add_argument("--image", type=str, default=None,
                         help="Image representative de la video (canvas de configuration)")
     parser.add_argument("--output", type=str, default="zones.json", help="Fichier JSON sortie")
-    parser.add_argument("--load",   type=str, default=None,         help="Charger zones existantes")
+    parser.add_argument("--load",   type=str, default=None,
+                        help="Aperçu des zones existantes (utiliser --preload-zones pour annoter)")
+    parser.add_argument("--preload-zones", type=str, default=None,
+                        help="Charge un zones.json existant dans l'écran d'annotation (non réécrit)")
     parser.add_argument("--shelf-line", type=str, default=None,
                         help="JSON du trait d'etagere (derive de --output sinon)")
     parser.add_argument("--shelf-segments", type=str, default=None,
@@ -704,11 +730,16 @@ if __name__ == "__main__":
         shelf_segments_file=args.shelf_segments,
         source_image=args.image,
     )
+    if args.preload_zones:
+        annotator.preload_zones(args.preload_zones)
     zones = annotator.annotate()
 
     # Résumé
     print("\n================================================")
-    print(f"  {len(zones)} zone(s) enregistree(s) -> {args.output}")
+    if args.preload_zones:
+        print(f"  {len(zones)} zone(s) préchargée(s) depuis {args.preload_zones} (non réécrites)")
+    else:
+        print(f"  {len(zones)} zone(s) enregistree(s) -> {args.output}")
     print("================================================")
     for z in zones:
         print(f"  [{z.zone_id}] {z.name}  centre=({z.center[0]:.0f},{z.center[1]:.0f})  aire={z.area_px:.0f}px2")

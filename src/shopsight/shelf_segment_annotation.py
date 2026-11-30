@@ -22,8 +22,13 @@ EVIDENCE_SUFFIX = "_evidence.png"
 
 
 def evidence_path_for_segment_set(config_path: str | Path) -> Path:
-    """Image de preuve commune à la configuration de segments."""
-    target = Path(config_path)
+    """Image de preuve commune à la configuration de segments.
+
+    Le chemin est rendu absolu : ``load_shelf_segment_set()`` résout les chemins
+    relatifs *par rapport au JSON*, ce qui doublerait un préfixe relatif déjà
+    présent dans la référence enregistrée à l'annotation.
+    """
+    target = Path(config_path).resolve()
     return target.with_name(f"{target.stem}{EVIDENCE_SUFFIX}")
 
 
@@ -126,7 +131,9 @@ def save_segment_set(
         "version": 1,
         "video_width": width,
         "video_height": height,
-        "source_image": str(source_image) if source_image is not None else None,
+        "source_image": (
+            str(Path(source_image).resolve()) if source_image is not None else None
+        ),
         "segments": list(segments),
     }
     validate_shelf_segment_set(payload, width=width, height=height)

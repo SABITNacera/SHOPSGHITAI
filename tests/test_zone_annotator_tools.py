@@ -89,6 +89,61 @@ def test_shelf_line_is_saved_with_evidence_and_deleted(tmp_path) -> None:
     assert not evidence_path_for(target).exists()
 
 
+def test_load_accepts_v2_zones_config(tmp_path) -> None:
+    """L'annotateur doit ouvrir le zones.json v2 produit par le projet."""
+    payload = {
+        "version": 2,
+        "video_width": 634,
+        "video_height": 360,
+        "source": "fixture",
+        "zones": [
+            {
+                "zone_id": 0,
+                "name": "rayonnage",
+                "layer": "commercial",
+                "category": "test",
+                "polygon": [[0, 0], [100, 0], [100, 100], [0, 100]],
+                "priority": 10,
+                "color_bgr": [100, 255, 100],
+            }
+        ],
+    }
+    target = tmp_path / "zones.json"
+    target.write_text(json.dumps(payload), encoding="utf-8")
+
+    zones = ZoneAnnotator.load(str(target))
+    assert len(zones) == 1
+    assert zones[0].name == "rayonnage"
+    assert zones[0].zone_id == 0
+
+
+def test_preloaded_zones_are_never_rewritten(tmp_path) -> None:
+    """Le préchargement est référentiel : la fermeture ne doit pas écraser le v2."""
+    payload = {
+        "version": 2,
+        "video_width": 160,
+        "video_height": 100,
+        "zones": [{
+            "zone_id": 0, "name": "rayonnage", "layer": "commercial",
+            "category": "test", "polygon": [[0, 0], [100, 0], [100, 100]],
+            "priority": 10, "color_bgr": [100, 255, 100],
+        }],
+    }
+    target = tmp_path / "zones_v2.json"
+    original = json.dumps(payload)
+    target.write_text(original, encoding="utf-8")
+
+    annotator = _annotator(tmp_path)
+    annotator.preload_zones(str(target))
+    assert len(annotator.zones) == 1
+    assert annotator.zones[0].name == "rayonnage"
+    assert annotator._zones_readonly is True
+
+    annotator._save_zones_if_writable()
+    assert target.read_text(encoding="utf-8") == original
+    assert not (tmp_path / "zones.json").exists()
+
+
 def test_saved_shelf_line_is_usable_by_distance_module(tmp_path) -> None:
     annotator = _annotator(tmp_path)
     annotator.tool = "shelf"
