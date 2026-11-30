@@ -83,6 +83,7 @@ class ZoneAnnotator:
         ("3 SEL", "tool:select"),
         ("N ADD", "validate"),
         ("C OK", "confirm"),
+        ("DEL", "delete"),
         ("H AIDE", "hud"),
         ("Q FIN", "quit"),
     ]
@@ -210,6 +211,11 @@ class ZoneAnnotator:
                 self.confirm_active_segment()
             else:
                 print("  Confirmation visuelle disponible seulement en mode segments.")
+        elif action == "delete":
+            if not self._multi_mode:
+                print("  Suppression disponible seulement en mode segments.")
+            elif not self.delete_active_segment():
+                print("  Aucun segment actif : sélectionne-le avec 3 SEL puis clic près d'une extrémité.")
         elif action == "hud":
             self._show_hud = not self._show_hud
             print(f"  Aide {'affichee' if self._show_hud else 'masquee'} (touche H).")
@@ -613,7 +619,7 @@ class ZoneAnnotator:
             print("  MEME ECRAN : zones + segments de rayonnage (fichier distinct)")
             print("  [1] Polygone   [2] Segments   [3] Selection")
             print("  Selectionner une zone, 2 clics puis N=ajouter un segment")
-            print("  C=confirmation visuelle   SUPPR=effacer   H=masquer l'aide   Q=terminer")
+            print("  C=confirmation   SUPPR/DEL=effacer   H=masquer l'aide   Q=terminer")
             print("  Les coordonnees normalisees 0..1 sont generees par les clics.")
         else:
             print("  MEME ECRAN : zones commerciales + trait d'etagere")

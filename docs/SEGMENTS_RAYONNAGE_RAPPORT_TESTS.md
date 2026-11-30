@@ -69,8 +69,9 @@ confirmation visuelle réelle n'y est simulée.
   `--preload-zones` charge les zones existantes **dans l'écran d'annotation**
   sans les réécrire (`--load` reste un aperçu), la touche `H` masque la
   barre d'aide, et une barre HUD cliquable (`1 POLY`…`Q FIN`) permet d'utiliser
-  l'annotateur à la souris quand le focus clavier OpenCV n'est pas capté. Chacun
-  a son test de non-régression ; suite complète portée à **466 passed, 1 skipped**.
+  l'annotateur à la souris quand le focus clavier OpenCV n'est pas capté (avec
+  `DEL` pour retirer un segment déjà tracé). Chacun a son test de non-régression ;
+  suite complète maintenue à **466 passed, 1 skipped**.
 - Fichiers non suivis préexistants (`.vscode/`, `docs/STREAMING_*`, `export_csv.py`,
   `src/shopsight/streaming/`, `tests/test_streaming_*.py`) : **non indexés**.
 - `README.md` : **non modifié**.

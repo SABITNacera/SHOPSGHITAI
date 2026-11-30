@@ -16,6 +16,7 @@ from legacy.cctv_heatmap.core.zone_manager import Zone, ZoneAnnotator
 
 from shopsight.geometry import load_shelf_line
 from shopsight.shelf_annotation import evidence_path_for
+from shopsight.shelf_segment_annotation import build_segment_entry
 
 
 def _annotator(tmp_path, **kwargs) -> ZoneAnnotator:
@@ -71,6 +72,16 @@ def test_clickable_hud_replaces_keyboard_when_focus_is_lost(tmp_path) -> None:
     assert annotator.tool == "shelf"
     assert annotator.segment_draft == []
     assert annotator.current_points == []
+
+    entry = build_segment_entry(
+        "a", zone_layer="commercial", zone_id=1,
+        points=[(10, 50), (150, 50)], width=700, height=200,
+        evidence_path=tmp_path / "segments_evidence.png",
+    )
+    annotator.segment_payload.append(entry)
+    annotator._active_segment_id = "a"
+    click_action("delete")
+    assert annotator.segment_payload == []
 
     click_action("hud")
     assert annotator._show_hud is False

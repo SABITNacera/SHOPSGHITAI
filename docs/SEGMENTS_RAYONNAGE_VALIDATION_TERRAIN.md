@@ -72,7 +72,7 @@ outil `3` + `C` pour confirmer chaque segment avec une note explicite.
 
 Si le clavier n'est pas pris en compte (fenêtre OpenCV sans focus), utilise
 **uniquement la souris** : les boutons `1 POLY`, `2 SEG`, `3 SEL`, `N ADD`,
-`C OK`, `H AIDE` et `Q FIN` du haut de la fenêtre exécutent exactement les
+`C OK`, `DEL`, `H AIDE` et `Q FIN` du haut de la fenêtre exécutent exactement les
 mêmes actions et ne dessinent rien dans l'image. Le bouton `H AIDE` masque
 la barre ; un petit `?` en haut à droite permet de la réafficher. Le fichier
 `<configuration_annotee>_evidence.png` est écrit à côté du JSON : l'ouvrir pour
