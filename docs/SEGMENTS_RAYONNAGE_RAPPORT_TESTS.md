@@ -9,7 +9,7 @@ Date : 2026-11-30. Environnement : `.venv` du projet, Python 3.13, pytest, Ruff.
 | `pytest -o addopts='' -q --tb=short tests/test_shelf_segments.py` | **13 passed** |
 | `pytest -o addopts='' -q --tb=short tests/test_pipeline_shelf_segments.py` | **6 passed** |
 | `pytest -o addopts='' -q --tb=short tests/test_shelf_distance.py tests/test_pipeline_shelf_distance.py tests/test_shelf_annotation.py tests/test_zone_annotator_tools.py` | **44 passed** (non-régression D-42 → D-45) |
-| `pytest -o addopts='' -q --tb=short` (suite complète, streaming non suivi inclus) | **464 passed, 1 skipped** |
+| `pytest -o addopts='' -q --tb=short` (suite complète, streaming non suivi inclus) | **465 passed, 1 skipped** |
 | `ruff check src tests scripts` | **All checks passed** |
 | `py_compile` sur les 9 fichiers Python modifiés | **OK, aucune erreur** |
 | `git diff --check` | voir §4 |
@@ -67,8 +67,9 @@ confirmation visuelle réelle n'y est simulée.
   rechargement), `ZoneAnnotator.load()` accepte le format v2 de `zones.json`
   (un objet `{version, zones}` provoquait auparavant un `TypeError`), et
   `--preload-zones` charge les zones existantes **dans l'écran d'annotation**
-  sans les réécrire (`--load` reste un aperçu). Chacun a son test de
-  non-régression ; suite complète portée à **464 passed, 1 skipped**.
+  sans les réécrire (`--load` reste un aperçu), et la touche `H` masque la
+  barre d'aide superposée quand elle gêne la visibilité des façades. Chacun a
+  son test de non-régression ; suite complète portée à **465 passed, 1 skipped**.
 - Fichiers non suivis préexistants (`.vscode/`, `docs/STREAMING_*`, `export_csv.py`,
   `src/shopsight/streaming/`, `tests/test_streaming_*.py`) : **non indexés**.
 - `README.md` : **non modifié**.
@@ -76,5 +77,5 @@ confirmation visuelle réelle n'y est simulée.
 ## 5. État de clôture logicielle
 
 La fonctionnalité logicielle est implémentée et les intégrations existantes sont
-préservées (464 tests verts). La validation terrain reste une étape distincte et
+préservées (465 tests verts). La validation terrain reste une étape distincte et
 non réalisée : voir `docs/SEGMENTS_RAYONNAGE_VALIDATION_TERRAIN.md`.

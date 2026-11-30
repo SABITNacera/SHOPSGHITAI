@@ -35,6 +35,16 @@ def test_default_tool_is_polygon_and_keys_map_to_the_three_tools(tmp_path) -> No
     assert annotator.TOOL_KEYS == {"1": "polygon", "2": "shelf", "3": "select"}
 
 
+def test_hud_can_be_hidden_to_free_the_top_of_the_frame(tmp_path) -> None:
+    """La barre d'aide ne doit pas masquer les segments à cliquer (touche H)."""
+    annotator = _annotator(tmp_path)
+    with_hud = annotator._get_display_frame()
+    assert not np.array_equal(with_hud, annotator._get_composed_frame())
+
+    annotator._show_hud = False
+    assert np.array_equal(annotator._get_display_frame(), annotator._get_composed_frame())
+
+
 def test_shelf_tool_draws_and_moves_endpoint_with_mouse_callbacks(tmp_path) -> None:
     annotator = _annotator(tmp_path)
     annotator.tool = "shelf"

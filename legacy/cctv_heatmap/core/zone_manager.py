@@ -111,6 +111,7 @@ class ZoneAnnotator:
         self._segment_dirty = False
         self._zones_readonly = False
         self._preload_path: Optional[str] = None
+        self._show_hud = True
         if self._multi_mode and Path(self.shelf_segments_file).is_file():
             self.segment_payload = load_segment_payload(self.shelf_segments_file)
 
@@ -243,7 +244,7 @@ class ZoneAnnotator:
                 f"OUTILS  [1] Polygone   [2] Segments rayonnage   [3] Selection"
                 f"   |   ACTIF : {tool_label}",
                 f"{status}  |  actif : {self._active_segment_id or '-'}",
-                f"{hint}   |   Q=terminer",
+                f"{hint}   |   H=aide   Q=terminer",
             ]
         valid, reason = self.draft.validity(width=w, height=h)
         if self.shelf_line_payload and self._shelf_dirty:
@@ -262,10 +263,13 @@ class ZoneAnnotator:
         return [
             f"OUTILS  [1] Polygone   [2] Ligne d'etagere   [3] Selection   |   ACTIF : {tool_label}",
             f"Zones : {len(self.zones)}  |  {hint}",
-            f"{shelf_status}   |   Q=terminer",
+            f"{shelf_status}   |   H=aide   Q=terminer",
         ]
 
     def _get_display_frame(self) -> np.ndarray:
+        """Image annotée, avec ou sans la barre d'aide superposée (touche H)."""
+        if not self._show_hud:
+            return self._get_composed_frame()
         frame = self._get_composed_frame()
         y = 40
         for txt in self._status_lines():
@@ -545,12 +549,12 @@ class ZoneAnnotator:
             print("  MEME ECRAN : zones + segments de rayonnage (fichier distinct)")
             print("  [1] Polygone   [2] Segments   [3] Selection")
             print("  Selectionner une zone, 2 clics puis N=ajouter un segment")
-            print("  C=confirmation visuelle   SUPPR=effacer   Q=terminer")
+            print("  C=confirmation visuelle   SUPPR=effacer   H=masquer l'aide   Q=terminer")
             print("  Les coordonnees normalisees 0..1 sont generees par les clics.")
         else:
             print("  MEME ECRAN : zones commerciales + trait d'etagere")
             print("  [1] Polygone   [2] Ligne d'etagere   [3] Selection")
-            print("  N=valider   Z=annuler   SUPPR/D=effacer le trait   Q=terminer")
+            print("  N=valider   Z=annuler   SUPPR/D=effacer   H=masquer l'aide   Q=terminer")
             print("  Les coordonnees sont generees par les clics, jamais saisies.")
         print("================================================\n")
 
@@ -559,6 +563,10 @@ class ZoneAnnotator:
             key = cv2.waitKey(30) & 0xFF
             if key == ord('q'):
                 break
+            if key == ord('h'):
+                self._show_hud = not self._show_hud
+                print(f"  Aide {'affichee' if self._show_hud else 'masquee'} (touche H).")
+                continue
             if key in self.TOOL_KEYS:
                 self.tool = self.TOOL_KEYS[key]
                 self._drag_target = None

@@ -68,7 +68,10 @@ l'écran : il ne doit pas être utilisé pour dessiner les façades.
 
 Dans la fenêtre : outil `3` pour sélectionner la zone commerciale, outil `2`
 puis deux clics par façade, `N` pour ajouter avec un identifiant unique, puis
-outil `3` + `C` pour confirmer chaque segment avec une note explicite. Le fichier
+outil `3` + `C` pour confirmer chaque segment avec une note explicite. Si la
+barre d'aide masque le haut de l'image, appuie sur `H` pour la masquer (et
+de nouveau `H` pour la réafficher) : les clics passent de toute façon à
+travers, mais le visuel devient dégagé. Le fichier
 `<configuration_annotee>_evidence.png` est écrit à côté du JSON : l'ouvrir pour
 le contrôle visuel. `Q` termine sans toucher aux zones préchargées.
 
