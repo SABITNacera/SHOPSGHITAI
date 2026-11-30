@@ -7,6 +7,11 @@ from dataclasses import dataclass, field
 from typing import List, Tuple, Optional, Dict
 import json
 
+from shopsight.shelf_annotation import (
+    draw_shelf_line,
+    save_shelf_line_annotation,
+)
+
 
 @dataclass
 class Zone:
@@ -49,12 +54,22 @@ class ZoneAnnotator:
         (255, 255, 100), (255, 100, 255), (100, 255, 255),
     ]
 
-    def __init__(self, frame: np.ndarray, zones_file: str = "zones.json"):
+    def __init__(self, frame: np.ndarray, zones_file: str = "zones.json",
+                 shelf_line_file: Optional[str] = None,
+                 shelf_line_id: Optional[str] = None,
+                 shelf_d_ref: Optional[float] = None):
         self.base_frame = frame.copy()
         self.zones_file = zones_file
         self.zones: List[Zone] = []
         self.current_points: List[Tuple[int, int]] = []
         self._color_idx = 0
+        # Trait d'étagère : fichier distinct de zones.json (schéma produit figé).
+        self.shelf_line_file = shelf_line_file
+        self.shelf_line_id = shelf_line_id
+        self.shelf_d_ref = shelf_d_ref
+        self.shelf_line_payload: Optional[dict] = None
+        self.shelf_evidence_file: Optional[str] = None
+        self._shelf_points: List[Tuple[int, int]] = []
 
     def save(self, path: Optional[str] = None):
         path = path or self.zones_file
@@ -109,6 +124,106 @@ class ZoneAnnotator:
             self.current_points.append((x, y))
             print(f"  Point ajoute : ({x}, {y})  — total : {len(self.current_points)}")
 
+    def _shelf_mouse_callback(self, event, x, y, flags, param):
+        if event != cv2.EVENT_LBUTTONDOWN:
+            return
+        if len(self._shelf_points) >= 2:
+            self._shelf_points = [(x, y)]
+            print(f"  Nouveau trait : premiere extremite ({x}, {y})")
+        else:
+            self._shelf_points.append((x, y))
+            print(f"  Extremite {len(self._shelf_points)} : ({x}, {y})")
+
+    def _get_shelf_display_frame(self) -> np.ndarray:
+        frame = self.base_frame.copy()
+        for zone in self.zones:
+            pts = np.array(zone.polygon, dtype=np.int32)
+            cv2.polylines(frame, [pts], isClosed=True, color=zone.color_bgr, thickness=1)
+
+        if len(self._shelf_points) == 2:
+            frame = draw_shelf_line(frame, self._shelf_points[0], self._shelf_points[1])
+        else:
+            for pt in self._shelf_points:
+                cv2.circle(frame, pt, 7, (0, 0, 255), -1, cv2.LINE_AA)
+
+        lines = [
+            f"Trait d'etagere : {len(self._shelf_points)}/2 extremite(s)",
+            "CLIC GAUCHE=poser extremite   N=valider   Z=annuler   Q=quitter sans trait",
+            "La frame annotee sert de preuve visuelle (fichier *_evidence.png).",
+        ]
+        y = 40
+        for txt in lines:
+            (tw, th), _ = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, 0.85, 2)
+            cv2.rectangle(frame, (8, y - th - 8), (8 + tw + 12, y + 8), (0, 0, 0), -1)
+            cv2.putText(frame, txt, (14, y), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.85, (0, 255, 255), 2, cv2.LINE_AA)
+            y += th + 22
+        return frame
+
+    def annotate_shelf_line(self) -> Optional[dict]:
+        """Dessine le trait à deux extrémités et sauvegarde géométrie + preuve."""
+        win = "Annotateur du trait d'etagere — 2 clics puis N"
+        cv2.namedWindow(win, cv2.WINDOW_NORMAL)
+        h, w = self.base_frame.shape[:2]
+        cv2.resizeWindow(win, min(w, 1200), min(h, 700))
+        cv2.setMouseCallback(win, self._shelf_mouse_callback)
+
+        print("\n================================================")
+        print("  TRAIT D'ETAGERE")
+        print("  Deux clics gauche : poser les extremites du segment")
+        print("  N (ou Entree)     : valider et sauvegarder la preuve")
+        print("  Z                 : annuler la derniere extremite")
+        print("  Q                 : quitter sans enregistrer le trait")
+        print("================================================\n")
+
+        while True:
+            cv2.imshow(win, self._get_shelf_display_frame())
+            key = cv2.waitKey(30) & 0xFF
+            if key == ord('q'):
+                print("  Trait abandonne : aucune geometrie enregistree.")
+                break
+            if key == ord('z') and self._shelf_points:
+                removed = self._shelf_points.pop()
+                print(f"  Extremite {removed} annulee.")
+                continue
+            if key not in (ord('n'), 13, 10):
+                continue
+            if len(self._shelf_points) != 2:
+                print("  ATTENTION : deux extremites sont requises.")
+                continue
+
+            line_id = self.shelf_line_id
+            if not line_id:
+                line_id = input("\n  >>> Identifiant du trait (Entree = null) : ").strip() or None
+            d_ref = self.shelf_d_ref
+            if d_ref is None:
+                raw = input("  >>> d_ref de reference (Entree = null) : ").strip()
+                if raw:
+                    try:
+                        d_ref = float(raw)
+                    except ValueError:
+                        print("  d_ref doit etre un nombre ; validation annulee.")
+                        continue
+            try:
+                payload, evidence = save_shelf_line_annotation(
+                    self.base_frame,
+                    self._shelf_points,
+                    self.shelf_line_file,
+                    line_id=line_id,
+                    d_ref=d_ref,
+                )
+            except Exception as error:
+                print(f"  Geometrie refusee : {error}")
+                continue
+            self.shelf_line_payload = payload
+            self.shelf_evidence_file = str(evidence)
+            print(f"  Trait valide -> {self.shelf_line_file}")
+            print(f"  Preuve visuelle -> {evidence}")
+            break
+
+        cv2.destroyWindow(win)
+        return self.shelf_line_payload
+
     def annotate(self) -> List[Zone]:
         win = "Annotateur de zones — Lis les instructions en haut"
         cv2.namedWindow(win, cv2.WINDOW_NORMAL)
@@ -148,6 +263,9 @@ class ZoneAnnotator:
 
         cv2.destroyWindow(win)
         self.save()
+        if self.shelf_line_file:
+            print("\n--- Annotation du trait d'etagere ---")
+            self.annotate_shelf_line()
         return self.zones
 
 
@@ -177,6 +295,8 @@ if __name__ == "__main__":
     parser.add_argument("--source", type=str, default=None, help="Chemin video ou '0' webcam")
     parser.add_argument("--output", type=str, default="zones.json", help="Fichier JSON sortie")
     parser.add_argument("--load",   type=str, default=None,         help="Charger zones existantes")
+    parser.add_argument("--shelf-line", type=str, default=None,
+                        help="JSON du trait d'etagere a dessiner (avec preuve image)")
     args = parser.parse_args()
 
     # Obtenir la frame
@@ -234,7 +354,8 @@ if __name__ == "__main__":
         sys.exit(0)
 
     # Annotation
-    annotator = ZoneAnnotator(frame, zones_file=args.output)
+    annotator = ZoneAnnotator(frame, zones_file=args.output,
+                              shelf_line_file=args.shelf_line)
     zones = annotator.annotate()
 
     # Résumé
@@ -243,6 +364,9 @@ if __name__ == "__main__":
     print("================================================")
     for z in zones:
         print(f"  [{z.zone_id}] {z.name}  centre=({z.center[0]:.0f},{z.center[1]:.0f})  aire={z.area_px:.0f}px2")
+    if annotator.shelf_line_payload:
+        print(f"  Trait d'etagere -> {args.shelf_line}")
+        print(f"  Preuve visuelle -> {annotator.shelf_evidence_file}")
 
     if zones:
         preview = draw_zones(frame.copy(), zones)

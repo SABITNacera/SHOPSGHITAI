@@ -68,6 +68,8 @@ def parse_args():
                         help="Vidéo source (.mp4, .avi, 0 pour webcam, rtsp://...)")
     parser.add_argument("--zones", type=str, default=None,
                         help="Fichier JSON de zones préenregistrées")
+    parser.add_argument("--shelf-line", type=str, default=None,
+                        help="JSON du trait d'étagère à dessiner dans l'annotateur (avec preuve)")
     parser.add_argument("--model", type=str, default="yolo11n.pt",
                         help="Modèle YOLO11 (yolo11n.pt / yolo11s.pt / ...)")
     parser.add_argument("--output", type=str, default="output",
@@ -134,10 +136,15 @@ def run(cfg: Config = None, args=None):
         print("═══ ANNOTATION DES ZONES ════════════════════════════════════")
         print("  Dessine tes zones sur la fenêtre qui va s'ouvrir.")
         print("  Si tu ne veux pas de zones, appuie directement sur Q.")
-        annotator = ZoneAnnotator(first_frame, str(out_dir / "zones.json"))
+        shelf_line_path = args.shelf_line or str(out_dir / "shelf_line.json")
+        annotator = ZoneAnnotator(first_frame, str(out_dir / "zones.json"),
+                                  shelf_line_file=shelf_line_path)
         zones = annotator.annotate()
         if not zones:
             print("  Aucune zone définie. Le pipeline fonctionnera sans zones.")
+        if annotator.shelf_line_payload:
+            print(f"  Trait d'étagère sauvegardé -> {shelf_line_path}")
+            print(f"  Preuve visuelle -> {annotator.shelf_evidence_file}")
 
     # Rembobiner la vidéo au début
     cap.set(cv2.CAP_PROP_POS_FRAMES, 0)

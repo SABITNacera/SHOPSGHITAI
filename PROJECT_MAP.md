@@ -1443,6 +1443,48 @@ dans la fusion DST/M3 et le seuil éventuel restent des arbitrages futurs.
 le score de proximité est préparé comme champ distinct, sans modifier les
 résultats historiques ni la compatibilité batch/streaming. Détail : §1.35.
 
+### 1.36 Dessin du trait dans l'annotateur de zones (2026-11-30)
+
+**Objet.** À la demande de l'auteur, le trait d'étagère ne doit plus être saisi
+sous forme de coordonnées manuscrites : il est dessiné directement dans
+l'interface d'annotation des zones. Audit préalable : le dashboard Streamlit
+reste strictement lecture seule (tests `test_dashboard.py`), et le seul
+annotateur interactif est `legacy/cctv_heatmap/core/zone_manager.py` (OpenCV,
+`cv2.setMouseCallback`). Le nouveau flux l'utilise donc sans transformer le
+dashboard ni `zones.json`.
+
+**Livré.**
+
+| Élément | Détail |
+|---|---|
+| `src/shopsight/shelf_annotation.py` | Persistance pure du dessin : `draw_shelf_line()`, `evidence_path_for()`, `save_shelf_line_annotation()`. Les deux points cliqués sont validés avant écriture ; l'image annotée est sauvegardée comme preuve visuelle, puis le JSON est validé par `shopsight.geometry`. |
+| `legacy/cctv_heatmap/core/zone_manager.py` | Après la validation des zones, un second écran demande deux clics pour les extrémités, `N`/`Entrée` pour valider, `Z` pour annuler, `Q` pour abandonner. `line_id` et `d_ref` sont saisis explicitement ou restent `null`. Aucune coordonnée n'est tapée à la main. |
+| `legacy/cctv_heatmap/main.py` | Option `--shelf-line` : active l'étape de dessin et écrit le JSON à côté de la preuve image. Sans cette option, le comportement historique est inchangé. |
+
+**Chaîne de preuve.** Deux clics → `save_shelf_line_annotation()` → image
+`*_evidence.png` → `validate_shelf_line(..., validated=True,
+visual_evidence_ref=<image>)` → JSON `shelf_line.json` exploitable par
+`--shelf-line`. Le champ `d_ref` reste explicitement `null` sauf saisie ; aucun
+score n'est calculé sans géométrie validée et aucune coordonnée n'est inventée.
+Le JSON du trait reste distinct de `zones.json` (schéma figé, `extra="forbid"`).
+
+**Validation exécutée.** Sept tests headless (`tests/test_shelf_annotation.py`)
+couvrent le non-mutation de la frame source, le chemin de preuve dérivé,
+l'écriture d'une géométrie validée avec preuve, la conservation d'un `d_ref`
+explicite et le rejet d'un dessin dégénéré ou hors image sans fichier orphelin.
+Suite ciblée **26 passed** (7 annotation + 12 T01–T12 + 7 intégration) ; suite
+complète et Ruff consignés au moment du commit.
+
+**Limites.** Le dessin reste dans l'annotateur OpenCV legacy, pas dans le
+dashboard Streamlit (lecture seule). La validation visuelle est produite par
+l'outil lui-même ; elle doit tout de même être confirmée par l'auteur sur la
+vidéo source avant publication d'un résultat. Aucune coordonnée réelle n'est
+fournie ni validée dans ce dépôt.
+
+**Décision (D-44) :** dessin du trait intégré à l'annotateur de zones, avec
+preuve image automatique ; aucun changement de schéma `zones.json`, du dashboard
+lecture seule ni des fichiers non suivis préexistants. Détail : §1.36.
+
 ---
 
 ## 2. [SYSTEM_FLOW]
