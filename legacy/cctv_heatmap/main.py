@@ -70,6 +70,8 @@ def parse_args():
                         help="Fichier JSON de zones préenregistrées")
     parser.add_argument("--shelf-line", type=str, default=None,
                         help="JSON du trait d'étagère à dessiner dans l'annotateur (avec preuve)")
+    parser.add_argument("--annotation-image", type=str, default=None,
+                        help="Image représentative utilisée par l'écran de configuration")
     parser.add_argument("--model", type=str, default="yolo11n.pt",
                         help="Modèle YOLO11 (yolo11n.pt / yolo11s.pt / ...)")
     parser.add_argument("--output", type=str, default="output",
@@ -128,6 +130,19 @@ def run(cfg: Config = None, args=None):
     if not ret:
         raise RuntimeError("Impossible de lire la première frame.")
 
+    config_frame = first_frame
+    if getattr(args, "annotation_image", None):
+        config_frame = cv2.imread(args.annotation_image)
+        if config_frame is None:
+            raise RuntimeError(f"Image représentative illisible : {args.annotation_image}")
+        config_h, config_w = config_frame.shape[:2]
+        if (config_w, config_h) != (W, H):
+            raise RuntimeError(
+                "L'image de configuration doit avoir la même résolution que la vidéo : "
+                f"{config_w}x{config_h} contre {W}x{H}."
+            )
+        print(f"  Configuration sur l'image : {args.annotation_image}")
+
     if args.zones and Path(args.zones).exists():
         # Charger les zones sauvegardées
         zones = ZoneAnnotator.load(args.zones)
@@ -137,7 +152,7 @@ def run(cfg: Config = None, args=None):
         print("  Dessine tes zones sur la fenêtre qui va s'ouvrir.")
         print("  Si tu ne veux pas de zones, appuie directement sur Q.")
         shelf_line_path = args.shelf_line or str(out_dir / "shelf_line.json")
-        annotator = ZoneAnnotator(first_frame, str(out_dir / "zones.json"),
+        annotator = ZoneAnnotator(config_frame, str(out_dir / "zones.json"),
                                   shelf_line_file=shelf_line_path)
         zones = annotator.annotate()
         if not zones:

@@ -1485,6 +1485,58 @@ fournie ni validée dans ce dépôt.
 preuve image automatique ; aucun changement de schéma `zones.json`, du dashboard
 lecture seule ni des fichiers non suivis préexistants. Détail : §1.36.
 
+### 1.37 Configuration en écran unique : polygone, segment, sélection (2026-11-30)
+
+**Objet.** Suite à la recommandation d'interface de l'auteur, les deux
+annotations sont dessinées dans le **même écran** : la zone commerciale reste un
+polygone et la façade de rayonnage devient un segment à deux extrémités. Le
+dashboard Streamlit demeure lecture seule ; l'écran de configuration est
+l'annotateur OpenCV `legacy/cctv_heatmap/core/zone_manager.py`.
+
+**Outils.** Trois modes affichés dans la barre d'outils et activés au clavier :
+
+| Touche | Outil | Action |
+|---|---|---|
+| `1` | Polygone | Cliquer pour poser les sommets, `N` pour valider la zone, `Z` pour annuler. |
+| `2` | Ligne d'étagère | Deux clics posent les extrémités ; glisser pour les déplacer ; `N` enregistre après validation. |
+| `3` | Sélection | Glisser une extrémité du trait ou un sommet de zone ; `Suppr`/`D` efface l'élément sélectionné. |
+
+Un troisième clic sur le segment recommence un nouveau trait. `Suppr`/`D` sans
+sélection supprime le trait, son JSON et sa preuve. `N` n'écrit que si la
+géométrie est valide ; `Q` sauvegarde les zones et refuse silencieusement tout
+trait dessiné mais non validé. Les coordonnées sont générées par les clics,
+jamais saisies ; `line_id` et `d_ref` restent les seules saisies optionnelles.
+
+**Livré.**
+
+| Élément | Détail |
+|---|---|
+| `src/shopsight/shelf_annotation.py` | `ShelfLineDraft` (pose, déplacement borné, suppression, validité live), `validate_drawing_points()`, `nearest_point_index()`, `delete_shelf_line_annotation()`. La sauvegarde réutilise ces contrôles puis `validate_shelf_line()` avec la preuve image. |
+| `legacy/cctv_heatmap/core/zone_manager.py` | Annotateur unique avec barre d'outils, rendu simultané des polygones et du segment, glisser-déposer des extrémités et des sommets, suppression/redessin et état de validation affiché. |
+| `legacy/cctv_heatmap/main.py` | Option `--annotation-image` : charge une image représentative. Sa résolution doit être identique à celle de la vidéo, sinon la configuration est refusée (espace de coordonnées unique). Le JSON validé continue d'être transmis au calcul de distance via `--shelf-line`. |
+
+**Chaîne de preuve.** Deux clics → `ShelfLineDraft` → image de preuve composée
+(zones + segment) → `validate_shelf_line(..., validated=True,
+visual_evidence_ref=<image>)` → `shelf_line.json` → `load_shelf_line()` → calcul
+de distance normalisée. Toute modification après validation marque le trait
+comme périmé et exige un nouveau `N`. `zones.json` n'est jamais enrichi.
+
+**Validation.** Tests headless étendus dans `tests/test_shelf_annotation.py` :
+validité live, troisième clic, déplacement borné, sélection par rayon,
+suppression idempotente du JSON et de la preuve, et persistance d'une extrémité
+déplacée réutilisable par le module de distance. Suite complète et Ruff
+consignés au moment du commit.
+
+**Limites.** La validation affichée est géométrique et automatique ; elle ne
+remplace pas la confirmation visuelle de l'auteur sur la vidéo source avant
+publication d'un résultat. Aucune coordonnée réelle n'est fournie ni validée
+dans ce dépôt. Le dashboard reste lecture seule et les fichiers non suivis
+préexistants ne sont pas indexés.
+
+**Décision (D-45) :** configuration unique des zones et du trait d'étagère avec
+outils Polygone / Ligne / Sélection, déplacement et suppression des extrémités,
+preuve image automatique et garde-fou de validation conservé. Détail : §1.37.
+
 ---
 
 ## 2. [SYSTEM_FLOW]

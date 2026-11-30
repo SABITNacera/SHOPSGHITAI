@@ -1,14 +1,19 @@
 # ══════════════════════════════════════════════════════════════════════════════
-# ÉTAPE 2 — Annotation manuelle des zones (ROI)
+# ÉTAPE 2 — Configuration du magasin : zones + trait d'étagère (même écran)
 # ══════════════════════════════════════════════════════════════════════════════
 import cv2
 import numpy as np
 from dataclasses import dataclass, field
 from typing import List, Tuple, Optional, Dict
+from pathlib import Path
 import json
 
 from shopsight.shelf_annotation import (
+    ENDPOINT_RADIUS_PX,
+    ShelfLineDraft,
+    delete_shelf_line_annotation,
     draw_shelf_line,
+    nearest_point_index,
     save_shelf_line_annotation,
 )
 
@@ -23,6 +28,10 @@ class Zone:
     area_px: float = field(init=False)
 
     def __post_init__(self):
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Recalcule centroïde et aire après un déplacement de sommet."""
         pts = np.array(self.polygon, dtype=np.float32)
         self.center = tuple(pts.mean(axis=0).tolist())
         self.area_px = float(cv2.contourArea(np.array(self.polygon, dtype=np.int32)))
@@ -49,10 +58,14 @@ class Zone:
 
 
 class ZoneAnnotator:
+    """Écran unique : polygone, ligne d'étagère et sélection sur la même image."""
+
     DEFAULT_COLORS = [
         (255, 100, 100), (100, 255, 100), (100, 100, 255),
         (255, 255, 100), (255, 100, 255), (100, 255, 255),
     ]
+    TOOL_KEYS = {"1": "polygon", "2": "shelf", "3": "select"}
+    DELETE_KEYS = (8, 127, ord('d'))
 
     def __init__(self, frame: np.ndarray, zones_file: str = "zones.json",
                  shelf_line_file: Optional[str] = None,
@@ -63,13 +76,23 @@ class ZoneAnnotator:
         self.zones: List[Zone] = []
         self.current_points: List[Tuple[int, int]] = []
         self._color_idx = 0
-        # Trait d'étagère : fichier distinct de zones.json (schéma produit figé).
-        self.shelf_line_file = shelf_line_file
+        # Fichier distinct de zones.json (schéma produit figé, extra="forbid").
+        self.shelf_line_file = shelf_line_file or str(
+            Path(zones_file).with_name("shelf_line.json")
+        )
         self.shelf_line_id = shelf_line_id
         self.shelf_d_ref = shelf_d_ref
         self.shelf_line_payload: Optional[dict] = None
         self.shelf_evidence_file: Optional[str] = None
-        self._shelf_points: List[Tuple[int, int]] = []
+        self.draft = ShelfLineDraft()
+        self.tool = "polygon"
+        self._drag_target: Optional[tuple] = None
+        self._selected_zone: Optional[int] = None
+        self._shelf_dirty = False
+
+    @property
+    def shelf_points(self) -> list[tuple[float, float]]:
+        return self.draft.points
 
     def save(self, path: Optional[str] = None):
         path = path or self.zones_file
@@ -85,7 +108,9 @@ class ZoneAnnotator:
         print(f"[ZoneAnnotator] {len(zones)} zones chargees depuis {path}")
         return zones
 
-    def _get_display_frame(self) -> np.ndarray:
+    # ── Dessin ────────────────────────────────────────────────────────────────
+    def _get_composed_frame(self, *, show_draft: bool = True) -> np.ndarray:
+        """Zones + trait sur l'image, sans la barre d'outils (utile pour la preuve)."""
         frame = self.base_frame.copy()
         for zone in self.zones:
             overlay = frame.copy()
@@ -97,146 +122,199 @@ class ZoneAnnotator:
             cv2.putText(frame, zone.name, (cx - 40, cy),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.9, zone.color_bgr, 2, cv2.LINE_AA)
 
-        if self.current_points:
+        if show_draft:
+            if len(self.draft.points) == 2:
+                frame = draw_shelf_line(frame, self.draft.points[0], self.draft.points[1])
+            else:
+                for pt in self.draft.points:
+                    cv2.circle(frame, (int(round(pt[0])), int(round(pt[1]))),
+                               7, (0, 0, 255), -1, cv2.LINE_AA)
             color = self.DEFAULT_COLORS[self._color_idx % len(self.DEFAULT_COLORS)]
             for pt in self.current_points:
                 cv2.circle(frame, pt, 6, color, -1)
             if len(self.current_points) > 1:
                 cv2.polylines(frame, [np.array(self.current_points, dtype=np.int32)],
                               isClosed=False, color=color, thickness=2)
+            if self._selected_zone is not None and 0 <= self._selected_zone < len(self.zones):
+                for pt in self.zones[self._selected_zone].polygon:
+                    cv2.circle(frame, pt, 5, (255, 255, 255), -1, cv2.LINE_AA)
+        return frame
 
-        # Instructions avec grand texte et fond noir lisible
-        lines = [
-            f"Zones: {len(self.zones)}  |  Points: {len(self.current_points)}",
-            "CLIC GAUCHE=ajouter point   N=valider zone   Z=annuler   Q=terminer",
+    def _status_lines(self) -> list[str]:
+        h, w = self.base_frame.shape[:2]
+        valid, reason = self.draft.validity(width=w, height=h)
+        if self.shelf_line_payload and self._shelf_dirty:
+            shelf_status = "TRAIT MODIFIE — revalidez avec N"
+        elif self.shelf_line_payload:
+            shelf_status = "TRAIT VALIDE ET SAUVEGARDE"
+        elif valid:
+            shelf_status = "TRAIT PRET — N pour enregistrer"
+        else:
+            shelf_status = f"TRAIT : {reason}"
+        tool_label = {"polygon": "POLYGONE", "shelf": "LIGNE D'ETAGERE",
+                      "select": "SELECTION"}[self.tool]
+        hint = {
+            "polygon": "clic=ajouter sommet  N=valider zone  Z=annuler",
+            "shelf": "2 clics=extremites  glisser=deplacer  N=valider  SUPPR=effacer",
+            "select": "glisser=deplacer extremite/sommet  SUPPR=effacer le trait",
+        }[self.tool]
+        return [
+            f"OUTILS  [1] Polygone   [2] Ligne d'etagere   [3] Selection   |   ACTIF : {tool_label}",
+            f"Zones : {len(self.zones)}  |  {hint}",
+            f"{shelf_status}   |   Q=terminer",
         ]
+
+    def _get_display_frame(self) -> np.ndarray:
+        frame = self._get_composed_frame()
         y = 40
-        for txt in lines:
-            (tw, th), _ = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, 0.85, 2)
+        for txt in self._status_lines():
+            (tw, th), _ = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, 0.75, 2)
             cv2.rectangle(frame, (8, y - th - 8), (8 + tw + 12, y + 8), (0, 0, 0), -1)
             cv2.putText(frame, txt, (14, y), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.85, (0, 255, 255), 2, cv2.LINE_AA)
-            y += th + 22
+                        0.75, (0, 255, 255), 2, cv2.LINE_AA)
+            y += th + 20
         return frame
+
+    # ── Souris ────────────────────────────────────────────────────────────────
+    def _find_selectable(self, x: float, y: float) -> Optional[tuple]:
+        index = nearest_point_index(self.draft.points, x, y, radius=ENDPOINT_RADIUS_PX)
+        if index is not None:
+            return ("shelf", index)
+        for zone_index, zone in enumerate(self.zones):
+            vertex = nearest_point_index(zone.polygon, x, y, radius=ENDPOINT_RADIUS_PX)
+            if vertex is not None:
+                return ("zone", zone_index, vertex)
+        return None
+
+    def _apply_drag(self, x: float, y: float) -> None:
+        if not self._drag_target:
+            return
+        h, w = self.base_frame.shape[:2]
+        clamped_x = min(max(float(x), 0.0), float(w))
+        clamped_y = min(max(float(y), 0.0), float(h))
+        if self._drag_target[0] == "shelf":
+            self.draft.move_endpoint(self._drag_target[1], clamped_x, clamped_y,
+                                     width=w, height=h)
+            if self.shelf_line_payload:
+                self._shelf_dirty = True
+        elif self._drag_target[0] == "zone":
+            _, zone_index, vertex_index = self._drag_target
+            zone = self.zones[zone_index]
+            zone.polygon[vertex_index] = (int(round(clamped_x)), int(round(clamped_y)))
+            zone.refresh()
 
     def _mouse_callback(self, event, x, y, flags, param):
-        if event == cv2.EVENT_LBUTTONDOWN:
-            self.current_points.append((x, y))
-            print(f"  Point ajoute : ({x}, {y})  — total : {len(self.current_points)}")
-
-    def _shelf_mouse_callback(self, event, x, y, flags, param):
+        if event == cv2.EVENT_MOUSEMOVE:
+            if self._drag_target is not None and flags & cv2.EVENT_FLAG_LBUTTON:
+                self._apply_drag(float(x), float(y))
+            return
+        if event == cv2.EVENT_LBUTTONUP:
+            self._drag_target = None
+            return
         if event != cv2.EVENT_LBUTTONDOWN:
             return
-        if len(self._shelf_points) >= 2:
-            self._shelf_points = [(x, y)]
-            print(f"  Nouveau trait : premiere extremite ({x}, {y})")
-        else:
-            self._shelf_points.append((x, y))
-            print(f"  Extremite {len(self._shelf_points)} : ({x}, {y})")
 
-    def _get_shelf_display_frame(self) -> np.ndarray:
-        frame = self.base_frame.copy()
-        for zone in self.zones:
-            pts = np.array(zone.polygon, dtype=np.int32)
-            cv2.polylines(frame, [pts], isClosed=True, color=zone.color_bgr, thickness=1)
+        if self.tool == "select":
+            self._drag_target = self._find_selectable(float(x), float(y))
+            if self._drag_target and self._drag_target[0] == "zone":
+                self._selected_zone = self._drag_target[1]
+            elif self._drag_target is None:
+                self._selected_zone = None
+            return
 
-        if len(self._shelf_points) == 2:
-            frame = draw_shelf_line(frame, self._shelf_points[0], self._shelf_points[1])
-        else:
-            for pt in self._shelf_points:
-                cv2.circle(frame, pt, 7, (0, 0, 255), -1, cv2.LINE_AA)
+        if self.tool == "shelf":
+            index = nearest_point_index(self.draft.points, float(x), float(y))
+            if index is not None:
+                self._drag_target = ("shelf", index)
+                return
+            self.draft.place(float(x), float(y))
+            if self.shelf_line_payload:
+                self._shelf_dirty = True
+            print(f"  Extremite {len(self.draft.points)} : ({x}, {y})")
+            return
 
-        lines = [
-            f"Trait d'etagere : {len(self._shelf_points)}/2 extremite(s)",
-            "CLIC GAUCHE=poser extremite   N=valider   Z=annuler   Q=quitter sans trait",
-            "La frame annotee sert de preuve visuelle (fichier *_evidence.png).",
-        ]
-        y = 40
-        for txt in lines:
-            (tw, th), _ = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, 0.85, 2)
-            cv2.rectangle(frame, (8, y - th - 8), (8 + tw + 12, y + 8), (0, 0, 0), -1)
-            cv2.putText(frame, txt, (14, y), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.85, (0, 255, 255), 2, cv2.LINE_AA)
-            y += th + 22
-        return frame
+        self.current_points.append((int(x), int(y)))
+        print(f"  Point ajoute : ({x}, {y})  — total : {len(self.current_points)}")
 
-    def annotate_shelf_line(self) -> Optional[dict]:
-        """Dessine le trait à deux extrémités et sauvegarde géométrie + preuve."""
-        win = "Annotateur du trait d'etagere — 2 clics puis N"
-        cv2.namedWindow(win, cv2.WINDOW_NORMAL)
+    # ── Actions clavier ───────────────────────────────────────────────────────
+    def _validate_zone(self) -> None:
+        if len(self.current_points) < 3:
+            print("  ATTENTION : minimum 3 points requis !")
+            return
+        default = f"Zone {len(self.zones) + 1}"
+        name = input(f"\n  >>> Nom de la zone [{default}] : ").strip() or default
+        color = self.DEFAULT_COLORS[self._color_idx % len(self.DEFAULT_COLORS)]
+        zone = Zone(zone_id=len(self.zones), name=name,
+                    polygon=list(self.current_points), color_bgr=color)
+        self.zones.append(zone)
+        print(f"  Zone '{name}' validee ! ({len(self.current_points)} points)")
+        self.current_points = []
+        self._color_idx += 1
+
+    def validate_shelf_line(self) -> None:
+        """Enregistre le trait dessiné avec une image de preuve complète."""
         h, w = self.base_frame.shape[:2]
-        cv2.resizeWindow(win, min(w, 1200), min(h, 700))
-        cv2.setMouseCallback(win, self._shelf_mouse_callback)
+        valid, reason = self.draft.validity(width=w, height=h)
+        if not valid:
+            print(f"  ATTENTION : trait non valide ({reason}).")
+            return
 
-        print("\n================================================")
-        print("  TRAIT D'ETAGERE")
-        print("  Deux clics gauche : poser les extremites du segment")
-        print("  N (ou Entree)     : valider et sauvegarder la preuve")
-        print("  Z                 : annuler la derniere extremite")
-        print("  Q                 : quitter sans enregistrer le trait")
-        print("================================================\n")
+        line_id = self.shelf_line_id
+        if not line_id:
+            line_id = input("\n  >>> Identifiant du trait (Entree = null) : ").strip() or None
+        d_ref = self.shelf_d_ref
+        if d_ref is None:
+            raw = input("  >>> d_ref de reference (Entree = null) : ").strip()
+            if raw:
+                try:
+                    d_ref = float(raw)
+                except ValueError:
+                    print("  d_ref doit etre un nombre ; validation annulee.")
+                    return
 
-        while True:
-            cv2.imshow(win, self._get_shelf_display_frame())
-            key = cv2.waitKey(30) & 0xFF
-            if key == ord('q'):
-                print("  Trait abandonne : aucune geometrie enregistree.")
-                break
-            if key == ord('z') and self._shelf_points:
-                removed = self._shelf_points.pop()
-                print(f"  Extremite {removed} annulee.")
-                continue
-            if key not in (ord('n'), 13, 10):
-                continue
-            if len(self._shelf_points) != 2:
-                print("  ATTENTION : deux extremites sont requises.")
-                continue
+        evidence_frame = self._get_composed_frame(show_draft=False)
+        try:
+            payload, evidence = save_shelf_line_annotation(
+                evidence_frame,
+                self.draft.points,
+                self.shelf_line_file,
+                line_id=line_id,
+                d_ref=d_ref,
+            )
+        except Exception as error:
+            print(f"  Geometrie refusee : {error}")
+            return
+        self.shelf_line_payload = payload
+        self.shelf_evidence_file = str(evidence)
+        self._shelf_dirty = False
+        print(f"  Trait valide -> {self.shelf_line_file}")
+        print(f"  Preuve visuelle -> {evidence}")
 
-            line_id = self.shelf_line_id
-            if not line_id:
-                line_id = input("\n  >>> Identifiant du trait (Entree = null) : ").strip() or None
-            d_ref = self.shelf_d_ref
-            if d_ref is None:
-                raw = input("  >>> d_ref de reference (Entree = null) : ").strip()
-                if raw:
-                    try:
-                        d_ref = float(raw)
-                    except ValueError:
-                        print("  d_ref doit etre un nombre ; validation annulee.")
-                        continue
-            try:
-                payload, evidence = save_shelf_line_annotation(
-                    self.base_frame,
-                    self._shelf_points,
-                    self.shelf_line_file,
-                    line_id=line_id,
-                    d_ref=d_ref,
-                )
-            except Exception as error:
-                print(f"  Geometrie refusee : {error}")
-                continue
-            self.shelf_line_payload = payload
-            self.shelf_evidence_file = str(evidence)
-            print(f"  Trait valide -> {self.shelf_line_file}")
-            print(f"  Preuve visuelle -> {evidence}")
-            break
-
-        cv2.destroyWindow(win)
-        return self.shelf_line_payload
+    def delete_shelf_line(self) -> None:
+        """Supprime le trait affiché, le JSON validé et sa preuve."""
+        self.draft.clear()
+        self.shelf_line_payload = None
+        self.shelf_evidence_file = None
+        self._shelf_dirty = False
+        self._drag_target = None
+        removed = delete_shelf_line_annotation(self.shelf_line_file)
+        for path in removed:
+            print(f"  Trait supprime -> {path}")
+        if not removed:
+            print("  Trait supprime (aucun fichier a effacer).")
 
     def annotate(self) -> List[Zone]:
-        win = "Annotateur de zones — Lis les instructions en haut"
+        win = "Configuration magasin — zones + trait d'etagere"
         cv2.namedWindow(win, cv2.WINDOW_NORMAL)
         h, w = self.base_frame.shape[:2]
         cv2.resizeWindow(win, min(w, 1200), min(h, 700))
         cv2.setMouseCallback(win, self._mouse_callback)
 
         print("\n================================================")
-        print("  FENETRE OUVERTE")
-        print("  Clic gauche : poser un point")
-        print("  N           : valider la zone (min 3 points)")
-        print("  Z           : annuler le dernier point")
-        print("  Q           : terminer et sauvegarder")
+        print("  MEME ECRAN : zones commerciales + trait d'etagere")
+        print("  [1] Polygone   [2] Ligne d'etagere   [3] Selection")
+        print("  N=valider   Z=annuler   SUPPR/D=effacer le trait   Q=terminer")
+        print("  Les coordonnees sont generees par les clics, jamais saisies.")
         print("================================================\n")
 
         while True:
@@ -244,28 +322,45 @@ class ZoneAnnotator:
             key = cv2.waitKey(30) & 0xFF
             if key == ord('q'):
                 break
-            elif key == ord('z') and self.current_points:
-                removed = self.current_points.pop()
-                print(f"  Point {removed} annule. Reste : {len(self.current_points)}")
-            elif key == ord('n'):
-                if len(self.current_points) < 3:
-                    print("  ATTENTION : minimum 3 points requis !")
-                    continue
-                default = f"Zone {len(self.zones) + 1}"
-                name = input(f"\n  >>> Nom de la zone [{default}] : ").strip() or default
-                color = self.DEFAULT_COLORS[self._color_idx % len(self.DEFAULT_COLORS)]
-                zone = Zone(zone_id=len(self.zones), name=name,
-                            polygon=list(self.current_points), color_bgr=color)
-                self.zones.append(zone)
-                print(f"  Zone '{name}' validee ! ({len(self.current_points)} points)")
-                self.current_points = []
-                self._color_idx += 1
+            if key in self.TOOL_KEYS:
+                self.tool = self.TOOL_KEYS[key]
+                self._drag_target = None
+                print(f"  Outil actif : {self.tool}")
+                continue
+            if key == ord('z'):
+                if self.tool == "polygon" and self.current_points:
+                    removed = self.current_points.pop()
+                    print(f"  Point {removed} annule. Reste : {len(self.current_points)}")
+                elif self.tool == "shelf" and self.draft.points:
+                    self.draft.points.pop()
+                    if self.shelf_line_payload:
+                        self._shelf_dirty = True
+                    print("  Extremite annulee.")
+                continue
+            if key in self.DELETE_KEYS:
+                if self._selected_zone is not None:
+                    removed_zone = self.zones.pop(self._selected_zone)
+                    print(f"  Zone '{removed_zone.name}' supprimee.")
+                    self._selected_zone = None
+                else:
+                    self.delete_shelf_line()
+                continue
+            if key == ord('n'):
+                if self.tool == "polygon":
+                    self._validate_zone()
+                elif self.tool == "shelf":
+                    self.validate_shelf_line()
+                else:
+                    print("  Selection : deplacer un element, puis passer en outil Polygone ou Ligne.")
+                continue
 
         cv2.destroyWindow(win)
         self.save()
-        if self.shelf_line_file:
-            print("\n--- Annotation du trait d'etagere ---")
-            self.annotate_shelf_line()
+        valid, _ = self.draft.validity(width=w, height=h)
+        if valid and not self.shelf_line_payload:
+            print("  ATTENTION : trait dessine mais non valide — aucun JSON ecrit.")
+        elif self._shelf_dirty:
+            print("  ATTENTION : trait modifie apres validation — revalidez avec N.")
         return self.zones
 
 
@@ -291,16 +386,25 @@ def draw_zones(frame: np.ndarray, zones: List[Zone],
 if __name__ == "__main__":
     import argparse, sys
 
-    parser = argparse.ArgumentParser(description="Annotation de zones CCTV")
+    parser = argparse.ArgumentParser(description="Configuration magasin : zones + trait d'etagere")
     parser.add_argument("--source", type=str, default=None, help="Chemin video ou '0' webcam")
+    parser.add_argument("--image", type=str, default=None,
+                        help="Image representative de la video (canvas de configuration)")
     parser.add_argument("--output", type=str, default="zones.json", help="Fichier JSON sortie")
     parser.add_argument("--load",   type=str, default=None,         help="Charger zones existantes")
     parser.add_argument("--shelf-line", type=str, default=None,
-                        help="JSON du trait d'etagere a dessiner (avec preuve image)")
+                        help="JSON du trait d'etagere (derive de --output sinon)")
     args = parser.parse_args()
 
-    # Obtenir la frame
-    if args.source is None:
+    # Obtenir la frame de configuration
+    if args.image:
+        frame = cv2.imread(args.image)
+        if frame is None:
+            print(f"[ERREUR] Image illisible : {args.image}")
+            sys.exit(1)
+        h, w = frame.shape[:2]
+        print(f"[Zone Annotator] Image : {args.image}  ({w}x{h})")
+    elif args.source is None:
         print("\n[Zone Annotator] Pas de source -> canvas de test")
         print("  Conseil : python core/zone_manager.py --source ta_video.mp4\n")
         frame = np.full((720, 1280, 3), 40, dtype=np.uint8)
@@ -308,17 +412,16 @@ if __name__ == "__main__":
             cv2.line(frame, (x, 0), (x, 720), (70, 70, 70), 1)
         for y in range(0, 720, 100):
             cv2.line(frame, (0, y), (1280, y), (70, 70, 70), 1)
-        # Titre et instructions bien lisibles
         cv2.putText(frame, "ZONE ANNOTATOR - Canvas de test",
                     (50, 70), cv2.FONT_HERSHEY_SIMPLEX, 1.3, (0, 220, 255), 3, cv2.LINE_AA)
         lignes = [
-            "1. Clique sur la fenetre pour poser des points",
-            "2. Pose au moins 3 points pour former un polygone",
-            "3. Appuie N -> tape le nom dans le terminal -> Entree",
-            "4. Repete pour chaque zone du magasin",
+            "1. Choisis l'outil : [1] Polygone  [2] Ligne d'etagere  [3] Selection",
+            "2. Pose au moins 3 points et appuie N pour valider une zone",
+            "3. Pour le trait : outil 2, deux clics, puis N (preuve image jointe)",
+            "4. Selection : glisse les extremites ou les sommets pour corriger",
             "5. Appuie Q pour terminer et sauvegarder",
             "",
-            "Avec ta video : python core/zone_manager.py --source video.mp4",
+            "Avec une image : python core/zone_manager.py --image photo.jpg",
         ]
         for i, ligne in enumerate(lignes):
             col = (0, 255, 150) if "python" in ligne else (200, 200, 200)
@@ -353,7 +456,7 @@ if __name__ == "__main__":
         cv2.destroyAllWindows()
         sys.exit(0)
 
-    # Annotation
+    # Annotation dans le même écran
     annotator = ZoneAnnotator(frame, zones_file=args.output,
                               shelf_line_file=args.shelf_line)
     zones = annotator.annotate()
@@ -365,7 +468,7 @@ if __name__ == "__main__":
     for z in zones:
         print(f"  [{z.zone_id}] {z.name}  centre=({z.center[0]:.0f},{z.center[1]:.0f})  aire={z.area_px:.0f}px2")
     if annotator.shelf_line_payload:
-        print(f"  Trait d'etagere -> {args.shelf_line}")
+        print(f"  Trait d'etagere -> {annotator.shelf_line_file}")
         print(f"  Preuve visuelle -> {annotator.shelf_evidence_file}")
 
     if zones:
