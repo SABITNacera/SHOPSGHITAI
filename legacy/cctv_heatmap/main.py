@@ -70,6 +70,8 @@ def parse_args():
                         help="Fichier JSON de zones préenregistrées")
     parser.add_argument("--shelf-line", type=str, default=None,
                         help="JSON du trait d'étagère à dessiner dans l'annotateur (avec preuve)")
+    parser.add_argument("--shelf-segments", type=str, default=None,
+                        help="JSON multi-segments par zone (coordonnées normalisées 0..1)")
     parser.add_argument("--annotation-image", type=str, default=None,
                         help="Image représentative utilisée par l'écran de configuration")
     parser.add_argument("--model", type=str, default="yolo11n.pt",
@@ -96,6 +98,9 @@ def run(cfg: Config = None, args=None):
     """
     if args is None:
         args = parse_args()
+
+    if getattr(args, "shelf_line", None) and getattr(args, "shelf_segments", None):
+        raise ValueError("Choisir --shelf-line ou --shelf-segments, pas les deux.")
 
     if cfg is None:
         cfg = Config()
@@ -152,14 +157,22 @@ def run(cfg: Config = None, args=None):
         print("  Dessine tes zones sur la fenêtre qui va s'ouvrir.")
         print("  Si tu ne veux pas de zones, appuie directement sur Q.")
         shelf_line_path = args.shelf_line or str(out_dir / "shelf_line.json")
-        annotator = ZoneAnnotator(config_frame, str(out_dir / "zones.json"),
-                                  shelf_line_file=shelf_line_path)
+        shelf_segments_path = getattr(args, "shelf_segments", None)
+        annotator = ZoneAnnotator(
+            config_frame,
+            str(out_dir / "zones.json"),
+            shelf_line_file=shelf_line_path,
+            shelf_segments_file=shelf_segments_path,
+            source_image=getattr(args, "annotation_image", None),
+        )
         zones = annotator.annotate()
         if not zones:
             print("  Aucune zone définie. Le pipeline fonctionnera sans zones.")
         if annotator.shelf_line_payload:
             print(f"  Trait d'étagère sauvegardé -> {shelf_line_path}")
             print(f"  Preuve visuelle -> {annotator.shelf_evidence_file}")
+        if annotator._multi_mode:
+            print(f"  Segments sauvegardés -> {shelf_segments_path}")
 
     # Rembobiner la vidéo au début
     cap.set(cv2.CAP_PROP_POS_FRAMES, 0)

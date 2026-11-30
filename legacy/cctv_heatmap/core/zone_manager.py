@@ -2,12 +2,14 @@
 # ÉTAPE 2 — Configuration du magasin : zones + trait d'étagère (même écran)
 # ══════════════════════════════════════════════════════════════════════════════
 import cv2
+import math
 import numpy as np
 from dataclasses import dataclass, field
 from typing import List, Tuple, Optional, Dict
 from pathlib import Path
 import json
 
+from shopsight.geometry import GeometryValidationError
 from shopsight.shelf_annotation import (
     ENDPOINT_RADIUS_PX,
     ShelfLineDraft,
@@ -15,6 +17,14 @@ from shopsight.shelf_annotation import (
     draw_shelf_line,
     nearest_point_index,
     save_shelf_line_annotation,
+)
+from shopsight.shelf_segment_annotation import (
+    evidence_path_for_segment_set,
+    build_segment_entry,
+    confirm_segment,
+    draw_segments,
+    load_segment_payload,
+    save_segment_set,
 )
 
 
@@ -70,7 +80,9 @@ class ZoneAnnotator:
     def __init__(self, frame: np.ndarray, zones_file: str = "zones.json",
                  shelf_line_file: Optional[str] = None,
                  shelf_line_id: Optional[str] = None,
-                 shelf_d_ref: Optional[float] = None):
+                 shelf_d_ref: Optional[float] = None,
+                 shelf_segments_file: Optional[str] = None,
+                 source_image: Optional[str] = None):
         self.base_frame = frame.copy()
         self.zones_file = zones_file
         self.zones: List[Zone] = []
@@ -90,9 +102,43 @@ class ZoneAnnotator:
         self._selected_zone: Optional[int] = None
         self._shelf_dirty = False
 
+        # ── Mode multi-segments (fichier distinct de zones.json) ──
+        self.shelf_segments_file = shelf_segments_file
+        self.source_image = source_image
+        self.segment_payload: List[dict] = []
+        self.segment_draft: List[Tuple[float, float]] = []
+        self._active_segment_id: Optional[str] = None
+        self._segment_dirty = False
+        if self._multi_mode and Path(self.shelf_segments_file).is_file():
+            self.segment_payload = load_segment_payload(self.shelf_segments_file)
+
+    @property
+    def _multi_mode(self) -> bool:
+        """Vrai quand l'outil de segments remplace le trait unique historique."""
+        return self.shelf_segments_file is not None
+
     @property
     def shelf_points(self) -> list[tuple[float, float]]:
         return self.draft.points
+
+    def _selected_zone_label(self) -> str:
+        if self._selected_zone is None or not (0 <= self._selected_zone < len(self.zones)):
+            return "(aucune)"
+        zone = self.zones[self._selected_zone]
+        return f"{zone.name} [commercial/{zone.zone_id}]"
+
+    def _persist_segments(self) -> None:
+        """Écrit la preuve visuelle commune puis la configuration des segments."""
+        if not self._multi_mode:
+            return
+        evidence_frame = self._get_composed_frame(show_draft=False, include_segments=False)
+        save_segment_set(
+            self.shelf_segments_file,
+            evidence_frame,
+            self.segment_payload,
+            source_image=self.source_image,
+        )
+        self._segment_dirty = False
 
     def save(self, path: Optional[str] = None):
         path = path or self.zones_file
@@ -109,7 +155,9 @@ class ZoneAnnotator:
         return zones
 
     # ── Dessin ────────────────────────────────────────────────────────────────
-    def _get_composed_frame(self, *, show_draft: bool = True) -> np.ndarray:
+    def _get_composed_frame(
+        self, *, show_draft: bool = True, include_segments: bool = True
+    ) -> np.ndarray:
         """Zones + trait sur l'image, sans la barre d'outils (utile pour la preuve)."""
         frame = self.base_frame.copy()
         for zone in self.zones:
@@ -121,6 +169,14 @@ class ZoneAnnotator:
             cx, cy = int(zone.center[0]), int(zone.center[1])
             cv2.putText(frame, zone.name, (cx - 40, cy),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.9, zone.color_bgr, 2, cv2.LINE_AA)
+
+        if self._multi_mode and include_segments:
+            frame = draw_segments(
+                frame,
+                self.segment_payload,
+                self.segment_draft if show_draft else None,
+                active_id=self._active_segment_id,
+            )
 
         if show_draft:
             if len(self.draft.points) == 2:
@@ -142,6 +198,30 @@ class ZoneAnnotator:
 
     def _status_lines(self) -> list[str]:
         h, w = self.base_frame.shape[:2]
+        tool_label = {"polygon": "POLYGONE", "shelf": "LIGNE D'ETAGERE",
+                      "select": "SELECTION"}[self.tool]
+        if self._multi_mode:
+            published = sum(
+                1 for entry in self.segment_payload
+                if entry.get("geometry_valid") and entry.get("visual_confirmed")
+            )
+            status = (
+                f"ZONE : {self._selected_zone_label()}  |  segments : "
+                f"{len(self.segment_payload)} (publiables : {published})"
+            )
+            if self._segment_dirty:
+                status += "  |  MODIFIE"
+            hint = {
+                "polygon": "clic=ajouter sommet  N=valider zone  Z=annuler",
+                "shelf": "2 clics=segment dans la zone  N=ajouter  Z=annuler",
+                "select": "clic=zone/segment  glisser=extremite  C=confirmer  SUPPR=effacer",
+            }[self.tool]
+            return [
+                f"OUTILS  [1] Polygone   [2] Segments rayonnage   [3] Selection"
+                f"   |   ACTIF : {tool_label}",
+                f"{status}  |  actif : {self._active_segment_id or '-'}",
+                f"{hint}   |   Q=terminer",
+            ]
         valid, reason = self.draft.validity(width=w, height=h)
         if self.shelf_line_payload and self._shelf_dirty:
             shelf_status = "TRAIT MODIFIE — revalidez avec N"
@@ -151,8 +231,6 @@ class ZoneAnnotator:
             shelf_status = "TRAIT PRET — N pour enregistrer"
         else:
             shelf_status = f"TRAIT : {reason}"
-        tool_label = {"polygon": "POLYGONE", "shelf": "LIGNE D'ETAGERE",
-                      "select": "SELECTION"}[self.tool]
         hint = {
             "polygon": "clic=ajouter sommet  N=valider zone  Z=annuler",
             "shelf": "2 clics=extremites  glisser=deplacer  N=valider  SUPPR=effacer",
@@ -177,6 +255,21 @@ class ZoneAnnotator:
 
     # ── Souris ────────────────────────────────────────────────────────────────
     def _find_selectable(self, x: float, y: float) -> Optional[tuple]:
+        h, w = self.base_frame.shape[:2]
+        if self._multi_mode:
+            for entry in self.segment_payload:
+                if any(entry.get(name) is None for name in ("x1", "y1", "x2", "y2")):
+                    continue
+                first = (float(entry["x1"]) * w, float(entry["y1"]) * h)
+                second = (float(entry["x2"]) * w, float(entry["y2"]) * h)
+                if math.hypot(first[0] - x, first[1] - y) <= ENDPOINT_RADIUS_PX:
+                    return ("segment", entry["segment_id"], 0)
+                if math.hypot(second[0] - x, second[1] - y) <= ENDPOINT_RADIUS_PX:
+                    return ("segment", entry["segment_id"], 2)
+            for zone_index, zone in enumerate(self.zones):
+                if zone.contains_point(x, y):
+                    return ("zone", zone_index, None)
+            return None
         index = nearest_point_index(self.draft.points, x, y, radius=ENDPOINT_RADIUS_PX)
         if index is not None:
             return ("shelf", index)
@@ -192,6 +285,20 @@ class ZoneAnnotator:
         h, w = self.base_frame.shape[:2]
         clamped_x = min(max(float(x), 0.0), float(w))
         clamped_y = min(max(float(y), 0.0), float(h))
+        if self._drag_target[0] == "segment":
+            _, segment_id, index = self._drag_target
+            for entry in self.segment_payload:
+                if entry.get("segment_id") != segment_id:
+                    continue
+                prefix = "1" if index == 0 else "2"
+                entry[f"x{prefix}"] = round(min(max(clamped_x / w, 0.0), 1.0), 6)
+                entry[f"y{prefix}"] = round(min(max(clamped_y / h, 0.0), 1.0), 6)
+                # Toute modification géométrique invalide la confirmation visuelle.
+                entry["visual_confirmed"] = False
+                entry["visual_confirmation_note"] = None
+                self._active_segment_id = segment_id
+                self._segment_dirty = True
+            return
         if self._drag_target[0] == "shelf":
             self.draft.move_endpoint(self._drag_target[1], clamped_x, clamped_y,
                                      width=w, height=h)
@@ -210,6 +317,8 @@ class ZoneAnnotator:
             return
         if event == cv2.EVENT_LBUTTONUP:
             self._drag_target = None
+            if self._multi_mode and self._segment_dirty:
+                self._persist_segments()
             return
         if event != cv2.EVENT_LBUTTONDOWN:
             return
@@ -218,8 +327,19 @@ class ZoneAnnotator:
             self._drag_target = self._find_selectable(float(x), float(y))
             if self._drag_target and self._drag_target[0] == "zone":
                 self._selected_zone = self._drag_target[1]
+            elif self._multi_mode and self._drag_target and self._drag_target[0] == "segment":
+                self._active_segment_id = self._drag_target[1]
             elif self._drag_target is None:
                 self._selected_zone = None
+                self._active_segment_id = None
+            return
+
+        if self.tool == "shelf" and self._multi_mode:
+            if len(self.segment_draft) >= 2:
+                self.segment_draft = [(float(x), float(y))]
+            else:
+                self.segment_draft.append((float(x), float(y)))
+            print(f"  Extremite segment {len(self.segment_draft)}/2 : ({x}, {y})")
             return
 
         if self.tool == "shelf":
@@ -303,6 +423,93 @@ class ZoneAnnotator:
         if not removed:
             print("  Trait supprime (aucun fichier a effacer).")
 
+    # ── Segments de rayonnage (mode multi-segments) ──────────────────────────
+    def _effective_d_ref(self) -> Optional[float]:
+        """Aucune valeur numérique par défaut : d_ref reste null si absent."""
+        if self.shelf_d_ref is not None:
+            return self.shelf_d_ref
+        return next(
+            (entry.get("d_ref") for entry in self.segment_payload
+             if entry.get("d_ref") is not None),
+            None,
+        )
+
+    def add_segment(self) -> None:
+        """Valide géométriquement le brouillon et l'ajoute à la zone sélectionnée."""
+        if not self._multi_mode:
+            return
+        if len(self.segment_draft) != 2:
+            print("  ATTENTION : deux extrémités sont requises pour un segment.")
+            return
+        if self._selected_zone is None or not (0 <= self._selected_zone < len(self.zones)):
+            print("  ATTENTION : sélectionne d'abord une zone (outil 3).")
+            return
+        h, w = self.base_frame.shape[:2]
+        segment_id = input("  >>> Identifiant du segment : ").strip()
+        if not segment_id:
+            print("  Identifiant requis ; ajout annulé.")
+            return
+        if any(entry.get("segment_id") == segment_id for entry in self.segment_payload):
+            print("  Identifiant déjà utilisé ; ajout annulé.")
+            return
+        try:
+            entry = build_segment_entry(
+                segment_id,
+                zone_layer="commercial",
+                zone_id=self.zones[self._selected_zone].zone_id,
+                points=self.segment_draft,
+                width=w,
+                height=h,
+                evidence_path=evidence_path_for_segment_set(self.shelf_segments_file),
+                d_ref=self._effective_d_ref(),
+            )
+        except GeometryValidationError as error:
+            print(f"  Géométrie refusée : {error}")
+            return
+        self.segment_payload.append(entry)
+        self.segment_draft = []
+        self._active_segment_id = segment_id
+        self._segment_dirty = True
+        self._persist_segments()
+        print(
+            f"  Segment '{segment_id}' ajouté : géométrie validée, "
+            "confirmation visuelle en attente (C)."
+        )
+
+    def confirm_active_segment(self) -> None:
+        """Enregistre la confirmation visuelle explicite avec une note de l'auteur."""
+        if not self._multi_mode or not self._active_segment_id:
+            print("  ATTENTION : sélectionne un segment (outil 3) avant de confirmer.")
+            return
+        note = input(
+            "  >>> Note de confirmation visuelle (correspondance réelle au rayonnage) : "
+        ).strip()
+        if not note:
+            print("  Note explicite requise ; confirmation annulée.")
+            return
+        try:
+            confirm_segment(self.shelf_segments_file, self._active_segment_id, note)
+        except (GeometryValidationError, OSError, ValueError) as error:
+            print(f"  Confirmation refusée : {error}")
+            return
+        self.segment_payload = load_segment_payload(self.shelf_segments_file)
+        print(f"  Segment '{self._active_segment_id}' confirmé visuellement.")
+
+    def delete_active_segment(self) -> bool:
+        """Supprime le segment actif ; vrai si un segment a été supprimé."""
+        if not self._multi_mode or not self._active_segment_id:
+            return False
+        segment_id = self._active_segment_id
+        self.segment_payload = [
+            entry for entry in self.segment_payload
+            if entry.get("segment_id") != segment_id
+        ]
+        self._active_segment_id = None
+        self._segment_dirty = True
+        self._persist_segments()
+        print(f"  Segment '{segment_id}' supprimé.")
+        return True
+
     def annotate(self) -> List[Zone]:
         win = "Configuration magasin — zones + trait d'etagere"
         cv2.namedWindow(win, cv2.WINDOW_NORMAL)
@@ -311,10 +518,17 @@ class ZoneAnnotator:
         cv2.setMouseCallback(win, self._mouse_callback)
 
         print("\n================================================")
-        print("  MEME ECRAN : zones commerciales + trait d'etagere")
-        print("  [1] Polygone   [2] Ligne d'etagere   [3] Selection")
-        print("  N=valider   Z=annuler   SUPPR/D=effacer le trait   Q=terminer")
-        print("  Les coordonnees sont generees par les clics, jamais saisies.")
+        if self._multi_mode:
+            print("  MEME ECRAN : zones + segments de rayonnage (fichier distinct)")
+            print("  [1] Polygone   [2] Segments   [3] Selection")
+            print("  Selectionner une zone, 2 clics puis N=ajouter un segment")
+            print("  C=confirmation visuelle   SUPPR=effacer   Q=terminer")
+            print("  Les coordonnees normalisees 0..1 sont generees par les clics.")
+        else:
+            print("  MEME ECRAN : zones commerciales + trait d'etagere")
+            print("  [1] Polygone   [2] Ligne d'etagere   [3] Selection")
+            print("  N=valider   Z=annuler   SUPPR/D=effacer le trait   Q=terminer")
+            print("  Les coordonnees sont generees par les clics, jamais saisies.")
         print("================================================\n")
 
         while True:
@@ -331,6 +545,9 @@ class ZoneAnnotator:
                 if self.tool == "polygon" and self.current_points:
                     removed = self.current_points.pop()
                     print(f"  Point {removed} annule. Reste : {len(self.current_points)}")
+                elif self.tool == "shelf" and self._multi_mode and self.segment_draft:
+                    self.segment_draft.pop()
+                    print("  Extremite du segment annulee.")
                 elif self.tool == "shelf" and self.draft.points:
                     self.draft.points.pop()
                     if self.shelf_line_payload:
@@ -338,29 +555,46 @@ class ZoneAnnotator:
                     print("  Extremite annulee.")
                 continue
             if key in self.DELETE_KEYS:
+                if self._multi_mode and self.delete_active_segment():
+                    continue
                 if self._selected_zone is not None:
                     removed_zone = self.zones.pop(self._selected_zone)
                     print(f"  Zone '{removed_zone.name}' supprimee.")
                     self._selected_zone = None
-                else:
+                elif not self._multi_mode:
                     self.delete_shelf_line()
                 continue
             if key == ord('n'):
                 if self.tool == "polygon":
                     self._validate_zone()
+                elif self.tool == "shelf" and self._multi_mode:
+                    self.add_segment()
                 elif self.tool == "shelf":
                     self.validate_shelf_line()
                 else:
                     print("  Selection : deplacer un element, puis passer en outil Polygone ou Ligne.")
                 continue
+            if key == ord('c') and self._multi_mode:
+                self.confirm_active_segment()
+                continue
 
         cv2.destroyWindow(win)
         self.save()
-        valid, _ = self.draft.validity(width=w, height=h)
-        if valid and not self.shelf_line_payload:
-            print("  ATTENTION : trait dessine mais non valide — aucun JSON ecrit.")
-        elif self._shelf_dirty:
-            print("  ATTENTION : trait modifie apres validation — revalidez avec N.")
+        if self._multi_mode:
+            published = sum(
+                1 for entry in self.segment_payload
+                if entry.get("geometry_valid") and entry.get("visual_confirmed")
+            )
+            print(f"  Segments -> {self.shelf_segments_file} "
+                  f"({published}/{len(self.segment_payload)} publiables)")
+            if published < len(self.segment_payload):
+                print("  ATTENTION : confirmation visuelle (C) manquante sur certains segments.")
+        else:
+            valid, _ = self.draft.validity(width=w, height=h)
+            if valid and not self.shelf_line_payload:
+                print("  ATTENTION : trait dessine mais non valide — aucun JSON ecrit.")
+            elif self._shelf_dirty:
+                print("  ATTENTION : trait modifie apres validation — revalidez avec N.")
         return self.zones
 
 
@@ -394,7 +628,13 @@ if __name__ == "__main__":
     parser.add_argument("--load",   type=str, default=None,         help="Charger zones existantes")
     parser.add_argument("--shelf-line", type=str, default=None,
                         help="JSON du trait d'etagere (derive de --output sinon)")
+    parser.add_argument("--shelf-segments", type=str, default=None,
+                        help="JSON multi-segments par zone (coordonnees normalisees 0..1)")
     args = parser.parse_args()
+
+    if args.shelf_line and args.shelf_segments:
+        print("[ERREUR] Choisir --shelf-line ou --shelf-segments, pas les deux.")
+        sys.exit(1)
 
     # Obtenir la frame de configuration
     if args.image:
@@ -457,8 +697,13 @@ if __name__ == "__main__":
         sys.exit(0)
 
     # Annotation dans le même écran
-    annotator = ZoneAnnotator(frame, zones_file=args.output,
-                              shelf_line_file=args.shelf_line)
+    annotator = ZoneAnnotator(
+        frame,
+        zones_file=args.output,
+        shelf_line_file=args.shelf_line,
+        shelf_segments_file=args.shelf_segments,
+        source_image=args.image,
+    )
     zones = annotator.annotate()
 
     # Résumé
@@ -470,6 +715,8 @@ if __name__ == "__main__":
     if annotator.shelf_line_payload:
         print(f"  Trait d'etagere -> {annotator.shelf_line_file}")
         print(f"  Preuve visuelle -> {annotator.shelf_evidence_file}")
+    if annotator._multi_mode:
+        print(f"  Segments -> {annotator.shelf_segments_file}")
 
     if zones:
         preview = draw_zones(frame.copy(), zones)

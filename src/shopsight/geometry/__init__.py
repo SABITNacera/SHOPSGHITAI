@@ -11,27 +11,40 @@ from shopsight.geometry.distance import (
     bottom_center,
     compute_shelf_distance,
     compute_shelf_distance_from_point,
+    compute_zone_shelf_distance,
+    compute_zone_shelf_distance_from_point,
     normalized_distance,
+    project_to_normalized_segment,
     project_to_segment,
     shelf_proximity_vd,
 )
 from shopsight.geometry.shelf_line import ShelfLineGeometry
+from shopsight.geometry.shelf_segments import ShelfSegmentGeometry, ShelfSegmentSet
 from shopsight.geometry.validation import (
     GeometryValidationError,
     load_shelf_line,
+    load_shelf_segment_set,
     validate_shelf_line,
+    validate_shelf_segment_set,
 )
 
 __all__ = [
     "GeometryValidationError",
     "ShelfDistanceResult",
     "ShelfLineGeometry",
+    "ShelfSegmentGeometry",
+    "ShelfSegmentSet",
     "bottom_center",
     "compute_shelf_distance",
     "compute_shelf_distance_from_point",
+    "compute_zone_shelf_distance",
+    "compute_zone_shelf_distance_from_point",
     "load_shelf_line",
+    "load_shelf_segment_set",
     "normalized_distance",
+    "project_to_normalized_segment",
     "project_to_segment",
     "shelf_proximity_vd",
     "validate_shelf_line",
+    "validate_shelf_segment_set",
 ]

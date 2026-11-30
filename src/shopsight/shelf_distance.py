@@ -16,8 +16,11 @@ import pandas as pd
 
 from shopsight.geometry import (
     ShelfLineGeometry,
+    ShelfSegmentSet,
     compute_shelf_distance_from_point,
+    compute_zone_shelf_distance_from_point,
     load_shelf_line,
+    load_shelf_segment_set,
 )
 from shopsight.perception.tracker import sha256_file
 from shopsight.spatial.distance import TrackPoint
@@ -38,6 +41,13 @@ SHELF_DISTANCE_COLUMNS = [
     "shelf_proximity_score",
     "shelf_geometry_valid",
     "shelf_line_id",
+    # Extension multi-segments : ajoutée en fin de liste, sans déplacement des
+    # colonnes historiques (D-42/D-43).
+    "shelf_nearest_id",
+    "shelf_segments_count",
+    "shelf_visual_confirmed",
+    "zone_layer",
+    "zone_id",
 ]
 NORMALIZATION = "distance_px / hypot(video_width, video_height)"
 V_D_SEMANTICS = "shelf_proximity_score (v_D historique au centroïde inchangé)"
@@ -75,6 +85,69 @@ def compute_shelf_distances(
                 "shelf_proximity_score": result.shelf_proximity_score,
                 "shelf_geometry_valid": result.shelf_geometry_valid,
                 "shelf_line_id": result.shelf_line_id,
+                "shelf_nearest_id": result.shelf_line_id,
+                "shelf_segments_count": 1 if result.shelf_geometry_valid else 0,
+                "shelf_visual_confirmed": False,
+                "zone_layer": None,
+                "zone_id": None,
+            }
+        )
+    return pd.DataFrame(rows, columns=SHELF_DISTANCE_COLUMNS)
+
+
+def load_shelf_segments(path: str | Path, *, width: int, height: int) -> ShelfSegmentSet:
+    """Charge la configuration multi-segments via le validateur strict partagé."""
+    return load_shelf_segment_set(path, width=width, height=height)
+
+
+def compute_zone_shelf_distances(
+    points: list[TrackPoint],
+    segment_set: ShelfSegmentSet,
+    zone_lookup: dict[tuple[int, int], tuple[str, int | None]],
+    *,
+    width: int,
+    height: int,
+    d_ref: float | None = None,
+) -> pd.DataFrame:
+    """Une ligne par observation, avec la distance minimale de sa zone.
+
+    ``zone_lookup`` associe ``(frame_idx, track_id)`` à ``(layer, zone_id)``
+    à partir des observations existantes : aucun nouveau mécanisme d'affectation
+    de zone n'est introduit et les tracklets restent inchangés.
+    """
+    rows: list[dict[str, Any]] = []
+    for point in sorted(points, key=lambda item: (item.frame_idx, item.track_id)):
+        layer, zone_id = zone_lookup.get(
+            (point.frame_idx, point.track_id), ("commercial", None)
+        )
+        result = compute_zone_shelf_distance_from_point(
+            point.x,
+            point.y,
+            segment_set.segments,
+            width=width,
+            height=height,
+            zone_layer=layer,
+            zone_id=zone_id,
+            d_ref=d_ref,
+        )
+        rows.append(
+            {
+                "frame_idx": point.frame_idx,
+                "track_id": point.track_id,
+                "point_x": round(point.x, 6),
+                "point_y": round(point.y, 6),
+                "projection_t": result.projection_t,
+                "distance_px": result.distance_px,
+                "distance_norm_diag": result.shelf_distance_norm,
+                "shelf_distance_norm": result.shelf_distance_norm,
+                "shelf_proximity_score": result.shelf_proximity_score,
+                "shelf_geometry_valid": result.shelf_geometry_valid,
+                "shelf_line_id": result.shelf_line_id,
+                "shelf_nearest_id": result.shelf_nearest_id,
+                "shelf_segments_count": result.shelf_segments_count,
+                "shelf_visual_confirmed": result.shelf_visual_confirmed,
+                "zone_layer": result.zone_layer,
+                "zone_id": result.zone_id,
             }
         )
     return pd.DataFrame(rows, columns=SHELF_DISTANCE_COLUMNS)
@@ -139,6 +212,9 @@ def measured_block(
         },
         "coordinates": coordinates,
         "shelf_line_id": geometry.line_id,
+        "shelf_nearest_id": geometry.line_id,
+        "shelf_segments_count": 1,
+        "shelf_visual_confirmed": False,
         "shelf_geometry_valid": True,
         "shelf_distance_norm": summary["mean_shelf_distance_norm"],
         "shelf_proximity_score": summary["mean_shelf_proximity_score"],
@@ -160,6 +236,72 @@ def measured_block(
     }
 
 
+def measured_segments_block(
+    segment_set: ShelfSegmentSet,
+    config_path: str | Path,
+    frame: pd.DataFrame,
+    *,
+    width: int,
+    height: int,
+    d_ref: float | None = None,
+) -> dict[str, Any]:
+    """Bloc manifeste multi-segments, avec les deux validations distinctes."""
+    summary = summarize_shelf_distances(frame)
+    publishable = [segment for segment in segment_set.segments if segment.publishable]
+    effective_d_ref = d_ref
+    if effective_d_ref is None and publishable:
+        effective_d_ref = next(
+            (segment.d_ref for segment in publishable if segment.d_ref is not None), None
+        )
+    nearest_ids = [value for value in frame["shelf_nearest_id"].tolist() if value] if not frame.empty else []
+    return {
+        "status": "MEASURED",
+        "mode": "multi_segments",
+        "point": "bottom_center",
+        "geometry": {
+            "path": str(config_path),
+            "sha256": sha256_file(config_path),
+            "video_size": [segment_set.video_width, segment_set.video_height],
+            "source_image": segment_set.source_image,
+        },
+        "coordinates": None,
+        "shelf_line_id": nearest_ids[0] if nearest_ids else None,
+        "shelf_nearest_id": nearest_ids[0] if nearest_ids else None,
+        "shelf_segments_count": len(publishable),
+        "shelf_visual_confirmed": True,
+        "shelf_geometry_valid": True,
+        "shelf_distance_norm": summary["mean_shelf_distance_norm"],
+        "shelf_proximity_score": summary["mean_shelf_proximity_score"],
+        "d_ref": effective_d_ref,
+        "v_D_semantics": V_D_SEMANTICS,
+        "video_size": [width, height],
+        "normalization": NORMALIZATION,
+        "distance_unit": "pixels",
+        "distance_m": None,
+        "calibration_status": "PENDING",
+        "artifact": SHELF_ARTIFACT,
+        **summary,
+        "segments": [
+            {
+                "segment_id": segment.segment_id,
+                "zone_layer": segment.zone_layer,
+                "zone_id": segment.zone_id,
+                "geometry_valid": segment.geometry_valid,
+                "visual_confirmed": segment.visual_confirmed,
+                "coordinates": segment.coordinates,
+            }
+            for segment in segment_set.segments
+        ],
+        "evaluation_scope": "same_clip",
+        "note": (
+            "Distance minimale aux segments de la zone du client, en pixels. "
+            "Tous les segments retenus ont été validés géométriquement et "
+            "confirmés visuellement. Aucune calibration metres, aucune "
+            "interprétation en intention d'achat, aucune injection dans v_D."
+        ),
+    }
+
+
 def pending_block(reason: str) -> dict[str, Any]:
     """Bloc manifeste sans géométrie validée : aucun chiffre n'est produit."""
     empty_coordinates = {name: None for name in ("x1", "y1", "x2", "y2")}
@@ -170,6 +312,9 @@ def pending_block(reason: str) -> dict[str, Any]:
         "geometry": None,
         "coordinates": empty_coordinates,
         "shelf_line_id": None,
+        "shelf_nearest_id": None,
+        "shelf_segments_count": 0,
+        "shelf_visual_confirmed": False,
         "shelf_geometry_valid": False,
         "shelf_distance_norm": None,
         "shelf_proximity_score": None,

@@ -49,6 +49,15 @@ def _build_parser() -> argparse.ArgumentParser:
         help="JSON du trait d'etagere valide (coordonnees + preuve visuelle)",
     )
     run_parser.add_argument(
+        "--shelf-segments",
+        type=Path,
+        default=None,
+        help=(
+            "JSON multi-segments par zone (coordonnees normalisees 0..1, "
+            "validation geometrique et confirmation visuelle)"
+        ),
+    )
+    run_parser.add_argument(
         "--shelf-d-ref",
         type=float,
         default=None,
@@ -131,6 +140,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         coverage_path=args.coverage,
         shelf_line_path=args.shelf_line,
         shelf_d_ref=args.shelf_d_ref,
+        shelf_segments_path=args.shelf_segments,
     )
     print(summarize_manifest(manifest))
     print(f"artefacts : {Path(args.out) / manifest['run_id']}")

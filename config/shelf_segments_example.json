@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "video_width": 634,
+  "video_height": 360,
+  "source_image": "EXEMPLE FICTIF - remplacer par le chemin reel de la video source",
+  "segments": [
+    {
+      "segment_id": "rayon_A_fictif",
+      "zone_layer": "commercial",
+      "zone_id": 0,
+      "x1": 0.12,
+      "y1": 0.42,
+      "x2": 0.38,
+      "y2": 0.42,
+      "geometry_valid": true,
+      "visual_confirmed": false,
+      "visual_evidence_ref": null,
+      "visual_confirmation_note": null,
+      "d_ref": null
+    },
+    {
+      "segment_id": "rayon_B_fictif",
+      "zone_layer": "commercial",
+      "zone_id": 0,
+      "x1": 0.55,
+      "y1": 0.63,
+      "x2": 0.88,
+      "y2": 0.63,
+      "geometry_valid": true,
+      "visual_confirmed": false,
+      "visual_evidence_ref": null,
+      "visual_confirmation_note": null,
+      "d_ref": null
+    },
+    {
+      "segment_id": "rayon_C_fictif",
+      "zone_layer": "commercial",
+      "zone_id": 1,
+      "x1": 0.20,
+      "y1": 0.75,
+      "x2": 0.70,
+      "y2": 0.75,
+      "geometry_valid": true,
+      "visual_confirmed": false,
+      "visual_evidence_ref": null,
+      "visual_confirmation_note": null,
+      "d_ref": null
+    }
+  ]
+}

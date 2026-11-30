@@ -52,8 +52,11 @@ from shopsight.shelf_distance import (
     SHELF_ARTIFACT,
     SHELF_DISTANCE_COLUMNS,
     compute_shelf_distances,
+    compute_zone_shelf_distances,
     load_shelf_segment,
+    load_shelf_segments,
     measured_block,
+    measured_segments_block,
     pending_block,
 )
 from shopsight.spatial import (
@@ -203,8 +206,11 @@ def run(
     logger: logging.Logger | None = None,
     shelf_line_path: str | Path | None = None,
     shelf_d_ref: float | None = None,
+    shelf_segments_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Execute le pipeline complet et retourne le manifeste ecrit."""
+    if shelf_line_path is not None and shelf_segments_path is not None:
+        raise ValueError("choisir --shelf-line ou --shelf-segments, pas les deux")
     if shelf_d_ref is not None and (
         not math.isfinite(shelf_d_ref) or shelf_d_ref <= 0.0
     ):
@@ -270,8 +276,27 @@ def run(
             )
 
         shelf_geometry = None
+        shelf_segment_set = None
         shelf_pending_reason: str | None = None
-        if shelf_line_path is not None:
+        if shelf_segments_path is not None:
+            try:
+                shelf_segment_set = load_shelf_segments(
+                    shelf_segments_path, width=video.width, height=video.height
+                )
+            except (FileNotFoundError, ValueError) as error:
+                raise ValueError(
+                    f"configuration multi-segments invalide : {error}"
+                ) from error
+            if not any(segment.publishable for segment in shelf_segment_set.segments):
+                shelf_pending_reason = (
+                    "aucun segment publiable : validation geometrique et "
+                    "confirmation visuelle exigees"
+                )
+                log.warning(
+                    "segments d'etagere non publiables : aucune distance ni score",
+                    extra={"event": "shelf_segments_pending"},
+                )
+        elif shelf_line_path is not None:
             try:
                 shelf_geometry = load_shelf_segment(
                     shelf_line_path, width=video.width, height=video.height
@@ -290,7 +315,7 @@ def run(
                     extra={"event": "shelf_geometry_pending"},
                 )
         else:
-            shelf_pending_reason = "aucun segment d'etagere fourni (--shelf-line)"
+            shelf_pending_reason = "aucune geometrie d'etagere fournie"
 
         detector = PersonDetector(cfg.detector, logger=log)
         fps_effective = video.fps / cfg.sample_stride
@@ -476,18 +501,33 @@ def run(
             [distance.to_dict() for distance in distances],
             distance_columns,
         )
-        shelf_measured = shelf_geometry is not None and shelf_pending_reason is None
-        shelf_frame = (
-            compute_shelf_distances(
+        shelf_measured = shelf_pending_reason is None and (
+            shelf_geometry is not None or shelf_segment_set is not None
+        )
+        if shelf_measured and shelf_segment_set is not None:
+            zone_lookup = {
+                (obs.frame_idx, obs.track_id): (layer, obs.zone_for(layer))
+                for layer in LAYERS
+                for obs in observations
+            }
+            shelf_frame = compute_zone_shelf_distances(
+                track_points,
+                shelf_segment_set,
+                zone_lookup,
+                width=video.width,
+                height=video.height,
+                d_ref=shelf_d_ref,
+            )
+        elif shelf_measured:
+            shelf_frame = compute_shelf_distances(
                 track_points,
                 shelf_geometry,
                 width=video.width,
                 height=video.height,
                 d_ref=shelf_d_ref,
             )
-            if shelf_measured
-            else _frame_or_empty([], SHELF_DISTANCE_COLUMNS)
-        )
+        else:
+            shelf_frame = _frame_or_empty([], SHELF_DISTANCE_COLUMNS)
 
         stage_reid_start = time.perf_counter()
         camera_id = Path(video.path).stem
@@ -752,7 +792,16 @@ def run(
                 ),
             },
             "shelf_line_distance": (
-                measured_block(
+                measured_segments_block(
+                    shelf_segment_set,
+                    shelf_segments_path,
+                    shelf_frame,
+                    width=video.width,
+                    height=video.height,
+                    d_ref=shelf_d_ref,
+                )
+                if shelf_measured and shelf_segment_set is not None
+                else measured_block(
                     shelf_geometry,
                     shelf_line_path,
                     shelf_frame,
