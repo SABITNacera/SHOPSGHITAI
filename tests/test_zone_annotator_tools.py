@@ -36,13 +36,52 @@ def test_default_tool_is_polygon_and_keys_map_to_the_three_tools(tmp_path) -> No
 
 
 def test_hud_can_be_hidden_to_free_the_top_of_the_frame(tmp_path) -> None:
-    """La barre d'aide ne doit pas masquer les segments à cliquer (touche H)."""
+    """La barre d'aide peut se masquer ; un bouton '?' permet de la réafficher."""
     annotator = _annotator(tmp_path)
     with_hud = annotator._get_display_frame()
     assert not np.array_equal(with_hud, annotator._get_composed_frame())
 
     annotator._show_hud = False
-    assert np.array_equal(annotator._get_display_frame(), annotator._get_composed_frame())
+    hidden = annotator._get_display_frame()
+    # Seul le petit bouton de réouverture reste visible, le reste de la frame
+    # doit être identique à l'image annotée sans barre textuelle.
+    clean = annotator._get_composed_frame()
+    hidden[:40, :] = clean[:40, :] = 0
+    assert np.array_equal(hidden, clean)
+    assert [h[4] for h in annotator._hud_hotspots] == ["hud"]
+
+
+def test_clickable_hud_replaces_keyboard_when_focus_is_lost(tmp_path) -> None:
+    """Les boutons du haut exécutent les mêmes actions sans ajouter de point canvas."""
+    frame = np.full((200, 700, 3), 40, dtype=np.uint8)
+    annotator = ZoneAnnotator(
+        frame,
+        zones_file=str(tmp_path / "zones.json"),
+        shelf_segments_file=str(tmp_path / "segments.json"),
+    )
+    annotator._get_display_frame()
+
+    def click_action(action: str) -> None:
+        hotspot = next(h for h in annotator._hud_hotspots if h[4] == action)
+        cx = (hotspot[0] + hotspot[2]) // 2
+        cy = (hotspot[1] + hotspot[3]) // 2
+        annotator._mouse_callback(cv2.EVENT_LBUTTONDOWN, cx, cy, 0, None)
+
+    click_action("tool:shelf")
+    assert annotator.tool == "shelf"
+    assert annotator.segment_draft == []
+    assert annotator.current_points == []
+
+    click_action("hud")
+    assert annotator._show_hud is False
+    annotator._get_display_frame()
+    assert [h[4] for h in annotator._hud_hotspots] == ["hud"]
+
+    click_action("hud")
+    assert annotator._show_hud is True
+    annotator._get_display_frame()
+    click_action("quit")
+    assert annotator._quit_requested is True
 
 
 def test_shelf_tool_draws_and_moves_endpoint_with_mouse_callbacks(tmp_path) -> None:

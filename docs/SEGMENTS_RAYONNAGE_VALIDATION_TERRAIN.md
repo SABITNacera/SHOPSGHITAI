@@ -68,10 +68,13 @@ l'écran : il ne doit pas être utilisé pour dessiner les façades.
 
 Dans la fenêtre : outil `3` pour sélectionner la zone commerciale, outil `2`
 puis deux clics par façade, `N` pour ajouter avec un identifiant unique, puis
-outil `3` + `C` pour confirmer chaque segment avec une note explicite. Si la
-barre d'aide masque le haut de l'image, appuie sur `H` pour la masquer (et
-de nouveau `H` pour la réafficher) : les clics passent de toute façon à
-travers, mais le visuel devient dégagé. Le fichier
+outil `3` + `C` pour confirmer chaque segment avec une note explicite.
+
+Si le clavier n'est pas pris en compte (fenêtre OpenCV sans focus), utilise
+**uniquement la souris** : les boutons `1 POLY`, `2 SEG`, `3 SEL`, `N ADD`,
+`C OK`, `H AIDE` et `Q FIN` du haut de la fenêtre exécutent exactement les
+mêmes actions et ne dessinent rien dans l'image. Le bouton `H AIDE` masque
+la barre ; un petit `?` en haut à droite permet de la réafficher. Le fichier
 `<configuration_annotee>_evidence.png` est écrit à côté du JSON : l'ouvrir pour
 le contrôle visuel. `Q` termine sans toucher aux zones préchargées.
 

@@ -76,6 +76,16 @@ class ZoneAnnotator:
     ]
     TOOL_KEYS = {"1": "polygon", "2": "shelf", "3": "select"}
     DELETE_KEYS = (8, 127, ord('d'))
+    # Barre d'outils cliquable : alternative au clavier quand OpenCV n'a pas le focus.
+    HUD_ACTIONS = [
+        ("1 POLY", "tool:polygon"),
+        ("2 SEG", "tool:shelf"),
+        ("3 SEL", "tool:select"),
+        ("N ADD", "validate"),
+        ("C OK", "confirm"),
+        ("H AIDE", "hud"),
+        ("Q FIN", "quit"),
+    ]
 
     def __init__(self, frame: np.ndarray, zones_file: str = "zones.json",
                  shelf_line_file: Optional[str] = None,
@@ -112,6 +122,8 @@ class ZoneAnnotator:
         self._zones_readonly = False
         self._preload_path: Optional[str] = None
         self._show_hud = True
+        self._hud_hotspots: List[Tuple[int, int, int, int, str]] = []
+        self._quit_requested = False
         if self._multi_mode and Path(self.shelf_segments_file).is_file():
             self.segment_payload = load_segment_payload(self.shelf_segments_file)
 
@@ -177,6 +189,32 @@ class ZoneAnnotator:
             print(f"  Zones préchargées conservées telles quelles : {self._preload_path}")
             return
         self.save()
+
+    def _dispatch_hud_action(self, action: str) -> None:
+        """Exécute une action du clavier OU de la barre cliquable."""
+        if action.startswith("tool:"):
+            self.tool = action.split(":", 1)[1]
+            self._drag_target = None
+            print(f"  Outil actif : {self.tool}")
+        elif action == "validate":
+            if self.tool == "polygon":
+                self._validate_zone()
+            elif self.tool == "shelf" and self._multi_mode:
+                self.add_segment()
+            elif self.tool == "shelf":
+                self.validate_shelf_line()
+            else:
+                print("  Selection : deplacer un element, puis passer en outil Polygone ou Ligne.")
+        elif action == "confirm":
+            if self._multi_mode:
+                self.confirm_active_segment()
+            else:
+                print("  Confirmation visuelle disponible seulement en mode segments.")
+        elif action == "hud":
+            self._show_hud = not self._show_hud
+            print(f"  Aide {'affichee' if self._show_hud else 'masquee'} (touche H).")
+        elif action == "quit":
+            self._quit_requested = True
 
     # ── Dessin ────────────────────────────────────────────────────────────────
     def _get_composed_frame(
@@ -267,11 +305,31 @@ class ZoneAnnotator:
         ]
 
     def _get_display_frame(self) -> np.ndarray:
-        """Image annotée, avec ou sans la barre d'aide superposée (touche H)."""
-        if not self._show_hud:
-            return self._get_composed_frame()
+        """Image annotée avec barre cliquable ; la touche H permet de la masquer."""
         frame = self._get_composed_frame()
-        y = 40
+        h, w = self.base_frame.shape[:2]
+        self._hud_hotspots = []
+        if not self._show_hud:
+            # Bouton minimal toujours présent pour réafficher la barre sans clavier.
+            cv2.rectangle(frame, (w - 34, 6), (w - 6, 34), (60, 60, 60), -1)
+            cv2.putText(frame, "?", (w - 27, 28), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.8, (0, 255, 255), 2, cv2.LINE_AA)
+            self._hud_hotspots.append((w - 34, 6, w - 6, 34, "hud"))
+            return frame
+
+        slot = max(58, (w - 12) // len(self.HUD_ACTIONS))
+        for index, (label, action) in enumerate(self.HUD_ACTIONS):
+            x0 = 6 + index * slot
+            x1 = x0 + slot - 4
+            color = (0, 110, 0) if action == f"tool:{self.tool}" else (45, 45, 45)
+            cv2.rectangle(frame, (x0, 6), (x1, 34), color, -1)
+            cv2.rectangle(frame, (x0, 6), (x1, 34), (210, 210, 210), 1)
+            (tw, _), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
+            cv2.putText(frame, label, (x0 + (slot - 4 - tw) // 2, 26),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
+            self._hud_hotspots.append((x0, 6, x1, 34, action))
+
+        y = 52
         for txt in self._status_lines():
             (tw, th), _ = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, 0.75, 2)
             cv2.rectangle(frame, (8, y - th - 8), (8 + tw + 12, y + 8), (0, 0, 0), -1)
@@ -349,6 +407,12 @@ class ZoneAnnotator:
             return
         if event != cv2.EVENT_LBUTTONDOWN:
             return
+
+        # La barre d'outils cliquable consomme le clic : aucun point n'est ajouté.
+        for x0, y0, x1, y1, action in self._hud_hotspots:
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                self._dispatch_hud_action(action)
+                return
 
         if self.tool == "select":
             self._drag_target = self._find_selectable(float(x), float(y))
@@ -557,20 +621,22 @@ class ZoneAnnotator:
             print("  N=valider   Z=annuler   SUPPR/D=effacer   H=masquer l'aide   Q=terminer")
             print("  Les coordonnees sont generees par les clics, jamais saisies.")
         print("================================================\n")
+        print("  Astuce : les boutons du haut sont cliquables si le clavier n'est pas pris en compte.")
+        self._quit_requested = False
 
         while True:
             cv2.imshow(win, self._get_display_frame())
+            if self._quit_requested:
+                break
             key = cv2.waitKey(30) & 0xFF
             if key == ord('q'):
+                self._dispatch_hud_action("quit")
                 break
             if key == ord('h'):
-                self._show_hud = not self._show_hud
-                print(f"  Aide {'affichee' if self._show_hud else 'masquee'} (touche H).")
+                self._dispatch_hud_action("hud")
                 continue
             if key in self.TOOL_KEYS:
-                self.tool = self.TOOL_KEYS[key]
-                self._drag_target = None
-                print(f"  Outil actif : {self.tool}")
+                self._dispatch_hud_action("tool:" + self.TOOL_KEYS[key])
                 continue
             if key == ord('z'):
                 if self.tool == "polygon" and self.current_points:
@@ -596,17 +662,10 @@ class ZoneAnnotator:
                     self.delete_shelf_line()
                 continue
             if key == ord('n'):
-                if self.tool == "polygon":
-                    self._validate_zone()
-                elif self.tool == "shelf" and self._multi_mode:
-                    self.add_segment()
-                elif self.tool == "shelf":
-                    self.validate_shelf_line()
-                else:
-                    print("  Selection : deplacer un element, puis passer en outil Polygone ou Ligne.")
+                self._dispatch_hud_action("validate")
                 continue
-            if key == ord('c') and self._multi_mode:
-                self.confirm_active_segment()
+            if key == ord('c'):
+                self._dispatch_hud_action("confirm")
                 continue
 
         cv2.destroyWindow(win)
