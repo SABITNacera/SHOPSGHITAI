@@ -13,8 +13,10 @@ import pytest
 
 from shopsight import cli, pipeline
 from shopsight.config import DetectorConfig, PipelineConfig, ReidConfig
+from shopsight.geometry import load_shelf_segment_set
 from shopsight.perception import Detection
 from shopsight.pipeline import OBSERVATION_COLUMNS
+from shopsight.shelf_distance import measured_segments_block
 
 WIDTH, HEIGHT, FPS, FRAMES = 160, 100, 10.0, 6
 
@@ -154,6 +156,28 @@ def test_pipeline_multi_segments_writes_additive_artifact(
     assert frame["zone_id"].tolist() == [0] * 3
     assert frame["distance_px"].tolist() == pytest.approx([10.0] * 3)
     assert "distance_m" not in frame.columns
+
+
+def test_measured_block_skips_nan_when_reporting_nearest_segment(tmp_path) -> None:
+    """Un NaN en tête de frame ne doit pas devenir le `shelf_nearest_id` du manifeste."""
+    evidence = tmp_path / "evidence.png"
+    evidence.write_bytes(b"fixture")
+    segments = _write_segments(tmp_path / "segments.json", evidence)
+    segment_set = load_shelf_segment_set(segments, width=WIDTH, height=HEIGHT)
+    frame = pd.DataFrame({
+        "distance_px": [float("nan"), 10.0],
+        "distance_norm_diag": [float("nan"), 0.1],
+        "shelf_distance_norm": [float("nan"), 0.1],
+        "shelf_proximity_score": [None, None],
+        "shelf_nearest_id": [float("nan"), "bas"],
+        "track_id": [1, 1],
+    })
+
+    block = measured_segments_block(
+        segment_set, segments, frame, width=WIDTH, height=HEIGHT
+    )
+    assert block["shelf_nearest_id"] == "bas"
+    assert block["shelf_line_id"] == "bas"
 
 
 def test_pipeline_without_visual_confirmation_stays_pending(

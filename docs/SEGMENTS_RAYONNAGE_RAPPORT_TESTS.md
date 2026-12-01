@@ -9,7 +9,7 @@ Date : 2026-11-30. Environnement : `.venv` du projet, Python 3.13, pytest, Ruff.
 | `pytest -o addopts='' -q --tb=short tests/test_shelf_segments.py` | **13 passed** |
 | `pytest -o addopts='' -q --tb=short tests/test_pipeline_shelf_segments.py` | **6 passed** |
 | `pytest -o addopts='' -q --tb=short tests/test_shelf_distance.py tests/test_pipeline_shelf_distance.py tests/test_shelf_annotation.py tests/test_zone_annotator_tools.py` | **44 passed** (non-régression D-42 → D-45) |
-| `pytest -o addopts='' -q --tb=short` (suite complète, streaming non suivi inclus) | **466 passed, 1 skipped** |
+| `pytest -o addopts='' -q --tb=short` (suite complète, streaming non suivi inclus) | **467 passed, 1 skipped** |
 | `ruff check src tests scripts` | **All checks passed** |
 | `py_compile` sur les 9 fichiers Python modifiés | **OK, aucune erreur** |
 | `git diff --check` | voir §4 |
@@ -71,7 +71,10 @@ confirmation visuelle réelle n'y est simulée.
   barre d'aide, et une barre HUD cliquable (`1 POLY`…`Q FIN`) permet d'utiliser
   l'annotateur à la souris quand le focus clavier OpenCV n'est pas capté (avec
   `DEL` pour retirer un segment déjà tracé). Chacun a son test de non-régression ;
-  suite complète maintenue à **466 passed, 1 skipped**.
+  suite complète portée à **467 passed, 1 skipped**.
+- Correctif supplémentaire : `measured_segments_block()` filtre désormais les
+  `NaN` de `shelf_nearest_id` (un `NaN` est truthy en Python et était reporté
+  comme identifiant dans le manifeste au lieu du premier vrai segment).
 - Fichiers non suivis préexistants (`.vscode/`, `docs/STREAMING_*`, `export_csv.py`,
   `src/shopsight/streaming/`, `tests/test_streaming_*.py`) : **non indexés**.
 - `README.md` : **non modifié**.
@@ -79,5 +82,5 @@ confirmation visuelle réelle n'y est simulée.
 ## 5. État de clôture logicielle
 
 La fonctionnalité logicielle est implémentée et les intégrations existantes sont
-préservées (466 tests verts). La validation terrain reste une étape distincte et
+préservées (467 tests verts). La validation terrain reste une étape distincte et
 non réalisée : voir `docs/SEGMENTS_RAYONNAGE_VALIDATION_TERRAIN.md`.

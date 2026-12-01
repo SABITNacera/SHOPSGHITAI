@@ -253,7 +253,13 @@ def measured_segments_block(
         effective_d_ref = next(
             (segment.d_ref for segment in publishable if segment.d_ref is not None), None
         )
-    nearest_ids = [value for value in frame["shelf_nearest_id"].tolist() if value] if not frame.empty else []
+    # ``float('nan')`` est truthy en Python : le filtrer explicitement, sinon le
+    # manifeste afficherait NaN au lieu du premier vrai segment le plus proche.
+    nearest_ids = (
+        [str(value) for value in frame["shelf_nearest_id"].dropna().tolist()
+         if str(value).strip()]
+        if not frame.empty else []
+    )
     return {
         "status": "MEASURED",
         "mode": "multi_segments",
