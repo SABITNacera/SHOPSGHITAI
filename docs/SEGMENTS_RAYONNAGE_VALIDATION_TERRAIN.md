@@ -150,7 +150,7 @@ produire de résultat : aucune distance n'est inventée.
 | Désaccords `S011`–`S015` | `bottom_center_at_feet=no`, `geometry_plausible=not_evaluated`, `decision=point_issue` |
 | Géométrie `Reyon_c` | Ni confirmée ni invalidée par ces 5 cas ; aucune modification de `config/shelf_segments_reel.json` |
 | Clics de pied | **`PENDING`** — `foot_point_review.csv` absent, recalcul non lancé |
-| Outillage solution B | Livré : `src/shopsight/foot_point.py`, `scripts/annotate_shelf_foot_points.py`, `scripts/recompute_shelf_foot_distances.py`, `tests/test_foot_point.py` (9 tests) |
+| Outillage solution B | Livré : `src/shopsight/foot_point.py`, `scripts/annotate_shelf_foot_points.py`, `scripts/recompute_shelf_foot_distances.py`, `tests/test_foot_point.py` (10 tests) |
 | Publication terrain | **Toujours bloquée** ; `distance_m=null`, `v_D` non injecté |
 
 Prochaine action humaine : lancer l'interface, cliquer les pieds de `S011`–`S015`,

@@ -11,10 +11,9 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-import pandas as pd
-
 from shopsight.foot_point import (
     FOOT_RESULT_COLUMNS,
+    load_original_points,
     read_csv_rows,
     recompute_foot_results,
     summarize_foot_results,
@@ -38,37 +37,6 @@ def _image_size(rows: list[dict[str, str]]) -> tuple[int, int]:
         if width and height:
             return int(width), int(height)
     raise ValueError("aucune dimension d'image dans la fiche de pieds")
-
-
-def _original_points(
-    rows: list[dict[str, str]], parquet_path: Path
-) -> dict[str, dict[str, float | None]]:
-    if not parquet_path.is_file():
-        return {}
-    frame = pd.read_parquet(
-        parquet_path,
-        columns=["frame_idx", "track_id", "point_x", "point_y"],
-    )
-    frame = frame.dropna(subset=["point_x", "point_y"]).drop_duplicates(
-        subset=["frame_idx", "track_id"], keep="first"
-    )
-    lookup = {
-        (int(row.frame_idx), int(row.track_id)): {
-            "x": float(row.point_x),
-            "y": float(row.point_y),
-        }
-        for row in frame.itertuples(index=False)
-    }
-    originals: dict[str, dict[str, float | None]] = {}
-    for row in rows:
-        sample_id = str(row.get("sample_id", "")).strip()
-        try:
-            key = (int(str(row.get("frame_idx", ""))), int(str(row.get("track_id", ""))))
-        except ValueError:
-            continue
-        if sample_id and key in lookup:
-            originals[sample_id] = dict(lookup[key])
-    return originals
 
 
 def _fmt(value: str, digits: int = 2) -> str:
@@ -158,7 +126,7 @@ def main() -> int:
 
     width, height = _image_size(rows)
     segment_set = load_shelf_segment_set(args.segments, width=width, height=height)
-    originals = _original_points(rows, args.parquet)
+    originals = load_original_points(rows, args.parquet)
     results = recompute_foot_results(rows, segment_set, originals)
     write_csv_rows(args.output, FOOT_RESULT_COLUMNS, results)
     _write_report(

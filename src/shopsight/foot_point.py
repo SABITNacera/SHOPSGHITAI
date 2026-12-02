@@ -18,6 +18,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+import pandas as pd
 
 from shopsight.geometry import (
     ShelfSegmentGeometry,
@@ -187,6 +188,47 @@ def write_csv_rows(
         writer = csv.DictWriter(handle, fieldnames=list(fieldnames), extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
+
+
+def load_original_points(
+    rows: Sequence[Mapping[str, str]],
+    parquet_path: str | Path,
+) -> dict[str, dict[str, float]]:
+    """Retrouve le point machine d'origine de chaque échantillon.
+
+    Le Parquet est optionnel : s'il est absent, aucun point n'est inventé et
+    l'interface fonctionne sans repère machine.
+    """
+    target = Path(parquet_path)
+    if not target.is_file():
+        return {}
+    frame = pd.read_parquet(
+        target,
+        columns=["frame_idx", "track_id", "point_x", "point_y"],
+    )
+    frame = frame.dropna(subset=["point_x", "point_y"]).drop_duplicates(
+        subset=["frame_idx", "track_id"], keep="first"
+    )
+    lookup = {
+        (int(row.frame_idx), int(row.track_id)): {
+            "x": float(row.point_x),
+            "y": float(row.point_y),
+        }
+        for row in frame.itertuples(index=False)
+    }
+    originals: dict[str, dict[str, float]] = {}
+    for row in rows:
+        sample_id = str(row.get("sample_id", "")).strip()
+        try:
+            key = (
+                int(str(row.get("frame_idx", ""))),
+                int(str(row.get("track_id", ""))),
+            )
+        except ValueError:
+            continue
+        if sample_id and key in lookup:
+            originals[sample_id] = dict(lookup[key])
+    return originals
 
 
 def _format_coordinate(value: float | None) -> str:

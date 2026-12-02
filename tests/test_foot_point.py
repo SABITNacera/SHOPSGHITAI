@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from shopsight.foot_point import (
@@ -16,6 +17,7 @@ from shopsight.foot_point import (
     FootPointDraft,
     build_foot_point_rows,
     draw_foot_point,
+    load_original_points,
     read_csv_rows,
     recompute_foot_results,
     summarize_foot_results,
@@ -223,6 +225,31 @@ def test_recompute_rejects_foot_outside_image() -> None:
             _segment_set(),
             {},
         )
+
+
+def test_load_original_points_maps_samples_and_tolerates_missing_file(
+    tmp_path: Path,
+) -> None:
+    frame = pd.DataFrame(
+        {
+            "frame_idx": [26, 26],
+            "track_id": [9, 10],
+            "point_x": [10.0, 20.0],
+            "point_y": [30.0, 40.0],
+        }
+    )
+    parquet = tmp_path / "shelf_distance.parquet"
+    frame.to_parquet(parquet, index=False)
+    rows = [
+        _source_row(),
+        {**_source_row(), "sample_id": "S012", "track_id": "10"},
+    ]
+
+    originals = load_original_points(rows, parquet)
+
+    assert originals["S011"] == {"x": 10.0, "y": 30.0}
+    assert originals["S012"] == {"x": 20.0, "y": 40.0}
+    assert load_original_points(rows, tmp_path / "absent.parquet") == {}
 
 
 def test_foot_point_csv_roundtrip_and_summary(tmp_path: Path) -> None:

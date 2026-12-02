@@ -19,6 +19,7 @@ from shopsight.foot_point import (
     FootPointDraft,
     build_foot_point_rows,
     draw_foot_point,
+    load_original_points,
     read_csv_rows,
     write_csv_rows,
 )
@@ -26,6 +27,7 @@ from shopsight.foot_point import (
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RUN_DIR = ROOT / "runs" / "20261201T101244Z_becc10"
 DEFAULT_REVIEW_CSV = DEFAULT_RUN_DIR / "human_validation" / "mismatch_review.csv"
+DEFAULT_PARQUET = DEFAULT_RUN_DIR / "shelf_distance.parquet"
 DEFAULT_OUTPUT = DEFAULT_RUN_DIR / "human_validation" / "foot_point_review.csv"
 WINDOW_NAME = "ShopSight - pied reel"
 PANEL_WIDTH = 320
@@ -289,6 +291,7 @@ def main() -> int:
         description="Cliquer le pied reel des echantillons de validation."
     )
     parser.add_argument("--review-csv", type=Path, default=DEFAULT_REVIEW_CSV)
+    parser.add_argument("--parquet", type=Path, default=DEFAULT_PARQUET)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--scale", type=float, default=1.5)
     parser.add_argument("--reviewer", default="")
@@ -304,6 +307,7 @@ def main() -> int:
     if not source_rows:
         parser.error(f"aucune ligne dans {args.review_csv}")
     base = args.review_csv.parent
+    original_points = load_original_points(source_rows, args.parquet)
     drafts, image_sizes = _load_existing(args.output)
 
     cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_AUTOSIZE)
@@ -321,6 +325,10 @@ def main() -> int:
         height, width = frame.shape[:2]
         image_sizes[sample_id] = (width, height)
         draft = drafts.setdefault(sample_id, FootPointDraft())
+        original = original_points.get(sample_id)
+        original_point = (
+            (original["x"], original["y"]) if original is not None else None
+        )
 
         display_width = int(round(width * args.scale))
         display_height = int(round(height * args.scale))
@@ -338,7 +346,11 @@ def main() -> int:
         )
 
         while True:
-            annotated = draw_foot_point(frame, draft)
+            annotated = draw_foot_point(
+                frame,
+                draft,
+                original_point=original_point,
+            )
             image = cv2.resize(
                 annotated,
                 (display_width, display_height),
