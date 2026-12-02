@@ -9,8 +9,8 @@ Date : 2026-12-02. Environnement : `.venv` du projet, Python 3.13, pytest, Ruff.
 | `pytest -o addopts='' -q --tb=short tests/test_shelf_segments.py` | **13 passed** |
 | `pytest -o addopts='' -q --tb=short tests/test_pipeline_shelf_segments.py` | **6 passed** |
 | `pytest -o addopts='' -q --tb=short tests/test_shelf_distance.py tests/test_pipeline_shelf_distance.py tests/test_shelf_annotation.py tests/test_zone_annotator_tools.py` | **44 passed** (non-régression D-42 → D-45) |
-| `pytest -o addopts='' -q --tb=short tests/test_foot_point.py` | **10 passed** (solution B, clic du pied) |
-| `pytest -o addopts='' -q --tb=short` (suite complète, streaming non suivi inclus) | **477 passed, 1 skipped** |
+| `pytest -o addopts='' -q --tb=short tests/test_foot_point.py` | **12 passed** (solution B, clic du pied) |
+| `pytest -o addopts='' -q --tb=short` (suite complète, streaming non suivi inclus) | **479 passed, 1 skipped** |
 | `ruff check src/shopsight/foot_point.py scripts/annotate_shelf_foot_points.py scripts/recompute_shelf_foot_distances.py tests/test_foot_point.py` | **All checks passed** |
 | `ruff check src tests scripts` | **All checks passed** |
 | `py_compile` sur les 4 fichiers Python de la solution B | **OK, aucune erreur** |
@@ -37,7 +37,7 @@ sans rapport avec cette mission.
 | T12 | idem | `v_D` historique inchangé, pas de champs shelf dans `observations` | vert (existant) |
 | **T13** | `tests/test_shelf_segments.py` | Distance **minimale** multi-segments d'une zone + `shelf_nearest_id` + `shelf_segments_count` ; exclusion de l'autre zone et du segment non confirmé | **vert (nouveau)** |
 | **T14** | `tests/test_shelf_segments.py` | Validation géométrique **séparée** de `shelf_visual_confirmed` : géométrie seule → aucun chiffre ; confirmation avec preuve + note → calcul ; confirmation sans preuve rejetée | **vert (nouveau)** |
-| **T15** | `tests/test_foot_point.py` | Clic du pied réel indépendant du `bottom-center` : bornage, effacement, non-visible, persistance CSV, recalcul `human_only` / `machine_only` / `both_match` / `neither`, refus d'un pied hors image, aucun chiffre si `foot_not_visible` ou `not_annotated` | **vert (nouveau, 10 tests)** |
+| **T15** | `tests/test_foot_point.py` | Clic du pied réel indépendant du `bottom-center` : bornage, effacement, non-visible, persistance CSV, recalcul `human_only` / `machine_only` / `both_match` / `neither`, refus d'un pied hors image, aucun chiffre si `foot_not_visible` ou `not_annotated`, garde-fou contre le clic sur une autre personne | **vert (nouveau, 12 tests)** |
 
 ## 2.1 Tests de la solution B (pied cliqué)
 
@@ -48,6 +48,8 @@ sans rapport avec cette mission.
 | Persistance des clics et lignes en attente | `test_build_foot_point_rows_records_clicks_and_pending_rows` | vert |
 | Pied non visible sans coordonnées inventées | `test_build_foot_point_rows_marks_not_visible_without_coordinates` | vert |
 | Repère machine chargé depuis le Parquet, fichier absent toléré | `test_load_original_points_maps_samples_and_tolerates_missing_file` | vert |
+| Boîte cible chargée depuis `tracks.parquet`, fichier absent toléré | `test_load_target_boxes_maps_samples_and_tolerates_missing_file` | vert |
+| Refus d'un clic sur une autre personne / au-dessus du pied | `test_foot_click_is_consistent_rejects_another_person` | vert |
 | Recalcul qui confirme l'humain | `test_recompute_at_human_foot_confirms_human_label` | vert |
 | Recalcul qui confirme la machine | `test_recompute_at_human_foot_confirms_machine_label` | vert |
 | Aucun chiffre sans pied visible | `test_recompute_does_not_invent_distance_when_foot_is_not_visible` | vert |
@@ -92,7 +94,7 @@ confirmation visuelle réelle n'y est simulée.
   barre d'aide, et une barre HUD cliquable (`1 POLY`…`Q FIN`) permet d'utiliser
   l'annotateur à la souris quand le focus clavier OpenCV n'est pas capté (avec
   `DEL` pour retirer un segment déjà tracé). Chacun a son test de non-régression ;
-  suite complète portée à **477 passed, 1 skipped** avec les 10 tests du pied cliqué.
+  suite complète portée à **479 passed, 1 skipped** avec les 12 tests du pied cliqué.
 - Correctif supplémentaire : `measured_segments_block()` filtre désormais les
   `NaN` de `shelf_nearest_id` (un `NaN` est truthy en Python et était reporté
   comme identifiant dans le manifeste au lieu du premier vrai segment).
@@ -103,7 +105,7 @@ confirmation visuelle réelle n'y est simulée.
 ## 5. État de clôture logicielle
 
 La fonctionnalité logicielle est implémentée et les intégrations existantes sont
-préservées (477 tests verts). La solution B (clic humain du pied réel) est livrée
+préservées (479 tests verts). La solution B (clic humain du pied réel) est livrée
 avec son interface et son recalcul, mais **aucun clic humain n'a encore été
 enregistré** : `foot_point_review.csv` est absent et le recalcul n'a pas été
 lancé. La validation terrain reste une étape distincte et non réalisée : voir

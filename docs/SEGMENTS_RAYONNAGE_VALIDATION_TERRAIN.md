@@ -112,8 +112,12 @@ sépare le point de la géométrie en demandant à l'humain de cliquer le pied r
 python scripts/annotate_shelf_foot_points.py --reviewer "SABIT Nacera" --review-date "02/12/2026"
 ```
 
-- Un **clic gauche dans l'image** place le pied réel ; le point rouge rappelle le
-  `bottom-center` machine.
+- La **personne cible** est encadrée en orange, avec un guide vertical sous sa
+  boîte ; le point rouge rappelle le `bottom-center` machine.
+- Un **clic gauche dans l'image** place le pied réel. Un clic hors de l'axe de la
+  personne cible (ou au-dessus du bas de sa boîte) est refusé : le message
+  « Hors axe de la personne cible » s'affiche et `SAVE` ne passe pas au suivant.
+  Cela empêche de valider le pied d'une autre personne.
 - `SAVE / SUIVANT` (ou `ENTER`/`S`) enregistre et passe au suivant ; `EFFACER`
   (ou `R`) retire le clic ; `PIED NON VISIBLE` (ou `X`) marque l'absence sans
   inventer de coordonnées ; `PRECEDENT` (ou `P`) revient en arrière ; `QUITTER`
@@ -149,9 +153,12 @@ produire de résultat : aucune distance n'est inventée.
 | Comparaison exploratoire 15 observations | 10 accords / 5 désaccords / 0 ambigu ; **non publiable comme performance** |
 | Désaccords `S011`–`S015` | `bottom_center_at_feet=no`, `geometry_plausible=not_evaluated`, `decision=point_issue` |
 | Géométrie `Reyon_c` | Ni confirmée ni invalidée par ces 5 cas ; aucune modification de `config/shelf_segments_reel.json` |
-| Clics de pied | **`PENDING`** — `foot_point_review.csv` absent, recalcul non lancé |
-| Outillage solution B | Livré : `src/shopsight/foot_point.py`, `scripts/annotate_shelf_foot_points.py`, `scripts/recompute_shelf_foot_distances.py`, `tests/test_foot_point.py` (10 tests) |
+| Premier essai de clics | **Non exploitable** : les 5 clics tombent à 81–433 px de l'axe de la personne cible, dont 4 dans la boîte d'une autre piste ; résultats `neither`, conservés sous `*_attempt1_wrong_person.*`. Aucun résultat publié. |
+| Clics de pied valides | **`PENDING`** — `foot_point_review.csv` retiré du chemin canonique, recalcul à refaire |
+| Outillage solution B | Livré : `src/shopsight/foot_point.py`, `scripts/annotate_shelf_foot_points.py`, `scripts/recompute_shelf_foot_distances.py`, `tests/test_foot_point.py` (12 tests), avec cadre cible et garde-fou anti-mauvais clic |
 | Publication terrain | **Toujours bloquée** ; `distance_m=null`, `v_D` non injecté |
 
-Prochaine action humaine : lancer l'interface, cliquer les pieds de `S011`–`S015`,
-sauvegarder, puis exécuter le recalcul et relire `foot_point_report.md`.
+Prochaine action humaine : relancer l'interface, vérifier le cadre orange de la
+personne cible, cliquer son pied réel (ou marquer `PIED NON VISIBLE` si le pied
+est caché), sauvegarder, puis exécuter le recalcul et relire
+`foot_point_report.md`.

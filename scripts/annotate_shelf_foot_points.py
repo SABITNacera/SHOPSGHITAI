@@ -19,7 +19,9 @@ from shopsight.foot_point import (
     FootPointDraft,
     build_foot_point_rows,
     draw_foot_point,
+    foot_click_is_consistent,
     load_original_points,
+    load_target_boxes,
     read_csv_rows,
     write_csv_rows,
 )
@@ -28,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RUN_DIR = ROOT / "runs" / "20261201T101244Z_becc10"
 DEFAULT_REVIEW_CSV = DEFAULT_RUN_DIR / "human_validation" / "mismatch_review.csv"
 DEFAULT_PARQUET = DEFAULT_RUN_DIR / "shelf_distance.parquet"
+DEFAULT_TRACKS = DEFAULT_RUN_DIR / "tracks.parquet"
 DEFAULT_OUTPUT = DEFAULT_RUN_DIR / "human_validation" / "foot_point_review.csv"
 WINDOW_NAME = "ShopSight - pied reel"
 PANEL_WIDTH = 320
@@ -114,17 +117,17 @@ def _draw_panel(
     )
     cv2.putText(
         canvas,
-        "Clic gauche dans l'image = pied reel.",
+        "Clic gauche = pied de la personne cible.",
         (left, 112),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.42,
+        0.38,
         PANEL_TEXT,
         1,
         cv2.LINE_AA,
     )
     cv2.putText(
         canvas,
-        "Le point rouge est le bottom-center machine.",
+        "Cadre orange = cible ; rouge = machine.",
         (left, 134),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.38,
@@ -246,15 +249,23 @@ def _make_mouse_callback(
     display_width: int,
     scale: float,
     state: dict[str, str | None],
+    target_box: tuple[float, float, float, float] | None = None,
 ):
     def on_mouse(event: int, x: int, y: int, flags: int, param: object) -> None:
         del flags, param
         if event != cv2.EVENT_LBUTTONDOWN:
             return
         if x < display_width:
+            click_x = x / scale
+            click_y = y / scale
+            if target_box is not None and not foot_click_is_consistent(
+                click_x, click_y, target_box
+            ):
+                state["message"] = "Hors axe de la personne cible : reclique son pied."
+                return
             draft.place(
-                x / scale,
-                y / scale,
+                click_x,
+                click_y,
                 width=width,
                 height=height,
             )
@@ -292,6 +303,7 @@ def main() -> int:
     )
     parser.add_argument("--review-csv", type=Path, default=DEFAULT_REVIEW_CSV)
     parser.add_argument("--parquet", type=Path, default=DEFAULT_PARQUET)
+    parser.add_argument("--tracks", type=Path, default=DEFAULT_TRACKS)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--scale", type=float, default=1.5)
     parser.add_argument("--reviewer", default="")
@@ -308,6 +320,7 @@ def main() -> int:
         parser.error(f"aucune ligne dans {args.review_csv}")
     base = args.review_csv.parent
     original_points = load_original_points(source_rows, args.parquet)
+    target_boxes = load_target_boxes(source_rows, args.tracks)
     drafts, image_sizes = _load_existing(args.output)
 
     cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_AUTOSIZE)
@@ -329,6 +342,7 @@ def main() -> int:
         original_point = (
             (original["x"], original["y"]) if original is not None else None
         )
+        target_box = target_boxes.get(sample_id)
 
         display_width = int(round(width * args.scale))
         display_height = int(round(height * args.scale))
@@ -342,6 +356,7 @@ def main() -> int:
                 display_width=display_width,
                 scale=args.scale,
                 state=state,
+                target_box=target_box,
             ),
         )
 
@@ -350,6 +365,7 @@ def main() -> int:
                 frame,
                 draft,
                 original_point=original_point,
+                target_box=target_box,
             )
             image = cv2.resize(
                 annotated,
@@ -430,6 +446,13 @@ def main() -> int:
             if action == "save":
                 if not draft.has_point:
                     state["message"] = "Clique d'abord le pied, ou marque non visible."
+                    continue
+                if target_box is not None and not foot_click_is_consistent(
+                    float(draft.x), float(draft.y), target_box
+                ):
+                    state["message"] = (
+                        "Clic hors de la personne cible : reclique son pied."
+                    )
                     continue
                 _save(
                     args.output,

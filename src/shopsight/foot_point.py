@@ -105,9 +105,39 @@ def draw_foot_point(
     draft: FootPointDraft,
     *,
     original_point: tuple[float, float] | None = None,
+    target_box: tuple[float, float, float, float] | None = None,
 ) -> np.ndarray:
-    """Dessine le pied cliqué et le déplacement depuis le point machine."""
+    """Dessine la cible, le pied cliqué et le déplacement depuis le point machine."""
     rendered = frame.copy()
+    if target_box is not None:
+        x1, y1, x2, y2 = (int(round(value)) for value in target_box)
+        cv2.rectangle(
+            rendered,
+            (x1, y1),
+            (x2, y2),
+            (0, 165, 255),
+            2,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            rendered,
+            "PERSONNE CIBLE",
+            (max(0, x1 - 2), max(12, y1 - 6)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.38,
+            (0, 165, 255),
+            1,
+            cv2.LINE_AA,
+        )
+        axis_x = (x1 + x2) // 2
+        cv2.line(
+            rendered,
+            (axis_x, max(0, y2)),
+            (axis_x, rendered.shape[0] - 1),
+            (0, 165, 255),
+            1,
+            cv2.LINE_AA,
+        )
     if original_point is not None:
         ox, oy = (int(round(value)) for value in original_point)
         cv2.circle(rendered, (ox, oy), 5, (0, 0, 255), -1, cv2.LINE_AA)
@@ -229,6 +259,70 @@ def load_original_points(
         if sample_id and key in lookup:
             originals[sample_id] = dict(lookup[key])
     return originals
+
+
+def load_target_boxes(
+    rows: Sequence[Mapping[str, str]],
+    parquet_path: str | Path,
+) -> dict[str, tuple[float, float, float, float]]:
+    """Retrouve la boîte englobante de la personne cible de chaque échantillon.
+
+    Le Parquet est optionnel : sans lui, l'interface n'affiche ni cadre ni guide.
+    """
+    target = Path(parquet_path)
+    if not target.is_file():
+        return {}
+    frame = pd.read_parquet(
+        target,
+        columns=["frame_idx", "track_id", "x1", "y1", "x2", "y2"],
+    )
+    frame = frame.dropna(subset=["x1", "y1", "x2", "y2"]).drop_duplicates(
+        subset=["frame_idx", "track_id"], keep="first"
+    )
+    lookup = {
+        (int(row.frame_idx), int(row.track_id)): (
+            float(row.x1),
+            float(row.y1),
+            float(row.x2),
+            float(row.y2),
+        )
+        for row in frame.itertuples(index=False)
+    }
+    boxes: dict[str, tuple[float, float, float, float]] = {}
+    for row in rows:
+        sample_id = str(row.get("sample_id", "")).strip()
+        try:
+            key = (
+                int(str(row.get("frame_idx", ""))),
+                int(str(row.get("track_id", ""))),
+            )
+        except ValueError:
+            continue
+        if sample_id and key in lookup:
+            boxes[sample_id] = lookup[key]
+    return boxes
+
+
+def foot_click_is_consistent(
+    x: float,
+    y: float,
+    target_box: Sequence[float],
+    *,
+    min_tolerance_px: float = 60.0,
+    width_factor: float = 1.5,
+) -> bool:
+    """Vérifie que le clic reste sur l'axe de la personne cible.
+
+    Le cadre peut ne couvrir que le haut du corps : le pied doit donc être sous
+    le bas de la boîte, avec une tolérance horizontale proportionnelle à sa
+    largeur. Ce garde-fou empêche de valider le pied d'une autre personne.
+    """
+    x1, _y1, x2, y2 = (float(value) for value in target_box)
+    center_x = (x1 + x2) / 2.0
+    tolerance = max(min_tolerance_px, width_factor * max(0.0, x2 - x1))
+    if abs(float(x) - center_x) > tolerance:
+        return False
+    return float(y) >= y2 - 5.0
 
 
 def _format_coordinate(value: float | None) -> str:
