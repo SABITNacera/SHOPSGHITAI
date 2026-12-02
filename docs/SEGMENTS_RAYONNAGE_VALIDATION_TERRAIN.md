@@ -1,12 +1,21 @@
 # Validations terrain restantes — segments de rayonnage
 
-Date : 2026-11-30. Statut : **logiciel livré, résultat terrain non publiable**.
+Date : 2026-12-02. Statut : **logiciel livré, interface de clic du pied prête,
+résultat terrain non publiable**.
 
 L'image jointe `C:\Users\win\Pictures\Trait_distance.jpg` (634×360) a été reçue et
 rôle confirmé par l'auteur : « preuve visuelle à joindre ». Le modèle ne peut pas en
 lire le contenu visuel ; **aucune coordonnée n'en a été déduite et aucune
 confirmation visuelle réelle n'a été déclarée**. Le fichier n'a pas été copié dans
 le dépôt : seul le mécanisme de référence de preuve est implémenté.
+
+La comparaison exploratoire du 2026-12-01 a produit **10/15 accords, 5 désaccords,
+0 ambigu** sur 15 observations. Les 5 désaccords (`S011`–`S015`) sont classés
+`point_issue` : le point `bottom-center` machine tombe sur l'épaule, le buste, le
+haut du dos ou la tête, jamais aux pieds. La géométrie de `Reyon_c` n'a donc été
+ni confirmée ni invalidée par cet échantillon. Ces 10/15 ne sont **pas une
+performance** : 13/15 observations portent une réserve de point. Pour trancher,
+la solution B (clic humain du pied réel) reste à exécuter.
 
 ## 1. Étapes encore à réaliser sur le terrain
 
@@ -19,7 +28,7 @@ le dépôt : seul le mécanisme de référence de preuve est implémenté.
 | 5 | Vérifier qu'aucune extrémité n'a été déplacée après confirmation | Auteur | Un déplacement remet automatiquement `visual_confirmed=false` ; le cas échéant, refaire l'étape 4 | oui |
 | 6 | Fournir explicitement `d_ref` (`--shelf-d-ref`) si un score de proximité est souhaité | Auteur | Valeur positive et finie, justifiée par le protocole ; sans elle, `shelf_proximity_score` reste `null` | non (distance utilisable, score non) |
 | 7 | Lancer le pipeline avec `--shelf-segments <JSON>` et contrôler le bloc manifeste | Auteur | `status=MEASURED`, `shelf_visual_confirmed=true`, `shelf_segments_count` = nombre de segments publiables, `distance_m=null` | oui |
-| 8 | Comparer visuellement `shelf_nearest_id` sur quelques frames avec le rayonnage réellement le plus proche du pied de la boîte | Auteur | Accord sur un échantillon documenté ; tout désaccord relance les étapes 2–4 | oui |
+| 8 | Comparer visuellement `shelf_nearest_id` sur quelques frames avec le rayonnage réellement le plus proche du pied de la boîte, puis cliquer le pied réel des désaccords (solution B) | Auteur | Accord documenté, ou désaccords arbitrés au pied cliqué ; tout défaut de tracé relance les étapes 2–4 | oui |
 | 9 | Décider séparément de la calibration mètres et d'une éventuelle injection du score dans la fusion DST/M3 | Auteur / scientifique | Décision arbitrée et tracée ; hors de cette mission | non (reporté) |
 
 ## 2. Ce qui reste interdit tant que les étapes 1–8 ne sont pas faites
@@ -41,12 +50,13 @@ le dépôt : seul le mécanisme de référence de preuve est implémenté.
 
 | Validation | État |
 |---|---|
-| A — validation géométrique automatique | **Implémentée et testée** ; à appliquer aux coordonnées réelles (étapes 1–3) |
-| B — confirmation visuelle humaine | **Mécanisme implémenté** (note + preuve + révocation sur déplacement) ; **pas encore effectuée par un humain** sur la vidéo source |
+| A — validation géométrique automatique | **Appliquée** : 6 segments de `config/shelf_segments_reel.json` en `geometry_valid=true`, résolution 634×360 |
+| B — confirmation visuelle humaine | **Effectuée par l'auteur** sur les 6 segments de `config/shelf_segments_reel.json` (note + preuve `config/shelf_segments_reel_evidence.png`) ; `Reyon_c` ni confirmé ni invalidé par les 5 désaccords, qui relèvent du point de mesure |
+| C — pied réel cliqué (solution B) | **Interface livrée et testée** ; **clics humains `S011`–`S015` non encore enregistrés** (`foot_point_review.csv` absent) |
 | `d_ref` explicite | Mécanisme prêt, aucune valeur numérique par défaut ; valeur terrain à fournir si le score est souhaité |
 | Calibration mètres | **Reportée** (`distance_m=null`) |
 | Injection du score dans DST/M3 | **Reportée** ; `v_D` historique inchangé |
-| Publication terrain | **Bloquée** tant que A et B ne sont pas réunis |
+| Publication terrain | **Bloquée** tant que les pieds cliqués et l'arbitrage final ne sont pas disponibles |
 
 ## 4. Commandes de mise en œuvre
 
@@ -91,3 +101,57 @@ python -m shopsight.cli run \
 Sans `--shelf-d-ref`, la distance est calculée mais `shelf_proximity_score` reste
 `null`. Sans segments confirmés visuellement, le bloc `shelf_line_distance` reste
 `PENDING` et aucun `shelf_distance.parquet` n'est écrit.
+
+### 4.3 Solution B — clic humain du pied réel (à exécuter)
+
+La comparaison au `bottom-center` ne permet pas de trancher les 5 désaccords
+`S011`–`S015` : le point machine est ailleurs que sur le pied. La solution B
+sépare le point de la géométrie en demandant à l'humain de cliquer le pied réel.
+
+```bash
+python scripts/annotate_shelf_foot_points.py --reviewer "SABIT Nacera" --review-date "02/12/2026"
+```
+
+- Un **clic gauche dans l'image** place le pied réel ; le point rouge rappelle le
+  `bottom-center` machine.
+- `SAVE / SUIVANT` (ou `ENTER`/`S`) enregistre et passe au suivant ; `EFFACER`
+  (ou `R`) retire le clic ; `PIED NON VISIBLE` (ou `X`) marque l'absence sans
+  inventer de coordonnées ; `PRECEDENT` (ou `P`) revient en arrière ; `QUITTER`
+  (ou `ESC`) sauvegarde et ferme. Les boutons sont cliquables à la souris pour
+  éviter les problèmes de focus clavier OpenCV.
+- Sortie : `runs/20261201T101244Z_becc10/human_validation/foot_point_review.csv`.
+
+Recalcul headless, une fois les clics faits :
+
+```bash
+python scripts/recompute_shelf_foot_distances.py
+```
+
+Sorties : `foot_point_results.csv` et `foot_point_report.md`, avec
+`distance_px` et `distance_norm_diag` uniquement — **aucune conversion en
+mètres**. Lecture :
+
+| `comparison_at_foot` | Interprétation |
+|---|---|
+| `human_only` | Au pied cliqué, le plus proche est le segment humain : le point `bottom-center` déplaçait le résultat. |
+| `machine_only` | Au pied cliqué, le plus proche reste le segment machine : l'identification humaine est à réexaminer. |
+| `both_match` | Humain, machine et pied concordent. |
+| `neither` | Un troisième segment est le plus proche au pied. |
+| `foot_not_visible` / `not_annotated` | Aucun chiffre calculé. |
+
+Tant que `foot_point_review.csv` n'existe pas, le recalcul s'arrête sans
+produire de résultat : aucune distance n'est inventée.
+
+## 5. Point d'étape du 2026-12-02
+
+| Élément | État |
+|---|---|
+| Comparaison exploratoire 15 observations | 10 accords / 5 désaccords / 0 ambigu ; **non publiable comme performance** |
+| Désaccords `S011`–`S015` | `bottom_center_at_feet=no`, `geometry_plausible=not_evaluated`, `decision=point_issue` |
+| Géométrie `Reyon_c` | Ni confirmée ni invalidée par ces 5 cas ; aucune modification de `config/shelf_segments_reel.json` |
+| Clics de pied | **`PENDING`** — `foot_point_review.csv` absent, recalcul non lancé |
+| Outillage solution B | Livré : `src/shopsight/foot_point.py`, `scripts/annotate_shelf_foot_points.py`, `scripts/recompute_shelf_foot_distances.py`, `tests/test_foot_point.py` (9 tests) |
+| Publication terrain | **Toujours bloquée** ; `distance_m=null`, `v_D` non injecté |
+
+Prochaine action humaine : lancer l'interface, cliquer les pieds de `S011`–`S015`,
+sauvegarder, puis exécuter le recalcul et relire `foot_point_report.md`.
