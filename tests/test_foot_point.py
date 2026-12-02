@@ -1,0 +1,241 @@
+"""Tests headless du clic de pied et du recalcul des distances.
+
+Aucune image de terrain n'est nécessaire : les coordonnées sont des fixtures
+synthétiques. L'interface OpenCV est testée par ses fonctions pures.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from shopsight.foot_point import (
+    FOOT_REVIEW_COLUMNS,
+    FootPointDraft,
+    build_foot_point_rows,
+    draw_foot_point,
+    read_csv_rows,
+    recompute_foot_results,
+    summarize_foot_results,
+    write_csv_rows,
+)
+from shopsight.geometry import ShelfSegmentGeometry, ShelfSegmentSet
+
+WIDTH, HEIGHT = 160, 100
+
+
+def _segment(
+    segment_id: str,
+    *,
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    zone_id: int = 0,
+) -> ShelfSegmentGeometry:
+    return ShelfSegmentGeometry.model_validate(
+        {
+            "segment_id": segment_id,
+            "zone_layer": "commercial",
+            "zone_id": zone_id,
+            "x1": x1,
+            "y1": y1,
+            "x2": x2,
+            "y2": y2,
+            "geometry_valid": True,
+            "visual_confirmed": True,
+            "visual_evidence_ref": "fixture-evidence.png",
+            "visual_confirmation_note": "fixture de test",
+        }
+    )
+
+
+def _segment_set() -> ShelfSegmentSet:
+    return ShelfSegmentSet(
+        video_width=WIDTH,
+        video_height=HEIGHT,
+        segments=[
+            _segment("haut", x1=0.0, y1=0.0, x2=1.0, y2=0.0),
+            _segment("bas", x1=0.0, y1=0.9, x2=1.0, y2=0.9),
+        ],
+    )
+
+
+def _source_row() -> dict[str, str]:
+    return {
+        "sample_id": "S011",
+        "frame_idx": "26",
+        "track_id": "9",
+        "evidence_path": "evidence/S011.jpg",
+        "human_segment_id": "bas",
+        "machine_segment_id": "haut",
+        "reviewer": "SABIT Nacera",
+        "review_date": "12/01/2026",
+        "review_note": "pied réel cliqué",
+    }
+
+
+def _review_row(
+    *,
+    foot_x: str = "10.00",
+    foot_y: str = "90.00",
+    visible: str = "yes",
+) -> dict[str, str]:
+    return {
+        **_source_row(),
+        "image_width": str(WIDTH),
+        "image_height": str(HEIGHT),
+        "human_foot_x": foot_x,
+        "human_foot_y": foot_y,
+        "foot_visible": visible,
+    }
+
+
+def test_foot_point_draft_clamps_clears_and_marks_not_visible() -> None:
+    draft = FootPointDraft()
+    assert draft.has_point is False
+    assert draft.foot_visible is True
+
+    draft.place(-10.0, 150.0, width=WIDTH, height=HEIGHT)
+    assert draft.x == 0.0
+    assert draft.y == float(HEIGHT - 1)
+    assert draft.has_point is True
+
+    draft.mark_not_visible()
+    assert draft.has_point is False
+    assert draft.foot_visible is False
+
+    draft.place(80.0, 80.0, width=WIDTH, height=HEIGHT)
+    assert draft.foot_visible is True
+    draft.clear()
+    assert draft.has_point is False
+    assert draft.foot_visible is True
+
+
+def test_draw_foot_point_does_not_mutate_source_frame() -> None:
+    frame = np.full((HEIGHT, WIDTH, 3), 40, dtype=np.uint8)
+    original = frame.copy()
+    draft = FootPointDraft()
+    draft.place(40.0, 90.0, width=WIDTH, height=HEIGHT)
+
+    rendered = draw_foot_point(frame, draft, original_point=(40.0, 10.0))
+
+    assert rendered is not frame
+    np.testing.assert_array_equal(frame, original)
+    assert not np.array_equal(rendered, original)
+
+
+def test_build_foot_point_rows_records_clicks_and_pending_rows() -> None:
+    rows = [
+        _source_row(),
+        {**_source_row(), "sample_id": "S012"},
+    ]
+    drafts = {
+        "S011": FootPointDraft(),
+        "S012": FootPointDraft(),
+    }
+    drafts["S011"].place(12.345, 67.891, width=WIDTH, height=HEIGHT)
+
+    built = build_foot_point_rows(
+        rows,
+        drafts,
+        {"S011": (WIDTH, HEIGHT)},
+        reviewer="fallback",
+        review_date="01/01/2026",
+    )
+
+    assert built[0]["foot_visible"] == "yes"
+    assert built[0]["human_foot_x"] == "12.35"
+    assert built[0]["human_foot_y"] == "67.89"
+    assert built[0]["reviewer"] == "SABIT Nacera"
+    assert built[1]["foot_visible"] == ""
+    assert built[1]["human_foot_x"] == ""
+
+
+def test_build_foot_point_rows_marks_not_visible_without_coordinates() -> None:
+    draft = FootPointDraft()
+    draft.mark_not_visible()
+
+    built = build_foot_point_rows(
+        [_source_row()],
+        {"S011": draft},
+        {"S011": (WIDTH, HEIGHT)},
+    )
+
+    assert built[0]["foot_visible"] == "no"
+    assert built[0]["human_foot_x"] == ""
+    assert built[0]["human_foot_y"] == ""
+
+
+def test_recompute_at_human_foot_confirms_human_label() -> None:
+    results = recompute_foot_results(
+        [_review_row()],
+        _segment_set(),
+        {"S011": {"x": 10.0, "y": 10.0}},
+    )
+
+    row = results[0]
+    assert row["nearest_at_human_foot"] == "bas"
+    assert row["comparison_at_foot"] == "human_only"
+    assert row["distance_to_human_segment_px"] == "0.000000"
+    assert row["distance_to_machine_segment_px"] == "90.000000"
+    assert row["point_shift_px"] == "80.000000"
+    assert row["machine_point_x"] == "10.00"
+    assert row["machine_point_y"] == "10.00"
+
+
+def test_recompute_at_human_foot_confirms_machine_label() -> None:
+    results = recompute_foot_results(
+        [_review_row(foot_y="0.00")],
+        _segment_set(),
+        {"S011": {"x": 10.0, "y": 10.0}},
+    )
+
+    row = results[0]
+    assert row["nearest_at_human_foot"] == "haut"
+    assert row["comparison_at_foot"] == "machine_only"
+    assert row["distance_to_human_segment_px"] == "90.000000"
+    assert row["distance_to_machine_segment_px"] == "0.000000"
+
+
+def test_recompute_does_not_invent_distance_when_foot_is_not_visible() -> None:
+    results = recompute_foot_results(
+        [
+            _review_row(visible="no", foot_x="", foot_y=""),
+            _review_row(foot_x="", foot_y="", visible=""),
+        ],
+        _segment_set(),
+        {},
+    )
+
+    assert results[0]["comparison_at_foot"] == "foot_not_visible"
+    assert results[0]["nearest_at_human_foot"] == ""
+    assert results[0]["distance_px"] == ""
+    assert results[1]["comparison_at_foot"] == "not_annotated"
+
+
+def test_recompute_rejects_foot_outside_image() -> None:
+    with pytest.raises(ValueError, match="pied hors image"):
+        recompute_foot_results(
+            [_review_row(foot_x="500.00")],
+            _segment_set(),
+            {},
+        )
+
+
+def test_foot_point_csv_roundtrip_and_summary(tmp_path: Path) -> None:
+    built = build_foot_point_rows(
+        [_source_row()],
+        {"S011": FootPointDraft(10.0, 90.0)},
+        {"S011": (WIDTH, HEIGHT)},
+    )
+    target = tmp_path / "foot_point_review.csv"
+    write_csv_rows(target, FOOT_REVIEW_COLUMNS, built)
+
+    loaded = read_csv_rows(target)
+    assert loaded == built
+
+    results = recompute_foot_results(loaded, _segment_set(), {})
+    assert summarize_foot_results(results) == {"human_only": 1}
