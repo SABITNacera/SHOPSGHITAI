@@ -18,6 +18,14 @@ from shopsight.geometry.distance import (
     project_to_segment,
     shelf_proximity_vd,
 )
+from shopsight.geometry.ground_plane import (
+    GroundPlaneCalibration,
+    apply_homography,
+    compute_homography,
+    control_point_errors_m,
+    load_ground_plane,
+    planar_distance_m,
+)
 from shopsight.geometry.shelf_line import ShelfLineGeometry
 from shopsight.geometry.shelf_segments import ShelfSegmentGeometry, ShelfSegmentSet
 from shopsight.geometry.validation import (
@@ -30,18 +38,24 @@ from shopsight.geometry.validation import (
 
 __all__ = [
     "GeometryValidationError",
+    "GroundPlaneCalibration",
     "ShelfDistanceResult",
     "ShelfLineGeometry",
     "ShelfSegmentGeometry",
     "ShelfSegmentSet",
+    "apply_homography",
     "bottom_center",
+    "compute_homography",
     "compute_shelf_distance",
     "compute_shelf_distance_from_point",
     "compute_zone_shelf_distance",
     "compute_zone_shelf_distance_from_point",
+    "control_point_errors_m",
+    "load_ground_plane",
     "load_shelf_line",
     "load_shelf_segment_set",
     "normalized_distance",
+    "planar_distance_m",
     "project_to_normalized_segment",
     "project_to_segment",
     "shelf_proximity_vd",

@@ -11,7 +11,9 @@ Date : 2026-12-02. Environnement : `.venv` du projet, Python 3.13, pytest, Ruff.
 | `pytest -o addopts='' -q --tb=short tests/test_shelf_distance.py tests/test_pipeline_shelf_distance.py tests/test_shelf_annotation.py tests/test_zone_annotator_tools.py` | **44 passed** (non-régression D-42 → D-45) |
 | `pytest -o addopts='' -q --tb=short tests/test_foot_point.py` | **13 passed** (solution B, clic du pied) |
 | `pytest -o addopts='' -q --tb=short tests/test_geometry_audit.py` | **11 passed** (pack d'audit géométrique + lecteur guidé) |
-| `pytest -o addopts='' -q --tb=short` (suite complète, streaming non suivi inclus) | **491 passed, 1 skipped** |
+| `pytest -o addopts='' -q --tb=short tests/test_shelf_kpi.py` | **7 passed** (KPI terrain : Wilson, inclusions, exclusions) |
+| `pytest -o addopts='' -q --tb=short tests/test_ground_plane.py` | **8 passed** (homographie du plan sol) |
+| `pytest -o addopts='' -q --tb=short` (suite complète, streaming non suivi inclus) | **506 passed, 1 skipped** |
 | `ruff check src/shopsight/foot_point.py scripts/annotate_shelf_foot_points.py scripts/recompute_shelf_foot_distances.py tests/test_foot_point.py` | **All checks passed** |
 | `ruff check src tests scripts` | **All checks passed** |
 | `py_compile` sur les 4 fichiers Python de la solution B | **OK, aucune erreur** |
@@ -78,6 +80,21 @@ Le lecteur guidé n'invente aucune décision : une ligne sans appui reste
 `pending`. Le verdict réel du 2026-12-03 est dans `geometry_audit_decisions.csv`
 (6 `confirmed`) ; il n'est pas simulé par les tests.
 
+## 2.3 Tests du KPI et de la calibration sol
+
+| Propriété | Test | Résultat |
+|---|---|---|
+| Intervalle de Wilson et bornes | `test_wilson_interval_known_value`, `test_wilson_interval_rejects_invalid_bounds`, `test_wilson_interval_stays_in_unit_range` | vert |
+| Inclusions et exclusions pré-enregistrées | `test_exclusion_reason_requires_a_visible_foot`, `test_summarize_counts_agreements_and_exclusions` | vert |
+| CSV par observation | `test_kpi_rows_mark_inclusion_and_agreement` | vert |
+| Portée explicite du rapport | `test_report_is_explicit_about_scope_and_exclusions` | vert |
+| Homographie image → plan sol | `test_homography_maps_known_points`, `test_planar_distance_uses_meters_of_the_world_plane` | vert |
+| Points de contrôle et refus dégénérés | `test_control_point_errors_do_not_invent_accuracy`, `test_compute_homography_rejects_degenerate_inputs`, `test_apply_homography_rejects_invalid_points` | vert |
+| Chargement JSON strict | `test_load_ground_plane_recomputes_the_homography`, `test_load_ground_plane_rejects_invalid_payloads`, `test_calibration_rejects_invalid_dimensions` | vert |
+
+Aucune mesure terrain n'est simulée : les points d'homographie sont synthétiques
+et `distance_m` reste `null` tant qu'aucune calibration réelle n'est fournie.
+
 ## 3. Tests additionnels demandés
 
 | Propriété | Test | Résultat |
@@ -113,8 +130,9 @@ confirmation visuelle réelle n'y est simulée.
   barre d'aide, et une barre HUD cliquable (`1 POLY`…`Q FIN`) permet d'utiliser
   l'annotateur à la souris quand le focus clavier OpenCV n'est pas capté (avec
   `DEL` pour retirer un segment déjà tracé). Chacun a son test de non-régression ;
-  suite complète portée à **491 passed, 1 skipped** avec les 13 tests du pied
-  cliqué et les 11 tests d'audit géométrique.
+  suite complète portée à **506 passed, 1 skipped** avec les 13 tests du pied
+  cliqué, les 11 tests d'audit géométrique, les 7 tests du KPI et les 8 tests de
+  calibration sol.
 - Correctif supplémentaire : `measured_segments_block()` filtre désormais les
   `NaN` de `shelf_nearest_id` (un `NaN` est truthy en Python et était reporté
   comme identifiant dans le manifeste au lieu du premier vrai segment).
@@ -125,10 +143,12 @@ confirmation visuelle réelle n'y est simulée.
 ## 5. État de clôture logicielle
 
 La fonctionnalité logicielle est implémentée et les intégrations existantes sont
-préservées (491 tests verts). La solution B (clic humain du pied réel) est livrée
+préservées (506 tests verts). La solution B (clic humain du pied réel) est livrée
 et **exécutée le 2026-12-03** : `foot_point_review.csv` contient 4 clics
 acceptés par le garde-fou (`S011`, `S012`, `S014`, `S015`) et 1 `PIED NON VISIBLE`
 (`S013`) ; le recalcul produit `human_only` 4 et `foot_not_visible` 1. `S013`
 reste non arbitré. L'audit géométrique direct du 2026-12-03 confirme les 6
-segments, dont `Reyon_c` (frame 26, tolérance 14,58 px). Aucun KPI terrain n'est
-publié : voir `docs/SEGMENTS_RAYONNAGE_VALIDATION_TERRAIN.md`.
+segments, dont `Reyon_c` (frame 26, tolérance 14,58 px). Le protocole KPI est figé
+(`docs/SEGMENTS_RAYONNAGE_KPI_TERRAIN.md`) et le socle d'homographie du plan sol
+est livré (`src/shopsight/geometry/ground_plane.py`), sans mesure réelle. Aucun
+KPI terrain n'est publié : voir `docs/SEGMENTS_RAYONNAGE_VALIDATION_TERRAIN.md`.
