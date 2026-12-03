@@ -10,7 +10,8 @@ Date : 2026-12-02. Environnement : `.venv` du projet, Python 3.13, pytest, Ruff.
 | `pytest -o addopts='' -q --tb=short tests/test_pipeline_shelf_segments.py` | **6 passed** |
 | `pytest -o addopts='' -q --tb=short tests/test_shelf_distance.py tests/test_pipeline_shelf_distance.py tests/test_shelf_annotation.py tests/test_zone_annotator_tools.py` | **44 passed** (non-régression D-42 → D-45) |
 | `pytest -o addopts='' -q --tb=short tests/test_foot_point.py` | **13 passed** (solution B, clic du pied) |
-| `pytest -o addopts='' -q --tb=short` (suite complète, streaming non suivi inclus) | **480 passed, 1 skipped** |
+| `pytest -o addopts='' -q --tb=short tests/test_geometry_audit.py` | **11 passed** (pack d'audit géométrique + lecteur guidé) |
+| `pytest -o addopts='' -q --tb=short` (suite complète, streaming non suivi inclus) | **491 passed, 1 skipped** |
 | `ruff check src/shopsight/foot_point.py scripts/annotate_shelf_foot_points.py scripts/recompute_shelf_foot_distances.py tests/test_foot_point.py` | **All checks passed** |
 | `ruff check src tests scripts` | **All checks passed** |
 | `py_compile` sur les 4 fichiers Python de la solution B | **OK, aucune erreur** |
@@ -61,6 +62,22 @@ Ces tests utilisent des fixtures synthétiques. Les clics humains réels sont
 enregistrés séparément dans `foot_point_review.csv` ; ils ne sont pas simulés par
 les tests.
 
+## 2.2 Tests de l'audit géométrique (D-47)
+
+| Propriété | Test | Résultat |
+|---|---|---|
+| Parsing des frames (dédoublonnage, bornes) | `test_parse_frame_indices_dedup_and_order`, `test_parse_frame_indices_rejects_invalid_values` | vert |
+| Tolérance proportionnelle à la diagonale | `test_tolerance_px_is_a_diagonal_ratio` | vert |
+| Recadrage borné à l'image | `test_crop_window_contains_segment_and_stays_in_image`, `test_crop_window_clamps_at_borders` | vert |
+| Champs humains vides par contrat | `test_audit_columns_keep_human_fields_empty_by_contract` | vert |
+| Groupement par segment et ordre stable | `test_group_by_segment_preserves_order_and_skips_blank_ids` | vert |
+| Mise à l'échelle et pointillés du lecteur | `test_fit_scale_fits_both_dimensions`, `test_dashed_segments_cover_the_line_and_reject_degenerate_input` | vert |
+| Mapping fenêtre et repli de résolution | `test_to_display_maps_and_clamps_to_the_window`, `test_video_size_falls_back_when_frames_are_missing` | vert |
+
+Le lecteur guidé n'invente aucune décision : une ligne sans appui reste
+`pending`. Le verdict réel du 2026-12-03 est dans `geometry_audit_decisions.csv`
+(6 `confirmed`) ; il n'est pas simulé par les tests.
+
 ## 3. Tests additionnels demandés
 
 | Propriété | Test | Résultat |
@@ -96,7 +113,8 @@ confirmation visuelle réelle n'y est simulée.
   barre d'aide, et une barre HUD cliquable (`1 POLY`…`Q FIN`) permet d'utiliser
   l'annotateur à la souris quand le focus clavier OpenCV n'est pas capté (avec
   `DEL` pour retirer un segment déjà tracé). Chacun a son test de non-régression ;
-  suite complète portée à **480 passed, 1 skipped** avec les 13 tests du pied cliqué.
+  suite complète portée à **491 passed, 1 skipped** avec les 13 tests du pied
+  cliqué et les 11 tests d'audit géométrique.
 - Correctif supplémentaire : `measured_segments_block()` filtre désormais les
   `NaN` de `shelf_nearest_id` (un `NaN` est truthy en Python et était reporté
   comme identifiant dans le manifeste au lieu du premier vrai segment).
@@ -107,9 +125,10 @@ confirmation visuelle réelle n'y est simulée.
 ## 5. État de clôture logicielle
 
 La fonctionnalité logicielle est implémentée et les intégrations existantes sont
-préservées (480 tests verts). La solution B (clic humain du pied réel) est livrée
+préservées (491 tests verts). La solution B (clic humain du pied réel) est livrée
 et **exécutée le 2026-12-03** : `foot_point_review.csv` contient 4 clics
 acceptés par le garde-fou (`S011`, `S012`, `S014`, `S015`) et 1 `PIED NON VISIBLE`
 (`S013`) ; le recalcul produit `human_only` 4 et `foot_not_visible` 1. `S013`
-reste non arbitré. Aucun KPI terrain n'est publié : voir
-`docs/SEGMENTS_RAYONNAGE_VALIDATION_TERRAIN.md`.
+reste non arbitré. L'audit géométrique direct du 2026-12-03 confirme les 6
+segments, dont `Reyon_c` (frame 26, tolérance 14,58 px). Aucun KPI terrain n'est
+publié : voir `docs/SEGMENTS_RAYONNAGE_VALIDATION_TERRAIN.md`.
