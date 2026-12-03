@@ -108,7 +108,8 @@ confirmation visuelle réelle n'y est simulée.
 
 La fonctionnalité logicielle est implémentée et les intégrations existantes sont
 préservées (480 tests verts). La solution B (clic humain du pied réel) est livrée
-et **exécutée le 2026-12-03** : `foot_point_review.csv` contient 5 clics
-acceptés par le garde-fou (`S011`–`S015`) ; le recalcul produit `human_only` 4 et
-`machine_only` 1 (`S013`). Ce dernier cas reste à réexaminer. Aucun KPI terrain
-n'est publié : voir `docs/SEGMENTS_RAYONNAGE_VALIDATION_TERRAIN.md`.
+et **exécutée le 2026-12-03** : `foot_point_review.csv` contient 4 clics
+acceptés par le garde-fou (`S011`, `S012`, `S014`, `S015`) et 1 `PIED NON VISIBLE`
+(`S013`) ; le recalcul produit `human_only` 4 et `foot_not_visible` 1. `S013`
+reste non arbitré. Aucun KPI terrain n'est publié : voir
+`docs/SEGMENTS_RAYONNAGE_VALIDATION_TERRAIN.md`.
