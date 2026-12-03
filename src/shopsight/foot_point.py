@@ -107,7 +107,11 @@ def draw_foot_point(
     original_point: tuple[float, float] | None = None,
     target_box: tuple[float, float, float, float] | None = None,
 ) -> np.ndarray:
-    """Dessine la cible, le pied cliqué et le déplacement depuis le point machine."""
+    """Dessine la cible, le pied cliqué et le déplacement depuis le point machine.
+
+    Aucun texte d'instruction n'est écrit dans l'image : il masquerait les
+    clients. Les consignes restent dans le panneau latéral.
+    """
     rendered = frame.copy()
     if target_box is not None:
         x1, y1, x2, y2 = (int(round(value)) for value in target_box)
@@ -115,16 +119,6 @@ def draw_foot_point(
             rendered,
             (x1, y1),
             (x2, y2),
-            (0, 165, 255),
-            2,
-            cv2.LINE_AA,
-        )
-        cv2.putText(
-            rendered,
-            "PERSONNE CIBLE",
-            (max(0, x1 - 2), max(12, y1 - 6)),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.38,
             (0, 165, 255),
             1,
             cv2.LINE_AA,
@@ -141,28 +135,8 @@ def draw_foot_point(
     if original_point is not None:
         ox, oy = (int(round(value)) for value in original_point)
         cv2.circle(rendered, (ox, oy), 5, (0, 0, 255), -1, cv2.LINE_AA)
-        cv2.putText(
-            rendered,
-            "POINT MACHINE",
-            (max(0, ox + 7), max(12, oy - 7)),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.35,
-            (0, 0, 255),
-            1,
-            cv2.LINE_AA,
-        )
 
     if not draft.has_point:
-        cv2.putText(
-            rendered,
-            "CLIQUER LE PIED REEL",
-            (10, rendered.shape[0] - 12),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.5,
-            (0, 255, 255),
-            1,
-            cv2.LINE_AA,
-        )
         return rendered
 
     px = int(round(float(draft.x)))
@@ -186,16 +160,6 @@ def draw_foot_point(
         cv2.LINE_AA,
     )
     cv2.circle(rendered, (px, py), 4, (0, 255, 0), -1, cv2.LINE_AA)
-    cv2.putText(
-        rendered,
-        f"PIED x={px} y={py}",
-        (max(0, px - 60), min(rendered.shape[0] - 8, py + 20)),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.4,
-        (0, 255, 0),
-        1,
-        cv2.LINE_AA,
-    )
     return rendered
 
 

@@ -114,6 +114,8 @@ python scripts/annotate_shelf_foot_points.py --reviewer "SABIT Nacera" --review-
 
 - La **personne cible** est encadrée en orange, avec un guide vertical sous sa
   boîte ; le point rouge rappelle le `bottom-center` machine.
+- Aucun texte d'instruction n'est écrit dans l'image : les consignes restent dans
+  le panneau latéral pour ne pas masquer les clients ni leurs pieds.
 - Un **clic gauche dans l'image** place le pied réel. Un clic hors de l'axe de la
   personne cible (ou au-dessus du bas de sa boîte) est refusé : le message
   « Hors axe de la personne cible » s'affiche et `SAVE` ne passe pas au suivant.
