@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from scripts.annotate_shelf_foot_points import _hit_tab, _wrap_text
 
 from shopsight.foot_point import (
     FOOT_REVIEW_COLUMNS,
@@ -252,6 +253,19 @@ def test_load_original_points_maps_samples_and_tolerates_missing_file(
     assert originals["S011"] == {"x": 10.0, "y": 30.0}
     assert originals["S012"] == {"x": 20.0, "y": 40.0}
     assert load_original_points(rows, tmp_path / "absent.parquet") == {}
+
+
+def test_panel_tab_hit_and_message_wrapping() -> None:
+    assert _hit_tab(0, 200) is True
+    assert _hit_tab(45, 200) is True
+    assert _hit_tab(46, 200) is False
+
+    message = "Clic hors de la personne cible : reclique son pied."
+    lines = _wrap_text(message, max_chars=20)
+
+    assert len(lines) > 1
+    assert all(len(line) <= 20 for line in lines)
+    assert " ".join(lines) == message
 
 
 def test_foot_click_is_consistent_rejects_another_person() -> None:

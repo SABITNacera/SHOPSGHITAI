@@ -34,19 +34,21 @@ DEFAULT_TRACKS = DEFAULT_RUN_DIR / "tracks.parquet"
 DEFAULT_OUTPUT = DEFAULT_RUN_DIR / "human_validation" / "foot_point_review.csv"
 WINDOW_NAME = "ShopSight - pied reel"
 PANEL_WIDTH = 320
+TAB_WIDTH = 46
 PANEL_BG = (245, 245, 245)
 PANEL_TEXT = (25, 25, 25)
 PANEL_MUTED = (95, 95, 95)
 BUTTON_BG = (225, 225, 225)
 BUTTON_ACTIVE = (180, 220, 255)
 BUTTON_TEXT = (20, 20, 20)
-BUTTON_HEIGHT = 34
-BUTTON_GAP = 8
+BUTTON_HEIGHT = 32
+BUTTON_GAP = 6
 BUTTONS = (
     ("save", "SAVE / SUIVANT"),
     ("clear", "EFFACER LE CLIC"),
     ("not_visible", "PIED NON VISIBLE"),
     ("prev", "PRECEDENT"),
+    ("toggle_panel", "MASQUER PANNEAU (H)"),
     ("quit", "QUITTER"),
 )
 
@@ -58,7 +60,7 @@ def _resolve_evidence(value: str, base: Path) -> Path:
 
 def _button_rects() -> dict[str, tuple[int, int, int, int]]:
     rects: dict[str, tuple[int, int, int, int]] = {}
-    y = 250
+    y = 248
     for key, _ in BUTTONS:
         rects[key] = (18, y, PANEL_WIDTH - 36, BUTTON_HEIGHT)
         y += BUTTON_HEIGHT + BUTTON_GAP
@@ -70,6 +72,26 @@ def _hit_button(x: int, y: int) -> str | None:
         if bx <= x <= bx + bw and by <= y <= by + bh:
             return key
     return None
+
+
+def _hit_tab(x: int, y: int) -> bool:
+    del y
+    return 0 <= x < TAB_WIDTH
+
+
+def _wrap_text(text: str, max_chars: int = 42) -> list[str]:
+    lines: list[str] = []
+    current = ""
+    for word in text.split():
+        candidate = f"{current} {word}".strip()
+        if current and len(candidate) > max_chars:
+            lines.append(current)
+            current = word
+        else:
+            current = candidate
+    if current:
+        lines.append(current)
+    return lines
 
 
 def _draw_panel(
@@ -154,7 +176,7 @@ def _draw_panel(
     cv2.putText(
         canvas,
         "Clavier : ENTER/S sauver, R effacer,",
-        (left, 196),
+        (left, 192),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.36,
         PANEL_MUTED,
@@ -164,7 +186,17 @@ def _draw_panel(
     cv2.putText(
         canvas,
         "X non visible, P precedent, ESC quitter.",
-        (left, 214),
+        (left, 208),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.36,
+        PANEL_MUTED,
+        1,
+        cv2.LINE_AA,
+    )
+    cv2.putText(
+        canvas,
+        "H masquer / afficher ce panneau.",
+        (left, 224),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.36,
         PANEL_MUTED,
@@ -195,16 +227,57 @@ def _draw_panel(
         )
 
     if message:
+        lines = _wrap_text(message)
+        for offset, line in enumerate(lines):
+            cv2.putText(
+                canvas,
+                line,
+                (left, canvas.shape[0] - 16 - (len(lines) - 1 - offset) * 18),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.36,
+                (0, 0, 200),
+                1,
+                cv2.LINE_AA,
+            )
+
+
+def _draw_tab(canvas: np.ndarray) -> None:
+    """Onglet étroit pour rouvrir le panneau sans masquer les clients."""
+    x0 = canvas.shape[1] - TAB_WIDTH
+    cv2.rectangle(canvas, (x0, 0), (canvas.shape[1], canvas.shape[0]), (215, 215, 215), -1)
+    cv2.line(canvas, (x0, 0), (x0, canvas.shape[0]), (150, 150, 150), 1)
+    top = max(20, canvas.shape[0] // 2 - 46)
+    cv2.putText(
+        canvas,
+        "<",
+        (x0 + 18, top - 8),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.5,
+        BUTTON_TEXT,
+        1,
+        cv2.LINE_AA,
+    )
+    for offset, letter in enumerate("AIDE"):
         cv2.putText(
             canvas,
-            message,
-            (left, 470),
+            letter,
+            (x0 + 14, top + 16 + offset * 19),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.4,
-            (0, 0, 200),
+            0.5,
+            BUTTON_TEXT,
             1,
             cv2.LINE_AA,
         )
+    cv2.putText(
+        canvas,
+        "H",
+        (x0 + 15, canvas.shape[0] - 20),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.42,
+        PANEL_MUTED,
+        1,
+        cv2.LINE_AA,
+    )
 
 
 def _load_existing(output_path: Path) -> tuple[dict[str, FootPointDraft], dict[str, tuple[int, int]]]:
@@ -271,6 +344,10 @@ def _make_mouse_callback(
             )
             state["message"] = ""
             return
+        if state.get("panel") == "closed":
+            if _hit_tab(x - display_width, y):
+                state["action"] = "toggle_panel"
+            return
         action = _hit_button(x - display_width, y)
         if action is not None:
             state["action"] = action
@@ -325,7 +402,11 @@ def main() -> int:
 
     cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_AUTOSIZE)
     index = 0
-    state: dict[str, str | None] = {"action": None, "message": ""}
+    state: dict[str, str | None] = {
+        "action": None,
+        "message": "",
+        "panel": "open",
+    }
 
     while 0 <= index < len(source_rows):
         source = source_rows[index]
@@ -372,20 +453,25 @@ def main() -> int:
                 (display_width, display_height),
                 interpolation=cv2.INTER_LINEAR,
             )
+            panel_open = state.get("panel") != "closed"
+            canvas_width = display_width + (PANEL_WIDTH if panel_open else TAB_WIDTH)
             canvas = np.full(
-                (display_height, display_width + PANEL_WIDTH, 3),
+                (display_height, canvas_width, 3),
                 PANEL_BG,
                 dtype=np.uint8,
             )
             canvas[:, :display_width] = image
-            _draw_panel(
-                canvas,
-                index=index,
-                total=len(source_rows),
-                source=source,
-                draft=draft,
-                message=str(state["message"] or ""),
-            )
+            if panel_open:
+                _draw_panel(
+                    canvas,
+                    index=index,
+                    total=len(source_rows),
+                    source=source,
+                    draft=draft,
+                    message=str(state["message"] or ""),
+                )
+            else:
+                _draw_tab(canvas)
             cv2.imshow(WINDOW_NAME, canvas)
             key = cv2.waitKey(20) & 0xFF
             action = state["action"]
@@ -399,9 +485,15 @@ def main() -> int:
                 action = "not_visible"
             elif key in (ord("p"), ord("P")):
                 action = "prev"
+            elif key in (ord("h"), ord("H")):
+                action = "toggle_panel"
             elif key in (27, ord("q"), ord("Q")):
                 action = "quit"
 
+            if action == "toggle_panel":
+                state["panel"] = "closed" if state.get("panel") != "closed" else "open"
+                state["message"] = ""
+                continue
             if action == "clear":
                 draft.clear()
                 state["message"] = ""

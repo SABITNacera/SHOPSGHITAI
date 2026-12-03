@@ -116,6 +116,9 @@ python scripts/annotate_shelf_foot_points.py --reviewer "SABIT Nacera" --review-
   boîte ; le point rouge rappelle le `bottom-center` machine.
 - Aucun texte d'instruction n'est écrit dans l'image : les consignes restent dans
   le panneau latéral pour ne pas masquer les clients ni leurs pieds.
+- Le panneau latéral est **repliable** : `H` ou `MASQUER PANNEAU (H)` le masque
+  et l'image reprend toute la largeur ; un onglet étroit `AIDE` reste à droite
+  pour le rouvrir d'un clic (ou avec `H`).
 - Un **clic gauche dans l'image** place le pied réel. Un clic hors de l'axe de la
   personne cible (ou au-dessus du bas de sa boîte) est refusé : le message
   « Hors axe de la personne cible » s'affiche et `SAVE` ne passe pas au suivant.
@@ -157,7 +160,7 @@ produire de résultat : aucune distance n'est inventée.
 | Géométrie `Reyon_c` | Ni confirmée ni invalidée par ces 5 cas ; aucune modification de `config/shelf_segments_reel.json` |
 | Premier essai de clics | **Non exploitable** : les 5 clics tombent à 81–433 px de l'axe de la personne cible, dont 4 dans la boîte d'une autre piste ; résultats `neither`, conservés sous `*_attempt1_wrong_person.*`. Aucun résultat publié. |
 | Clics de pied valides | **`PENDING`** — `foot_point_review.csv` retiré du chemin canonique, recalcul à refaire |
-| Outillage solution B | Livré : `src/shopsight/foot_point.py`, `scripts/annotate_shelf_foot_points.py`, `scripts/recompute_shelf_foot_distances.py`, `tests/test_foot_point.py` (12 tests), avec cadre cible et garde-fou anti-mauvais clic |
+| Outillage solution B | Livré : `src/shopsight/foot_point.py`, `scripts/annotate_shelf_foot_points.py`, `scripts/recompute_shelf_foot_distances.py`, `tests/test_foot_point.py` (13 tests), avec cadre cible, garde-fou anti-mauvais clic et panneau repliable |
 | Publication terrain | **Toujours bloquée** ; `distance_m=null`, `v_D` non injecté |
 
 Prochaine action humaine : relancer l'interface, vérifier le cadre orange de la
