@@ -57,8 +57,9 @@ sans rapport avec cette mission.
 | Refus d'un pied hors image | `test_recompute_rejects_foot_outside_image` | vert |
 | Aller-retour CSV et compteurs | `test_foot_point_csv_roundtrip_and_summary` | vert |
 
-Ces tests utilisent des fixtures synthétiques. Aucun clic humain réel n'est simulé :
-`foot_point_review.csv` reste à produire sur le terrain.
+Ces tests utilisent des fixtures synthétiques. Les clics humains réels sont
+enregistrés séparément dans `foot_point_review.csv` ; ils ne sont pas simulés par
+les tests.
 
 ## 3. Tests additionnels demandés
 
@@ -107,7 +108,8 @@ confirmation visuelle réelle n'y est simulée.
 
 La fonctionnalité logicielle est implémentée et les intégrations existantes sont
 préservées (480 tests verts). La solution B (clic humain du pied réel) est livrée
-avec son interface et son recalcul, mais **aucun clic humain n'a encore été
-enregistré** : `foot_point_review.csv` est absent et le recalcul n'a pas été
-lancé. La validation terrain reste une étape distincte et non réalisée : voir
+et **exécutée le 2026-12-03** : `foot_point_review.csv` contient 3 clics acceptés par le garde-fou
+(`S011`, `S012`, `S014`) et 2 `PIED NON VISIBLE` (`S013`, `S015`) ; le recalcul
+produit `human_only` 3 et `foot_not_visible` 2. Les 2 pieds non visibles restent
+non arbitrés. Aucun KPI terrain n'est publié : voir
 `docs/SEGMENTS_RAYONNAGE_VALIDATION_TERRAIN.md`.
