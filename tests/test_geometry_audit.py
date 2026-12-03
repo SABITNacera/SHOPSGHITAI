@@ -15,6 +15,13 @@ from scripts.audit_shelf_segment_geometry import (
     parse_frame_indices,
     tolerance_px,
 )
+from scripts.review_shelf_segment_geometry import (
+    _video_size,
+    dashed_segments,
+    fit_scale,
+    group_by_segment,
+    to_display,
+)
 
 
 def test_parse_frame_indices_dedup_and_order() -> None:
@@ -69,3 +76,54 @@ def test_audit_columns_keep_human_fields_empty_by_contract() -> None:
         "note",
     ):
         assert name in AUDIT_COLUMNS
+
+
+def test_group_by_segment_preserves_order_and_skips_blank_ids() -> None:
+    rows = [
+        {"segment_id": "Reyon_c", "frame_idx": "26"},
+        {"segment_id": "Reyon_D", "frame_idx": "26"},
+        {"segment_id": "", "frame_idx": "26"},
+        {"segment_id": "Reyon_c", "frame_idx": "213"},
+    ]
+    grouped = group_by_segment(rows)
+    assert [segment_id for segment_id, _ in grouped] == ["Reyon_c", "Reyon_D"]
+    assert len(grouped[0][1]) == 2
+    assert len(grouped[1][1]) == 1
+
+
+def test_fit_scale_fits_both_dimensions() -> None:
+    assert fit_scale(582, 297, max_width=900, max_height=650) == pytest.approx(900 / 582)
+    assert fit_scale(100, 1000, max_width=900, max_height=650) == pytest.approx(0.65)
+    with pytest.raises(ValueError):
+        fit_scale(0, 10)
+    with pytest.raises(ValueError):
+        fit_scale(10, 10, max_width=0)
+
+
+def test_dashed_segments_cover_the_line_and_reject_degenerate_input() -> None:
+    pieces = dashed_segments((0.0, 0.0), (100.0, 0.0), dash=10.0, gap=5.0)
+    assert len(pieces) == 7
+    assert pieces[0][0] == (0, 0)
+    assert pieces[-1][1] == (100, 0)
+    assert dashed_segments((5.0, 5.0), (5.0, 5.0)) == []
+    with pytest.raises(ValueError):
+        dashed_segments((0.0, 0.0), (10.0, 0.0), dash=0.0)
+
+
+def test_to_display_maps_and_clamps_to_the_window() -> None:
+    assert to_display(
+        50.0, 25.0,
+        crop_x1=0, crop_y1=0, crop_x2=100, crop_y2=50,
+        display_width=200, display_height=100,
+    ) == (100, 50)
+    assert to_display(
+        -10.0, 999.0,
+        crop_x1=0, crop_y1=0, crop_x2=100, crop_y2=50,
+        display_width=200, display_height=100,
+    ) == (0, 99)
+
+
+def test_video_size_falls_back_when_frames_are_missing(tmp_path) -> None:
+    rows = [{"full_image_path": str(tmp_path / "absent.png")}]
+    assert _video_size(rows) == (634, 360)
+    assert _video_size(rows, fallback=(1280, 720)) == (1280, 720)
