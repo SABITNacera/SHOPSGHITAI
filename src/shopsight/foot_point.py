@@ -61,6 +61,7 @@ FOOT_RESULT_COLUMNS = (
     "distance_to_human_segment_px",
     "distance_to_machine_segment_px",
     "comparison_at_foot",
+    "machine_segment_source",
     "review_note",
 )
 
@@ -349,6 +350,31 @@ def _find_segment(
     )
 
 
+def resolve_machine_segment(
+    active_segments: ShelfSegmentSet,
+    machine_segment_id: str,
+    *,
+    archived_segments: ShelfSegmentSet | None = None,
+) -> tuple[ShelfSegmentGeometry | None, str]:
+    """Résout le segment machine et trace la configuration utilisée.
+
+    Le segment machine sert uniquement à retrouver la zone. Un segment retiré de
+    la configuration active peut être retrouvé dans l'archive datée fournie
+    explicitement : la zone est alors celle de l'archive, mais les candidats
+    restent les segments **actifs** de cette zone. Sans archive ou sans
+    correspondance, aucune zone n'est inventée.
+    """
+    active = _find_segment(active_segments, machine_segment_id)
+    if active is not None:
+        return active, "active"
+    if archived_segments is None:
+        return None, "unresolved"
+    archived = _find_segment(archived_segments, machine_segment_id)
+    if archived is None:
+        return None, "unresolved"
+    return archived, "archived"
+
+
 def _distance_to_segment(
     x: float,
     y: float,
@@ -389,12 +415,17 @@ def recompute_foot_results(
     review_rows: Sequence[Mapping[str, str]],
     segment_set: ShelfSegmentSet,
     original_points: Mapping[str, Mapping[str, float | None]],
+    *,
+    archived_segments: ShelfSegmentSet | None = None,
 ) -> list[dict[str, str]]:
     """Recalcule la distance aux segments avec le pied cliqué.
 
     Le segment machine sert uniquement à retrouver la zone ; les candidats sont
-    tous les segments publiables de cette zone. Un pied non visible ou non
-    annoté ne produit aucun chiffre.
+    tous les segments publiables de cette zone **dans la configuration active**.
+    Si le segment machine a été retiré de la configuration active, une archive
+    datée peut fournir sa zone, tracée dans ``machine_segment_source``. Un pied
+    non visible ou non annoté ne produit aucun chiffre ; un segment machine non
+    résolu est signalé sans être remplacé.
     """
     results: list[dict[str, str]] = []
     for row in review_rows:
@@ -419,15 +450,23 @@ def recompute_foot_results(
             "distance_to_human_segment_px": "",
             "distance_to_machine_segment_px": "",
             "comparison_at_foot": "not_annotated" if visible == "" else "foot_not_visible",
+            "machine_segment_source": "not_evaluated",
             "review_note": str(row.get("review_note", "")),
         }
         if visible != "yes":
             results.append(base)
             continue
 
-        machine_segment = _find_segment(segment_set, machine_segment_id)
+        machine_segment, source = resolve_machine_segment(
+            segment_set,
+            machine_segment_id,
+            archived_segments=archived_segments,
+        )
+        base["machine_segment_source"] = source
         if machine_segment is None:
-            raise ValueError(f"segment machine introuvable : {machine_segment_id}")
+            base["comparison_at_foot"] = "machine_segment_unresolved"
+            results.append(base)
+            continue
         try:
             x = float(str(row.get("human_foot_x", "")))
             y = float(str(row.get("human_foot_y", "")))

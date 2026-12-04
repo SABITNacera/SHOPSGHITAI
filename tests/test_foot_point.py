@@ -14,6 +14,7 @@ import pytest
 from scripts.annotate_shelf_foot_points import _hit_tab, _wrap_text
 
 from shopsight.foot_point import (
+    FOOT_RESULT_COLUMNS,
     FOOT_REVIEW_COLUMNS,
     FootPointDraft,
     build_foot_point_rows,
@@ -23,6 +24,7 @@ from shopsight.foot_point import (
     load_target_boxes,
     read_csv_rows,
     recompute_foot_results,
+    resolve_machine_segment,
     summarize_foot_results,
     write_csv_rows,
 )
@@ -64,6 +66,29 @@ def _segment_set() -> ShelfSegmentSet:
         segments=[
             _segment("haut", x1=0.0, y1=0.0, x2=1.0, y2=0.0),
             _segment("bas", x1=0.0, y1=0.9, x2=1.0, y2=0.9),
+        ],
+    )
+
+
+def _zone_segment_set(
+    *,
+    segment_ids: list[str],
+    zone_id: int,
+    y: float = 0.5,
+) -> ShelfSegmentSet:
+    return ShelfSegmentSet(
+        video_width=WIDTH,
+        video_height=HEIGHT,
+        segments=[
+            _segment(
+                segment_id,
+                x1=0.0,
+                y1=y,
+                x2=1.0,
+                y2=y,
+                zone_id=zone_id,
+            )
+            for segment_id in segment_ids
         ],
     )
 
@@ -218,7 +243,102 @@ def test_recompute_does_not_invent_distance_when_foot_is_not_visible() -> None:
     assert results[0]["comparison_at_foot"] == "foot_not_visible"
     assert results[0]["nearest_at_human_foot"] == ""
     assert results[0]["distance_px"] == ""
+    assert results[0]["machine_segment_source"] == "not_evaluated"
     assert results[1]["comparison_at_foot"] == "not_annotated"
+    assert results[1]["machine_segment_source"] == "not_evaluated"
+
+
+def test_result_rows_follow_declared_columns() -> None:
+    results = recompute_foot_results(
+        [_review_row()],
+        _segment_set(),
+        {"S011": {"x": 10.0, "y": 10.0}},
+    )
+
+    assert "machine_segment_source" in FOOT_RESULT_COLUMNS
+    assert list(results[0]) == list(FOOT_RESULT_COLUMNS)
+
+
+def test_resolve_machine_segment_prefers_active_then_archive() -> None:
+    active = _segment_set()
+    archived = _zone_segment_set(segment_ids=["retire"], zone_id=7)
+
+    active_segment, active_source = resolve_machine_segment(active, "bas")
+    assert active_source == "active"
+    assert active_segment is not None
+    assert active_segment.segment_id == "bas"
+
+    archived_segment, archived_source = resolve_machine_segment(
+        active, "retire", archived_segments=archived
+    )
+    assert archived_source == "archived"
+    assert archived_segment is not None
+    assert archived_segment.segment_id == "retire"
+
+    assert resolve_machine_segment(active, "retire") == (None, "unresolved")
+    assert resolve_machine_segment(
+        active, "absent", archived_segments=archived
+    ) == (None, "unresolved")
+
+
+def test_recompute_uses_active_candidates_for_archived_machine_zone() -> None:
+    active = _zone_segment_set(segment_ids=["actif7"], zone_id=7, y=0.2)
+    archived = _zone_segment_set(segment_ids=["retire"], zone_id=7, y=0.5)
+    row = {
+        **_review_row(foot_x="10.00", foot_y="50.00"),
+        "human_segment_id": "actif7",
+        "machine_segment_id": "retire",
+    }
+
+    results = recompute_foot_results(
+        [row], active, {}, archived_segments=archived
+    )
+
+    result = results[0]
+    assert result["machine_segment_source"] == "archived"
+    assert result["nearest_at_human_foot"] == "actif7"
+    assert result["comparison_at_foot"] == "human_only"
+    assert result["distance_to_human_segment_px"] == "30.000000"
+    assert result["distance_to_machine_segment_px"] == "0.000000"
+
+
+def test_recompute_archived_machine_without_active_zone_has_no_figure() -> None:
+    active = _segment_set()
+    archived = _zone_segment_set(segment_ids=["retire"], zone_id=7, y=0.5)
+    row = {
+        **_review_row(foot_x="10.00", foot_y="50.00"),
+        "human_segment_id": "actif7",
+        "machine_segment_id": "retire",
+    }
+
+    results = recompute_foot_results(
+        [row], active, {}, archived_segments=archived
+    )
+
+    result = results[0]
+    assert result["machine_segment_source"] == "archived"
+    assert result["comparison_at_foot"] == "no_publishable_segment"
+    assert result["nearest_at_human_foot"] == ""
+    assert result["distance_px"] == ""
+    assert result["distance_to_human_segment_px"] == ""
+
+
+def test_recompute_unresolved_machine_segment_is_reported_without_figures() -> None:
+    row = {
+        **_review_row(),
+        "human_segment_id": "bas",
+        "machine_segment_id": "disparu",
+    }
+
+    results = recompute_foot_results([row], _segment_set(), {})
+
+    result = results[0]
+    assert result["machine_segment_source"] == "unresolved"
+    assert result["comparison_at_foot"] == "machine_segment_unresolved"
+    assert result["nearest_at_human_foot"] == ""
+    assert result["distance_px"] == ""
+    assert result["distance_to_human_segment_px"] == ""
+    assert result["distance_to_machine_segment_px"] == ""
 
 
 def test_recompute_rejects_foot_outside_image() -> None:

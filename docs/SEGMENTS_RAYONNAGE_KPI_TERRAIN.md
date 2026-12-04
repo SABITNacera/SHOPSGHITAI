@@ -60,8 +60,23 @@ inventée. Le résultat reste exploratoire : échantillon non aléatoire, `n = 9
 Ce calcul a été produit **avant** le retrait de `Reyon_c` de la configuration
 active (2026-12-04). Pour le rejouer à l'identique, passer explicitement
 `--segments runs/20261201T101244Z_becc10/human_validation/geometry_audit/shelf_segments_reel_avant_retrait_Reyon_c_2026-12-04.json`.
+
 Avec la configuration active à 5 segments, les observations dont
-`machine_segment_id=Reyon_c` ne sont plus calculables en l'état.
+`machine_segment_id=Reyon_c` restent calculables : l'archive datée fournit leur
+**zone** et la géométrie de référence du segment machine retiré pour la colonne
+diagnostique `d(machine)`, tandis que le segment le plus proche est choisi
+uniquement parmi les segments publiables **actifs** de cette zone. La source est
+tracée par `machine_segment_source` (`active`, `archived`, `unresolved`,
+`not_evaluated`). Le recalcul du 2026-12-04 sur la configuration active donne les
+mêmes comptes `n = 9`, `k = 9`, avec `archived` pour `S011`, `S012`, `S014`,
+`S015` et `active` pour les autres. Ces artefacts sont
+`foot_point_results_active_config.csv`,
+`foot_point_report_active_config.md`, `shelf_kpi_active_config.csv` et
+`shelf_kpi_active_config_report.md`.
+
+Une observation dont le segment machine n'existe ni dans la configuration active
+ni dans l'archive est signalée `machine_segment_unresolved` : aucune zone n'est
+inventée et aucun chiffre n'est produit.
 
 ## 4. Comparaison appareillée (même `n`)
 
@@ -82,12 +97,16 @@ les comptes bruts suffisent.
 
 1. Inclure les 15 observations de `comparison.csv`.
 2. Exclure une observation si le pied est `foot_not_visible` ou `not_annotated`
-   dans `foot_point_results_all15.csv`. Aucune coordonnée n'est inventée.
-3. `S013` est exclue si son pied reste non visible ; elle est reportée comme
+   dans les résultats de recalcul. Aucune coordonnée n'est inventée.
+3. Exclure aussi `machine_segment_unresolved` (segment machine absent des
+   configurations active et archivée) et `no_publishable_segment` (aucun segment
+   publiable dans la zone). Ces exclusions sont reportées, pas comptées comme
+   échecs.
+4. `S013` est exclue si son pied reste non visible ; elle est reportée comme
    exclue, pas comme échec.
-4. Ne jamais remplacer une observation exclue par une autre frame sans le
+5. Ne jamais remplacer une observation exclue par une autre frame sans le
    documenter ; toute substitution crée une nouvelle observation datée.
-5. Le dénominateur publié est le nombre d'observations **incluses**, pas 15.
+6. Le dénominateur publié est le nombre d'observations **incluses**, pas 15.
 
 ## 6. Biais de sélection
 
@@ -121,6 +140,23 @@ python scripts/recompute_shelf_foot_distances.py `
 
 python scripts/compute_shelf_kpi.py `
   --results runs/20261201T101244Z_becc10/human_validation/foot_point_results_all15.csv
+```
+
+Avec la configuration active à 5 segments, l'archive fournit la zone et la
+géométrie de référence du segment machine retiré, sans jamais devenir candidate :
+
+```powershell
+python scripts/recompute_shelf_foot_distances.py `
+  --review-csv runs/20261201T101244Z_becc10/human_validation/foot_point_review_all15.csv `
+  --segments config/shelf_segments_reel.json `
+  --archived-segments runs/20261201T101244Z_becc10/human_validation/geometry_audit/shelf_segments_reel_avant_retrait_Reyon_c_2026-12-04.json `
+  --output runs/20261201T101244Z_becc10/human_validation/foot_point_results_active_config.csv `
+  --report runs/20261201T101244Z_becc10/human_validation/foot_point_report_active_config.md
+
+python scripts/compute_shelf_kpi.py `
+  --results runs/20261201T101244Z_becc10/human_validation/foot_point_results_active_config.csv `
+  --output runs/20261201T101244Z_becc10/human_validation/shelf_kpi_active_config.csv `
+  --report runs/20261201T101244Z_becc10/human_validation/shelf_kpi_active_config_report.md
 ```
 
 ## 9. Ce qui reste interdit

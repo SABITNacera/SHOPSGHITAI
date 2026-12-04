@@ -24,11 +24,13 @@ def _row(
     machine: str,
     nearest: str,
     comparison: str,
+    source: str = "active",
 ) -> dict[str, str]:
     return {
         "sample_id": sample_id,
         "human_segment_id": human,
         "machine_segment_id": machine,
+        "machine_segment_source": source,
         "nearest_at_human_foot": nearest,
         "comparison_at_foot": comparison,
     }
@@ -83,6 +85,14 @@ def test_exclusion_reason_requires_a_visible_foot() -> None:
         _row("G", human="Reyon_D", machine="Reyon_c", nearest="",
              comparison="")
     ) == "pied_non_visible"
+    assert exclusion_reason(
+        _row("H", human="Reyon_D", machine="Reyon_c", nearest="",
+             comparison="machine_segment_unresolved", source="unresolved")
+    ) == "machine_segment_unresolved"
+    assert exclusion_reason(
+        _row("I", human="Reyon_D", machine="Reyon_c", nearest="",
+             comparison="no_publishable_segment")
+    ) == "no_publishable_segment"
 
 
 def test_summarize_counts_agreements_and_exclusions() -> None:
@@ -116,6 +126,7 @@ def test_kpi_rows_mark_inclusion_and_agreement() -> None:
     assert by_id["B"]["agreement_machine"] == "no"
     assert by_id["C"]["agreement_at_foot"] == "no"
     assert by_id["C"]["agreement_machine"] == "no"
+    assert by_id["A"]["machine_segment_source"] == "active"
     assert by_id["E"]["included"] == "no"
     assert by_id["E"]["agreement_at_foot"] == "no"
     assert by_id["E"]["exclusion_reason"] == "foot_not_visible"

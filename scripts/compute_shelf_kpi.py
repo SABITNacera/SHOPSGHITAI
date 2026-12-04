@@ -43,11 +43,17 @@ DEFAULT_REPORT = (
 )
 
 CATEGORIES = ("both_match", "human_only", "machine_only", "neither")
-EXCLUDED_COMPARISONS = ("foot_not_visible", "not_annotated")
+EXCLUDED_COMPARISONS = (
+    "foot_not_visible",
+    "not_annotated",
+    "machine_segment_unresolved",
+    "no_publishable_segment",
+)
 KPI_COLUMNS = (
     "sample_id",
     "human_segment_id",
     "machine_segment_id",
+    "machine_segment_source",
     "nearest_at_human_foot",
     "comparison_at_foot",
     "included",
@@ -155,6 +161,7 @@ def kpi_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
                 "sample_id": _value(row, "sample_id"),
                 "human_segment_id": human,
                 "machine_segment_id": machine,
+                "machine_segment_source": _value(row, "machine_segment_source"),
                 "nearest_at_human_foot": nearest,
                 "comparison_at_foot": _value(row, "comparison_at_foot"),
                 "included": "no" if reason else "yes",
@@ -222,16 +229,17 @@ def build_report(summary: dict[str, Any]) -> str:
             "",
             "## Détail des observations incluses",
             "",
-            "| Sample | Humain | Machine | Au pied | Catégorie |",
-            "|---|---|---|---|---|",
+            "| Sample | Humain | Machine | Source machine | Au pied | Catégorie |",
+            "|---|---|---|---|---|---|",
         ]
     )
     for row in summary["included_rows"]:
         lines.append(
-            "| {sample} | {human} | {machine} | {nearest} | {category} |".format(
+            "| {sample} | {human} | {machine} | {source} | {nearest} | {category} |".format(
                 sample=_value(row, "sample_id"),
                 human=_value(row, "human_segment_id"),
                 machine=_value(row, "machine_segment_id"),
+                source=_value(row, "machine_segment_source") or "-",
                 nearest=_value(row, "nearest_at_human_foot"),
                 category=_value(row, "comparison_at_foot"),
             )

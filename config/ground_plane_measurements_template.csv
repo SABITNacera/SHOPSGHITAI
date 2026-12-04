@@ -1,0 +1,8 @@
+role,point_id,frame_idx,image_x_px,image_y_px,world_x_m,world_y_m,measured_by,measure_date,notes
+calibration,P1,,,,,,,,
+calibration,P2,,,,,,,,
+calibration,P3,,,,,,,,
+calibration,P4,,,,,,,,
+calibration,P5,,,,,,,,
+calibration,P6,,,,,,,,
+control,C1,,,,,,,,

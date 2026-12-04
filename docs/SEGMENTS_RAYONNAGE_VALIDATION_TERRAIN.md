@@ -1,8 +1,8 @@
 # Validations terrain restantes — segments de rayonnage
 
 Date : 2026-12-03, mise à jour du 2026-12-04. Statut : **logiciel livré,
-solution B exécutée, `Reyon_c` retiré de la configuration active, résultat
-terrain non publiable**.
+solution B exécutée, `Reyon_c` retiré de la configuration active, calibration sol
+outillée sans mesure réelle, résultat terrain non publiable**.
 
 L'image jointe `C:\Users\win\Pictures\Trait_distance.jpg` (634×360) a été reçue et
 rôle confirmé par l'auteur : « preuve visuelle à joindre ». Le modèle ne peut pas en
@@ -64,7 +64,7 @@ performance.
 | C — pied réel cliqué (solution B) | **Effectuée le 2026-12-03** : 4 clics acceptés par le garde-fou (`S011`, `S012`, `S014`, `S015`) et 1 `PIED NON VISIBLE` (`S013`) ; recalcul produit dans `foot_point_results.csv` / `foot_point_report.md` (`human_only` 4, `foot_not_visible` 1) |
 | D — audit géométrique direct | **Effectué le 2026-12-03** : les 6 segments sont confirmés sur la frame 26 avec le lecteur guidé (`geometry_audit_decisions.csv`), tolérance 14,58 px (2 % de la diagonale) ; `config/shelf_segments_reel.json` inchangé jusqu'au retrait de `Reyon_c` le 2026-12-04 (§7) |
 | `d_ref` explicite | Mécanisme prêt, aucune valeur numérique par défaut ; valeur terrain à fournir si le score est souhaité |
-| Calibration mètres | **Reportée** (`distance_m=null`) |
+| Calibration mètres | **Socle et gabarit livrés, aucune mesure réelle** (`distance_m=null`) ; convertisseur CSV → JSON prêt |
 | Injection du score dans DST/M3 | **Reportée** ; `v_D` historique inchangé |
 | Publication terrain | **Bloquée** : 4 cas expliqués par le point, `S013` pied non visible non arbitré ; aucun KPI terrain publié |
 
@@ -189,7 +189,7 @@ audit seul.
 | Arbitrage `S011`, `S012`, `S014`, `S015` | **`point_issue` confirmé** : au pied cliqué, le segment le plus proche est `Reyon_D` (humain), pas `Reyon_c` (machine) |
 | Arbitrage `S013` | **Non tranché** : pied non visible sur cette frame, aucune coordonnée cliquée ; le désaccord reste non arbitré au pied |
 | Géométrie `Reyon_c` | **Confirmée le 2026-12-03** par audit direct des 6 segments (frame 26, tolérance 14,58 px) ; preuves dans `geometry_audit_decisions.csv` et `geometry_audit_confirmation.md`. Le 2026-12-04, à la demande de l'auteur, `Reyon_c` a été retiré de la configuration active ; la version à 6 segments est archivée dans `runs/20261201T101244Z_becc10/human_validation/geometry_audit/shelf_segments_reel_avant_retrait_Reyon_c_2026-12-04.json`. La confirmation et les résultats historiques restent tracés, sans réécriture. Le recalcul au pied ne testait pas le tracé. |
-| Outillage solution B | Livré : `src/shopsight/foot_point.py`, `scripts/annotate_shelf_foot_points.py`, `scripts/recompute_shelf_foot_distances.py`, `tests/test_foot_point.py` (13 tests), avec cadre cible, garde-fou anti-mauvais clic et panneau repliable |
+| Outillage solution B | Livré : `src/shopsight/foot_point.py`, `scripts/annotate_shelf_foot_points.py`, `scripts/recompute_shelf_foot_distances.py`, `tests/test_foot_point.py` (18 tests), avec cadre cible, garde-fou anti-mauvais clic et panneau repliable |
 | Publication terrain | **Toujours bloquée comme performance** : KPI exploratoire calculé sur `n=9` (6 pieds non visibles exclus), `S013` non arbitré ; `distance_m=null`, `v_D` non injecté |
 
 Conclusion : pour 4 des 5 désaccords (`S011`, `S012`, `S014`, `S015`), le point
@@ -218,6 +218,17 @@ Exclusions : `S002`, `S004`, `S005`, `S008`, `S009`, `S013` (pied non visible).
 Les distances restent en pixels et en diagonale ; `distance_m=null`, `v_D`
 inchangé. Aucun résultat n'est généralisé au magasin.
 
+Le recalcul sur la **configuration active** (`--segments
+config/shelf_segments_reel.json --archived-segments <archive>`), exécuté le
+2026-12-04, reproduit les mêmes comptes et les mêmes distances : l'archive ne
+sert qu'à retrouver la zone des observations `Reyon_c`, les candidats au pied
+restant les 5 segments publiables actifs. La colonne `machine_segment_source`
+vaut `archived` pour `S011`, `S012`, `S014`, `S015`, `active` pour les autres
+observations calculées et `not_evaluated` pour les 6 pieds non visibles.
+Artefacts : `foot_point_results_active_config.csv`,
+`foot_point_report_active_config.md`, `shelf_kpi_active_config.csv`,
+`shelf_kpi_active_config_report.md`.
+
 ## 7. Retrait de `Reyon_c` (2026-12-04)
 
 - Segment retiré de `config/shelf_segments_reel.json` (fichier non suivi, non
@@ -227,8 +238,27 @@ inchangé. Aucun résultat n'est généralisé au magasin.
 - Les preuves d'audit, `foot_point_results*.csv`, `shelf_kpi*` et les rapports
   historiques ne sont pas réécrits : ils mentionnent encore `Reyon_c`.
 - Un recalcul historique doit passer explicitement
-  `--segments <archive>` ; avec la configuration active, les observations dont
-  `machine_segment_id=Reyon_c` ne sont plus calculables.
+  `--segments <archive>`.
+- Avec la configuration active, les observations dont
+  `machine_segment_id=Reyon_c` restent calculables grâce à
+  `--archived-segments <archive>` : l'archive fournit leur zone et la géométrie
+  de référence du segment machine retiré pour la colonne diagnostique
+  `d(machine)`, mais **jamais** un candidat au segment le plus proche. La source
+  est tracée par `machine_segment_source` (`active`, `archived`, `unresolved`,
+  `not_evaluated`). Un segment machine introuvable donne
+  `machine_segment_unresolved` et aucun chiffre.
 - Aucune suppression de mesure, aucune substitution de segment, aucune
   réattribution de `S011`–`S015` : le retrait ne vaut pas réexamen du point de
   mesure.
+
+## 8. Gabarit de calibration sol (2026-12-04)
+
+`config/ground_plane_measurements_template.csv` contient 6 lignes de calage
+(`P1`–`P6`) et 1 ligne de contrôle (`C1`), toutes vides. Il doit être copié vers
+`config/ground_plane_measurements.csv` puis rempli avec des mesures réelles au
+mètre ruban, sur une seule frame. `scripts/convert_ground_plane_measurements.py`
+(12 tests) refuse toute valeur manquante, incohérente ou hors image, puis écrit
+un JSON compatible avec `load_ground_plane()` et affiche l'erreur de contrôle
+maximale. Protocole et commandes : `docs/CALIBRATION_SOL_HOMOGRAPHIE.md` §7.
+Tant qu'aucune mesure réelle n'est fournie, `distance_m=null` et `v_D` reste
+inchangé.

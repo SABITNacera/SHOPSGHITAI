@@ -1,7 +1,7 @@
 # Calibration du plan sol par homographie
 
-Date : 2026-12-03. Statut : **socle logiciel livré, aucune mesure terrain, aucune
-conversion en mètres**.
+Date : 2026-12-03, gabarit de saisie ajouté le 2026-12-04. Statut : **socle
+logiciel et gabarit livrés, aucune mesure terrain, aucune conversion en mètres**.
 
 `distance_m` reste `null` et `v_D` reste inchangé tant qu'aucune calibration
 réelle n'est fournie.
@@ -96,3 +96,50 @@ conversion. Tant que ce point n'est pas mesuré, `distance_m` reste `null`.
 - Une distance en mètres reste une estimation planaire : elle ne mesure ni la
   hauteur, ni l'engagement, ni l'intention d'achat.
 - Aucune injection dans `v_D` sans A/B distinct et décision tracée.
+
+## 7. Gabarit de saisie et conversion (2026-12-04)
+
+Le gabarit `config/ground_plane_measurements_template.csv` prépare la saisie des
+mesures réelles. Il contient 6 lignes `calibration` (`P1`–`P6`) et 1 ligne
+`control` (`C1`). Toutes les valeurs numériques et les champs de traçabilité
+sont **vides** : rien n'est prérempli.
+
+Colonnes :
+
+| Colonne | Contenu attendu |
+|---|---|
+| `role` | `calibration` ou `control` |
+| `point_id` | identifiant unique, par exemple `P1` ou `C1` |
+| `frame_idx` | frame de référence, identique pour toutes les lignes |
+| `image_x_px`, `image_y_px` | position du point dans la frame, en pixels |
+| `world_x_m`, `world_y_m` | position mesurée au mètre ruban, en mètres, dans le repère sol documenté |
+| `measured_by`, `measure_date` | opérateur et date de la mesure |
+| `notes` | repère sol, mètre ruban, remarques |
+
+Procédure :
+
+1. Copier le gabarit vers `config/ground_plane_measurements.csv`.
+2. Remplir les 6 lignes de calage (4 suffisent, 5 ou 6 sont préférées) et la
+   ligne de contrôle, avec des mesures réelles. Ne jamais estimer une valeur à
+   partir de l'image. Si seules 4 mesures sont disponibles, supprimer les lignes
+   `P5` et `P6` plutôt que de les laisser vides.
+3. Convertir et vérifier l'erreur de contrôle :
+
+```powershell
+python scripts/convert_ground_plane_measurements.py `
+  --input config/ground_plane_measurements.csv `
+  --output config/ground_plane.json `
+  --image-width 634 --image-height 360 `
+  --source-image frame_source_634x360.png
+```
+
+Le convertisseur refuse : en-tête incomplet, rôle inconnu, identifiant dupliqué,
+valeur manquante ou non finie, virgule décimale, frame incohérente, point hors
+image, moins de 4 points de calage, absence de point de contrôle, ou points
+alignés. Il recalcule l'homographie, recharge le JSON avec
+`load_ground_plane()` et affiche l'erreur de contrôle maximale en mètres. Il ne
+fixe aucune tolérance à la place de l'auteur et n'écrit jamais de valeur par
+défaut.
+
+Tant que `config/ground_plane_measurements.csv` n'existe pas avec des mesures
+réelles, `distance_m` reste `null` et `v_D` reste inchangé.

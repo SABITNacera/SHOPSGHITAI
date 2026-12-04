@@ -1,6 +1,6 @@
 # PROJECT_MAP — ShopSight AI
 
-> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6) ; re-split `dataset_v2` audité le 2026-11-07 (§1.8, D-15) ; split par vidéo reproductible et mesuré le 2026-11-07 (§1.9, D-16) ; modèle externe `yolo11n_person_conf050.pt` audité le 2026-11-12 avec son export d'entraînement et **non adopté** (§1.10, D-17) ; split §1.9 dérivé de cet export construit et mesuré, 135/19/139 (§1.11, D-18) ; réentraînement de ce split exécuté le 2026-11-13 sur T4 et **non adopté** (§1.12, D-19) ; **MS2 validé par l'auteur le 2026-11-13** ; **MS3 livré le 2026-11-13** (tracker épinglé et hashé dans le manifeste, métriques MOT outillées, reproductibilité ±1 % atteinte), sa porte IDF1/MOTA/IDSW restant **`PENDING`** faute de vérité terrain MOT (§1.13, D-20) ; **MS4 livré le 2026-11-13** (spatial en paquet, `events.parquet` et `flow_matrix.parquet`, invariants de dwell/flux/heatmap vérifiés), son contrôle manuel de 5 min restant **`PENDING`** faute de comptage humain (§1.14, D-21) ; **MS5 livré le 2026-11-14** (descripteurs d'apparence HSV déterministes, linkage post-hoc, `visits.parquet` auditables, zéro cycle et zéro chevauchement), son évaluation par paires annotées et le cross-camera restant **`PENDING`** (§1.15, D-22) ; **suppression complète de la règle de personnel par zone le 2026-11-26** (§1.24, D-40), les runs existants ayant été réécrits après sauvegarde ; **outillage d'évaluation MOT17 public livré le 2026-11-29** (§1.33, D-41) : TrackEval 1.3.0 en backend optionnel, format d'annotation documenté, métriques réelles `PENDING` faute de vérité terrain fournie ; **distance au trait d'étagère livrée en V1 pixels le 2026-11-29** (§1.34, D-42), géométrie à fournir par l'auteur et calibration mètres en attente ; **segments de rayonnage multiples par zone livrés le 2026-11-30** (§1.38, D-46) avec distance minimale normalisée et séparation stricte validation géométrique / confirmation visuelle, résultat terrain restant `PENDING` faute d'annotation et de confirmation réelles ; **solution B — clic humain du pied réel livrée le 2026-12-02** (§1.38, D-47) pour séparer le point de mesure de la géométrie, avec 9 tests et une interface OpenCV, les clics `S011`–`S015` restant à enregistrer.
+> **Statut :** PROTOTYPE LIVRÉ — sprint exécuté les 2026-11-05 et 2026-11-06 (runs mesurés, tests verts, dépôt Git initialisé) ; dataset 3 vidéos audité et benchmarké en détection le 2026-11-06 (§1.7, E6) ; re-split `dataset_v2` audité le 2026-11-07 (§1.8, D-15) ; split par vidéo reproductible et mesuré le 2026-11-07 (§1.9, D-16) ; modèle externe `yolo11n_person_conf050.pt` audité le 2026-11-12 avec son export d'entraînement et **non adopté** (§1.10, D-17) ; split §1.9 dérivé de cet export construit et mesuré, 135/19/139 (§1.11, D-18) ; réentraînement de ce split exécuté le 2026-11-13 sur T4 et **non adopté** (§1.12, D-19) ; **MS2 validé par l'auteur le 2026-11-13** ; **MS3 livré le 2026-11-13** (tracker épinglé et hashé dans le manifeste, métriques MOT outillées, reproductibilité ±1 % atteinte), sa porte IDF1/MOTA/IDSW restant **`PENDING`** faute de vérité terrain MOT (§1.13, D-20) ; **MS4 livré le 2026-11-13** (spatial en paquet, `events.parquet` et `flow_matrix.parquet`, invariants de dwell/flux/heatmap vérifiés), son contrôle manuel de 5 min restant **`PENDING`** faute de comptage humain (§1.14, D-21) ; **MS5 livré le 2026-11-14** (descripteurs d'apparence HSV déterministes, linkage post-hoc, `visits.parquet` auditables, zéro cycle et zéro chevauchement), son évaluation par paires annotées et le cross-camera restant **`PENDING`** (§1.15, D-22) ; **suppression complète de la règle de personnel par zone le 2026-11-26** (§1.24, D-40), les runs existants ayant été réécrits après sauvegarde ; **outillage d'évaluation MOT17 public livré le 2026-11-29** (§1.33, D-41) : TrackEval 1.3.0 en backend optionnel, format d'annotation documenté, métriques réelles `PENDING` faute de vérité terrain fournie ; **distance au trait d'étagère livrée en V1 pixels le 2026-11-29** (§1.34, D-42), géométrie à fournir par l'auteur et calibration mètres en attente ; **segments de rayonnage multiples par zone livrés le 2026-11-30** (§1.38, D-46) avec distance minimale normalisée et séparation stricte validation géométrique / confirmation visuelle, résultat terrain restant `PENDING` faute d'annotation et de confirmation réelles ; **solution B — clic humain du pied réel livrée le 2026-12-02** (§1.38, D-47) pour séparer le point de mesure de la géométrie, avec 18 tests et une interface OpenCV ; les clics `S011`–`S015` ont été exécutés le 2026-12-03 (`S013` = pied non visible), l'audit géométrique direct a confirmé les 6 segments, `Reyon_c` a été retiré de la configuration active le 2026-12-04 avec une archive datée, le KPI du 2026-12-04 reste exploratoire (`n=9`, `k=9`), et le gabarit de calibration sol (6 points + 1 contrôle) est livré sans mesure réelle.
 > **Date de référence système :** 2026-11-14 (Europe/Paris).
 > **Périmètre :** prototype de recherche mono-magasin, mono-caméra, traitement offline de vidéos CCTV.
 > **Règle :** toute déviation de ce document doit être approuvée explicitement (pas de feature creep).
@@ -1591,7 +1591,7 @@ recalcul `recompute_foot_results()` ; `scripts/annotate_shelf_foot_points.py`
 (clic gauche, panneau souris, `SAVE / SUIVANT`, `EFFACER`, `PIED NON VISIBLE`,
 `PRECEDENT`, `QUITTER`) enregistre les clics, et
 `scripts/recompute_shelf_foot_distances.py` produit `foot_point_results.csv` +
-`foot_point_report.md` en pixels et diagonale, jamais en mètres. 13 tests
+`foot_point_report.md` en pixels et diagonale, jamais en mètres. 18 tests
 (`tests/test_foot_point.py`). L'interface encadre la personne cible en orange et
 refuse un clic hors de son axe, pour éviter de valider le pied d'une autre
 personne. Le panneau latéral est repliable avec `H` ou `MASQUER PANNEAU (H)` ;
@@ -1618,7 +1618,7 @@ L'auteur a confirmé visuellement `Reyon_c`, `Reyon_D`, `Reyon_B`, `Reyon_E`,
 (`geometry_audit_confirmation.md`), sans modifier
 `config/shelf_segments_reel.json`. 11 tests (`tests/test_geometry_audit.py`).
 Les 10 accords de la comparaison exploratoire n'ont pas été vérifiés au pied :
-aucun KPI terrain n'est publié.
+aucun KPI terrain publiable n'est produit.
 
 **Retrait de `Reyon_c` (2026-12-04, à la demande de l'auteur).** Le segment
 `Reyon_c` a été retiré de `config/shelf_segments_reel.json` (fichier non suivi,
@@ -1627,9 +1627,26 @@ La version antérieure à 6 segments est archivée dans
 `runs/20261201T101244Z_becc10/human_validation/geometry_audit/shelf_segments_reel_avant_retrait_Reyon_c_2026-12-04.json`.
 Les preuves d'audit, `foot_point_results*.csv`, `shelf_kpi*` et les rapports
 historiques ne sont pas réécrits : ils mentionnent encore `Reyon_c`. Un recalcul
-historique doit passer explicitement `--segments <archive>` ; avec la
-configuration active, les observations dont `machine_segment_id=Reyon_c` ne sont
-plus calculables.
+historique doit passer explicitement `--segments <archive>`.
+
+**Recalcul sur la configuration active (2026-12-04).**
+`recompute_foot_results()` résout le segment machine dans la configuration
+active, sinon dans une archive datée fournie explicitement ; la résolution est
+tracée par `machine_segment_source` (`active`, `archived`, `unresolved`,
+`not_evaluated`). Les candidats au pied restent **toujours** les segments
+publiables actifs de la zone : l'archive fournit la zone et la géométrie de
+référence du segment machine retiré pour la colonne diagnostique `d(machine)`,
+mais jamais un candidat au segment le plus proche. Un segment introuvable
+produit `machine_segment_unresolved` sans zone ni chiffre inventés ; le KPI
+exclut aussi `no_publishable_segment`. Sur les
+15 observations, le recalcul avec `--segments config/shelf_segments_reel.json`
+et `--archived-segments <archive>` reproduit les mêmes comptes (`n=9`, `k=9`,
+6 pieds non visibles) avec `archived` pour `S011`, `S012`, `S014`, `S015` ;
+artefacts `foot_point_results_active_config.csv`,
+`foot_point_report_active_config.md`, `shelf_kpi_active_config.csv` et
+`shelf_kpi_active_config_report.md`. Le rejeu purement historique avec l'archive
+comme configuration active reste identique aux résultats d'origine, à la colonne
+de source près.
 
 **Protocole KPI et calibration sol (2026-12-03).**
 `docs/SEGMENTS_RAYONNAGE_KPI_TERRAIN.md` fige la métrique (accord au pied,
@@ -1642,10 +1659,23 @@ sans modifier `review_sheet.csv`. `src/shopsight/geometry/ground_plane.py`
 (8 tests) fournit le DLT image → plan sol, la distance planaire et le chargement
 JSON strict, sans aucune valeur inventée : `distance_m` reste `null`.
 
+**Gabarit de calibration sol (2026-12-04).**
+`config/ground_plane_measurements_template.csv` prépare 6 lignes de calage
+(`P1`–`P6`) et 1 ligne de contrôle (`C1`), toutes vides : aucune mesure n'est
+préremplie. `scripts/convert_ground_plane_measurements.py` (12 tests) convertit
+la fiche remplie en JSON compatible avec `load_ground_plane()`. Il refuse
+en-tête incomplet, rôle inconnu, identifiant dupliqué, valeur manquante ou non
+finie, frame incohérente, point hors image, moins de 4 points de calage, absence
+de contrôle et points alignés ; il affiche l'erreur de contrôle maximale sans
+fixer de tolérance. Sans mesures réelles, `distance_m` reste `null` et `v_D`
+inchangé.
+
 **Limites.** Aucun résultat terrain publiable : les 15 observations au pied sont
 incomplètes (6 pieds non visibles) et `S013` reste non arbitré. Le KPI du
 2026-12-04 est exploratoire (`n=9`, `k=9`, 6 exclusions) et ne vaut pas
-performance terrain. Calibration mètres et injection dans `v_D` sont reportées.
+performance terrain. Calibration mètres et injection dans `v_D` sont reportées :
+le gabarit de saisie est prêt, mais aucune mesure réelle au mètre ruban n'est
+disponible, donc `distance_m` reste `null`.
 Le tracé des 6 segments a été confirmé le 2026-12-03 ; `Reyon_c` a ensuite été
 retiré de la configuration active le 2026-12-04, avec archive datée, sans
 réécriture des preuves. `zones.json`, `observations.parquet`, `v_D`, le dashboard
@@ -2227,7 +2257,7 @@ Critères de sortie :
 | IDF1, MOTA, IDSW, Frag du tracking | **`PENDING`** | Fournir une GT MOTChallenge complète sur le clip (5 min / ~3 000 frames, ≥ 2 personnes simultanées, identités stables) puis lancer `scripts/evaluate_tracking.py --gt <gt.txt> --pred <run>` ; seuils `IDF1 ≥ 0,65`, `MOTA ≥ 0,60`, `IDSW ≤ 15 %` (§1.13, D-20). |
 | HOTA | **`PENDING` sur le clip magasin ; outillé sur MOT17 public** | Depuis D-41, TrackEval 1.3.0 calcule HOTA sur MOT17 via `--backend trackeval` ; fournir `gt.txt` et `seqinfo.ini` (§1.33, `annotations/README.md`). Le moteur interne reste sans HOTA et la porte MS3 ne l'exige pas. |
 | Distance au trait d'étagère (D-42, D-43) | **`PENDING` sur la vidéo réelle** | Fournir `--shelf-line <JSON x1,y1,x2,y2,validated=true,visual_evidence_ref>` avec une preuve visuelle pour produire `shelf_distance.parquet` et le bloc manifeste ; sans validation, coordonnées nulles et aucun chiffre. `d_ref` explicite requis pour le score ; mètres et calibration en deuxième étape (§1.35). |
-| Segments de rayonnage multiples par zone (D-46, D-47) | **Géométrie auditée le 2026-12-03 ; `Reyon_c` retiré de la config active le 2026-12-04 ; KPI exploratoire non publiable** | Confirmation visuelle humaine des 6 segments effectuée le 2026-12-03 (frame 26, tolérance 14,58 px, `geometry_audit_decisions.csv`). Le 2026-12-04, `Reyon_c` a été retiré de `config/shelf_segments_reel.json` (archive datée dans `runs/.../geometry_audit/`), laissant 5 segments publiables. Le KPI du 2026-12-04 est exploratoire (`n=9`, `k=9`, 6 pieds non visibles exclus, `S013` non arbitré) ; aucun résultat terrain publiable. `distance_m=null`, `v_D` inchangé. Étapes détaillées dans `docs/SEGMENTS_RAYONNAGE_VALIDATION_TERRAIN.md` (§1.38, §4.3, §4.4, §7). |
+| Segments de rayonnage multiples par zone (D-46, D-47) | **Géométrie auditée le 2026-12-03 ; `Reyon_c` retiré de la config active le 2026-12-04 ; KPI exploratoire non publiable ; calibration sol outillée sans mesure** | Confirmation visuelle humaine des 6 segments effectuée le 2026-12-03 (frame 26, tolérance 14,58 px, `geometry_audit_decisions.csv`). Le 2026-12-04, `Reyon_c` a été retiré de `config/shelf_segments_reel.json` (archive datée dans `runs/.../geometry_audit/`), laissant 5 segments publiables. Le recalcul sur la configuration active, avec l'archive pour retrouver la zone, reproduit `n=9`, `k=9` et trace `machine_segment_source`. Le KPI du 2026-12-04 est exploratoire (`n=9`, `k=9`, 6 pieds non visibles exclus, `S013` non arbitré) ; aucun résultat terrain publiable. Le gabarit de calibration sol et son convertisseur sont livrés, sans mesure réelle. `distance_m=null`, `v_D` inchangé. Étapes détaillées dans `docs/SEGMENTS_RAYONNAGE_VALIDATION_TERRAIN.md` (§1.38, §4.3, §4.4, §7, §8). |
 | Reproductibilité du tracking | **clos** | Deux paires de runs, écart max **0,0 %** sur les compteurs, verdict `PASS` (§1.13). |
 | Contrôle manuel des entrées (5 min, ≤ 5 %) | **`PENDING`** | Fournir `annotations/entries.csv` (`layer,zone_id,entries`) sur un clip continu ≥ 300 s, puis lancer `scripts/audit_spatial.py --run <run> --manual <csv>` ; `PASS` seulement si tous les écarts sont ≤ 5 % (§1.14, D-21). |
 | Invariants spatiaux internes | **clos** | `enter = visites`, flux = segments, dwell ≤ durée + 1 frame, heatmap = observations : 0 violation sur le run réel (§1.14). |

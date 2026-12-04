@@ -1,6 +1,6 @@
 # Rapport de tests — segments de rayonnage multiples par zone
 
-Date : 2026-12-02. Environnement : `.venv` du projet, Python 3.13, pytest, Ruff.
+Date : 2026-12-04. Environnement : `.venv` du projet, Python 3.13, pytest, Ruff.
 
 ## 1. Commandes exécutées et résultats
 
@@ -9,11 +9,12 @@ Date : 2026-12-02. Environnement : `.venv` du projet, Python 3.13, pytest, Ruff.
 | `pytest -o addopts='' -q --tb=short tests/test_shelf_segments.py` | **13 passed** |
 | `pytest -o addopts='' -q --tb=short tests/test_pipeline_shelf_segments.py` | **6 passed** |
 | `pytest -o addopts='' -q --tb=short tests/test_shelf_distance.py tests/test_pipeline_shelf_distance.py tests/test_shelf_annotation.py tests/test_zone_annotator_tools.py` | **44 passed** (non-régression D-42 → D-45) |
-| `pytest -o addopts='' -q --tb=short tests/test_foot_point.py` | **13 passed** (solution B, clic du pied) |
+| `pytest -o addopts='' -q --tb=short tests/test_foot_point.py` | **18 passed** (solution B, clic du pied, résolution active/archivée) |
 | `pytest -o addopts='' -q --tb=short tests/test_geometry_audit.py` | **11 passed** (pack d'audit géométrique + lecteur guidé) |
 | `pytest -o addopts='' -q --tb=short tests/test_shelf_kpi.py` | **7 passed** (KPI terrain : Wilson, inclusions, exclusions) |
 | `pytest -o addopts='' -q --tb=short tests/test_ground_plane.py` | **8 passed** (homographie du plan sol) |
-| `pytest -o addopts='' -q --tb=short` (suite complète, streaming non suivi inclus) | **506 passed, 1 skipped** |
+| `pytest -o addopts='' -q --tb=short tests/test_convert_ground_plane_measurements.py` | **12 passed** (gabarit CSV → JSON) |
+| `pytest -o addopts='' -q --tb=short` (suite complète, streaming non suivi inclus) | **523 passed, 1 skipped** |
 | `ruff check src/shopsight/foot_point.py scripts/annotate_shelf_foot_points.py scripts/recompute_shelf_foot_distances.py tests/test_foot_point.py` | **All checks passed** |
 | `ruff check src tests scripts` | **All checks passed** |
 | `py_compile` sur les 4 fichiers Python de la solution B | **OK, aucune erreur** |
@@ -40,7 +41,7 @@ sans rapport avec cette mission.
 | T12 | idem | `v_D` historique inchangé, pas de champs shelf dans `observations` | vert (existant) |
 | **T13** | `tests/test_shelf_segments.py` | Distance **minimale** multi-segments d'une zone + `shelf_nearest_id` + `shelf_segments_count` ; exclusion de l'autre zone et du segment non confirmé | **vert (nouveau)** |
 | **T14** | `tests/test_shelf_segments.py` | Validation géométrique **séparée** de `shelf_visual_confirmed` : géométrie seule → aucun chiffre ; confirmation avec preuve + note → calcul ; confirmation sans preuve rejetée | **vert (nouveau)** |
-| **T15** | `tests/test_foot_point.py` | Clic du pied réel indépendant du `bottom-center` : bornage, effacement, non-visible, persistance CSV, recalcul `human_only` / `machine_only` / `both_match` / `neither`, refus d'un pied hors image, aucun chiffre si `foot_not_visible` ou `not_annotated`, garde-fou contre le clic sur une autre personne, panneau repliable et onglet `AIDE` | **vert (nouveau, 13 tests)** |
+| **T15** | `tests/test_foot_point.py` | Clic du pied réel indépendant du `bottom-center` : bornage, effacement, non-visible, persistance CSV, recalcul `human_only` / `machine_only` / `both_match` / `neither`, refus d'un pied hors image, aucun chiffre si `foot_not_visible` ou `not_annotated`, garde-fou contre le clic sur une autre personne, panneau repliable et onglet `AIDE` | **vert (nouveau, 18 tests)** |
 
 ## 2.1 Tests de la solution B (pied cliqué)
 
@@ -58,6 +59,11 @@ sans rapport avec cette mission.
 | Recalcul qui confirme la machine | `test_recompute_at_human_foot_confirms_machine_label` | vert |
 | Aucun chiffre sans pied visible | `test_recompute_does_not_invent_distance_when_foot_is_not_visible` | vert |
 | Refus d'un pied hors image | `test_recompute_rejects_foot_outside_image` | vert |
+| Source machine tracée et colonnes stables | `test_result_rows_follow_declared_columns` | vert |
+| Résolution active, archivée ou introuvable | `test_resolve_machine_segment_prefers_active_then_archive` | vert |
+| Candidats actifs pour une zone archivée | `test_recompute_uses_active_candidates_for_archived_machine_zone` | vert |
+| Zone archivée sans segment actif : aucun chiffre | `test_recompute_archived_machine_without_active_zone_has_no_figure` | vert |
+| Segment machine non résolu : aucun chiffre | `test_recompute_unresolved_machine_segment_is_reported_without_figures` | vert |
 | Aller-retour CSV et compteurs | `test_foot_point_csv_roundtrip_and_summary` | vert |
 
 Ces tests utilisent des fixtures synthétiques. Les clics humains réels sont
@@ -95,6 +101,23 @@ Le lecteur guidé n'invente aucune décision : une ligne sans appui reste
 Aucune mesure terrain n'est simulée : les points d'homographie sont synthétiques
 et `distance_m` reste `null` tant qu'aucune calibration réelle n'est fournie.
 
+## 2.4 Tests du gabarit de calibration (2026-12-04)
+
+| Propriété | Test | Résultat |
+|---|---|---|
+| Gabarit vide : aucune valeur préremplie | `test_template_requires_real_measurements` | vert |
+| Conversion, écriture et rechargement | `test_build_write_and_reload_roundtrip` | vert |
+| En-tête strict | `test_header_must_match_the_template` | vert |
+| Identifiant dupliqué | `test_duplicate_point_id_is_rejected` | vert |
+| Rôle inconnu | `test_unknown_role_is_rejected` | vert |
+| Opérateur et date obligatoires | `test_operator_and_date_are_required` | vert |
+| Frame unique | `test_mixed_frames_are_rejected` | vert |
+| Point hors image | `test_point_outside_image_is_rejected` | vert |
+| Points de calage alignés | `test_collinear_calibration_points_are_rejected` | vert |
+| Au moins 4 calages et 1 contrôle | `test_four_calibration_points_and_one_control_are_required` | vert |
+| Rôle en majuscules accepté | `test_lowercase_role_is_accepted` | vert |
+| CLI et erreur de contrôle affichée | `test_cli_writes_json_and_reports_control_error` | vert |
+
 ## 3. Tests additionnels demandés
 
 | Propriété | Test | Résultat |
@@ -130,9 +153,9 @@ confirmation visuelle réelle n'y est simulée.
   barre d'aide, et une barre HUD cliquable (`1 POLY`…`Q FIN`) permet d'utiliser
   l'annotateur à la souris quand le focus clavier OpenCV n'est pas capté (avec
   `DEL` pour retirer un segment déjà tracé). Chacun a son test de non-régression ;
-  suite complète portée à **506 passed, 1 skipped** avec les 13 tests du pied
-  cliqué, les 11 tests d'audit géométrique, les 7 tests du KPI et les 8 tests de
-  calibration sol.
+  suite complète portée à **523 passed, 1 skipped** avec les 18 tests du pied
+  cliqué, les 11 tests d'audit géométrique, les 7 tests du KPI, les 8 tests de
+  calibration sol et les 12 tests de conversion du gabarit CSV.
 - Correctif supplémentaire : `measured_segments_block()` filtre désormais les
   `NaN` de `shelf_nearest_id` (un `NaN` est truthy en Python et était reporté
   comme identifiant dans le manifeste au lieu du premier vrai segment).
@@ -143,12 +166,17 @@ confirmation visuelle réelle n'y est simulée.
 ## 5. État de clôture logicielle
 
 La fonctionnalité logicielle est implémentée et les intégrations existantes sont
-préservées (506 tests verts). La solution B (clic humain du pied réel) est livrée
+préservées (523 tests verts). La solution B (clic humain du pied réel) est livrée
 et **exécutée le 2026-12-03** : `foot_point_review.csv` contient 4 clics
 acceptés par le garde-fou (`S011`, `S012`, `S014`, `S015`) et 1 `PIED NON VISIBLE`
 (`S013`) ; le recalcul produit `human_only` 4 et `foot_not_visible` 1. `S013`
 reste non arbitré. L'audit géométrique direct du 2026-12-03 confirme les 6
 segments, dont `Reyon_c` (frame 26, tolérance 14,58 px). Le protocole KPI est figé
 (`docs/SEGMENTS_RAYONNAGE_KPI_TERRAIN.md`) et le socle d'homographie du plan sol
-est livré (`src/shopsight/geometry/ground_plane.py`), sans mesure réelle. Aucun
-KPI terrain n'est publié : voir `docs/SEGMENTS_RAYONNAGE_VALIDATION_TERRAIN.md`.
+est livré (`src/shopsight/geometry/ground_plane.py`), sans mesure réelle.
+`Reyon_c` est retiré de la configuration active depuis le 2026-12-04 ; le recalcul
+sur les 5 segments actifs, avec l'archive datée pour retrouver la zone, reproduit
+les mêmes comptes (`n=9`, `k=9`) et trace `machine_segment_source`. Le gabarit de
+calibration `config/ground_plane_measurements_template.csv` et son convertisseur
+sont livrés, mais aucune mesure réelle n'est saisie. Aucun KPI terrain publiable :
+voir `docs/SEGMENTS_RAYONNAGE_VALIDATION_TERRAIN.md`.
