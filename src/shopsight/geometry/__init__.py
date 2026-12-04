@@ -7,12 +7,16 @@ calcule aucune distance ni aucun score quand la géométrie n'est pas validée.
 from __future__ import annotations
 
 from shopsight.geometry.distance import (
+    BBoxShelfDistanceResult,
     ShelfDistanceResult,
     bottom_center,
+    closest_point_on_axis_aligned_rect,
+    compute_bbox_shelf_distance,
     compute_shelf_distance,
     compute_shelf_distance_from_point,
     compute_zone_shelf_distance,
     compute_zone_shelf_distance_from_point,
+    distance_bbox_to_segment,
     normalized_distance,
     project_to_normalized_segment,
     project_to_segment,
@@ -37,6 +41,7 @@ from shopsight.geometry.validation import (
 )
 
 __all__ = [
+    "BBoxShelfDistanceResult",
     "GeometryValidationError",
     "GroundPlaneCalibration",
     "ShelfDistanceResult",
@@ -45,12 +50,15 @@ __all__ = [
     "ShelfSegmentSet",
     "apply_homography",
     "bottom_center",
+    "closest_point_on_axis_aligned_rect",
+    "compute_bbox_shelf_distance",
     "compute_homography",
     "compute_shelf_distance",
     "compute_shelf_distance_from_point",
     "compute_zone_shelf_distance",
     "compute_zone_shelf_distance_from_point",
     "control_point_errors_m",
+    "distance_bbox_to_segment",
     "load_ground_plane",
     "load_shelf_line",
     "load_shelf_segment_set",
