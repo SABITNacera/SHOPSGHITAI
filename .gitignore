@@ -12,6 +12,7 @@ __pycache__/
 # Datasets annotes fournis : restent hors depot (donnees brutes)
 /dataset/
 /dataset_v2/
+/datasets/
 
 # Donnees brutes volumineuses (regenerables / non redistribuables)
 /videos/
