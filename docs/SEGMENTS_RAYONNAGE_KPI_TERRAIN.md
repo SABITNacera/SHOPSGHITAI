@@ -1,8 +1,10 @@
 # Protocole KPI terrain — proximité au rayonnage
 
-Date : 2026-12-03. Statut : **protocole figé, KPI non encore calculé**.
-Aucune valeur de performance n'est publiée tant que les 15 observations ne sont
-pas cliquées au pied et que le calcul n'a pas été exécuté.
+Date du protocole : 2026-12-03. Date du calcul : 2026-12-04.
+Statut : **protocole figé, KPI calculé sur un sous-ensemble, résultat exploratoire
+non publiable comme performance terrain**.
+Aucune valeur de performance n'est revendiquée : 6 observations sur 15 sont
+exclues pour pied non visible.
 
 ## 1. Objet
 
@@ -35,6 +37,31 @@ Format de publication obligatoire :
 ```
 n = <n>, k = <k>, p = <p> %, IC95 % Wilson = [<borne basse> ; <borne haute>]
 ```
+
+## 3bis. Résultat calculé le 2026-12-04
+
+Fichiers : `foot_point_review_all15.csv`, `foot_point_results_all15.csv`,
+`shelf_kpi.csv`, `shelf_kpi_report.md`.
+
+```
+n = 9, k = 9, p = 100,0 %, IC95 % Wilson = [70,1 % ; 100,0 %]
+accord machine = 5 / 9 (55,6 %) ; accord pied = 9 / 9 (100,0 %)
+both_match = 5 ; human_only = 4 ; machine_only = 0 ; neither = 0
+```
+
+Exclusions (pied non visible) : `S002`, `S004`, `S005`, `S008`, `S009`, `S013`.
+
+Les 4 clics `human_only` sont `S011`, `S012`, `S014`, `S015` : ce sont les
+coordonnées canoniques restaurées dans la fiche 15 après que la session d'annotation
+les a marqués `PIED NON VISIBLE` sans coordonnées. Aucune coordonnée n'a été
+inventée. Le résultat reste exploratoire : échantillon non aléatoire, `n = 9`,
+6 exclusions, intervalle large, `S013` non arbitré.
+
+Ce calcul a été produit **avant** le retrait de `Reyon_c` de la configuration
+active (2026-12-04). Pour le rejouer à l'identique, passer explicitement
+`--segments runs/20261201T101244Z_becc10/human_validation/geometry_audit/shelf_segments_reel_avant_retrait_Reyon_c_2026-12-04.json`.
+Avec la configuration active à 5 segments, les observations dont
+`machine_segment_id=Reyon_c` ne sont plus calculables en l'état.
 
 ## 4. Comparaison appareillée (même `n`)
 
@@ -88,6 +115,7 @@ python scripts/annotate_shelf_foot_points.py `
 
 python scripts/recompute_shelf_foot_distances.py `
   --review-csv runs/20261201T101244Z_becc10/human_validation/foot_point_review_all15.csv `
+  --segments runs/20261201T101244Z_becc10/human_validation/geometry_audit/shelf_segments_reel_avant_retrait_Reyon_c_2026-12-04.json `
   --output runs/20261201T101244Z_becc10/human_validation/foot_point_results_all15.csv `
   --report runs/20261201T101244Z_becc10/human_validation/foot_point_report_all15.md
 

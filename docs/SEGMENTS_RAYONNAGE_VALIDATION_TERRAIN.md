@@ -1,7 +1,8 @@
 # Validations terrain restantes — segments de rayonnage
 
-Date : 2026-12-03. Statut : **logiciel livré, solution B exécutée sur 3 cas,
-résultat terrain non publiable**.
+Date : 2026-12-03, mise à jour du 2026-12-04. Statut : **logiciel livré,
+solution B exécutée, `Reyon_c` retiré de la configuration active, résultat
+terrain non publiable**.
 
 L'image jointe `C:\Users\win\Pictures\Trait_distance.jpg` (634×360) a été reçue et
 rôle confirmé par l'auteur : « preuve visuelle à joindre ». Le modèle ne peut pas en
@@ -58,10 +59,10 @@ performance.
 
 | Validation | État |
 |---|---|
-| A — validation géométrique automatique | **Appliquée** : 6 segments de `config/shelf_segments_reel.json` en `geometry_valid=true`, résolution 634×360 |
+| A — validation géométrique automatique | **Appliquée** : 6 segments de `config/shelf_segments_reel.json` en `geometry_valid=true`, résolution 634×360 (avant retrait de `Reyon_c` le 2026-12-04, §7) |
 | B — confirmation visuelle humaine | **Effectuée par l'auteur** sur les 6 segments de `config/shelf_segments_reel.json` (note + preuve `config/shelf_segments_reel_evidence.png`) ; `Reyon_c` ni confirmé ni invalidé par les 5 désaccords, qui relèvent du point de mesure |
 | C — pied réel cliqué (solution B) | **Effectuée le 2026-12-03** : 4 clics acceptés par le garde-fou (`S011`, `S012`, `S014`, `S015`) et 1 `PIED NON VISIBLE` (`S013`) ; recalcul produit dans `foot_point_results.csv` / `foot_point_report.md` (`human_only` 4, `foot_not_visible` 1) |
-| D — audit géométrique direct | **Effectué le 2026-12-03** : les 6 segments sont confirmés sur la frame 26 avec le lecteur guidé (`geometry_audit_decisions.csv`), tolérance 14,58 px (2 % de la diagonale) ; `config/shelf_segments_reel.json` inchangé |
+| D — audit géométrique direct | **Effectué le 2026-12-03** : les 6 segments sont confirmés sur la frame 26 avec le lecteur guidé (`geometry_audit_decisions.csv`), tolérance 14,58 px (2 % de la diagonale) ; `config/shelf_segments_reel.json` inchangé jusqu'au retrait de `Reyon_c` le 2026-12-04 (§7) |
 | `d_ref` explicite | Mécanisme prêt, aucune valeur numérique par défaut ; valeur terrain à fournir si le score est souhaité |
 | Calibration mètres | **Reportée** (`distance_m=null`) |
 | Injection du score dans DST/M3 | **Reportée** ; `v_D` historique inchangé |
@@ -183,12 +184,13 @@ audit seul.
 | Désaccords `S011`–`S015` | `bottom_center_at_feet=no`, `geometry_plausible=not_evaluated`, `decision=point_issue` |
 | Premier essai de clics | **Non exploitable** : les 5 clics tombent à 81–433 px de l'axe de la personne cible, dont 4 dans la boîte d'une autre piste ; résultats `neither`, conservés sous `*_attempt1_wrong_person.*`. Aucun résultat publié. |
 | Clics de pied valides | **Effectués le 2026-12-03** : 4 clics acceptés par le garde-fou (`S011`, `S012`, `S014`, `S015`) ; `S013` marqué `PIED NON VISIBLE`, sans coordonnées |
+| Fiche 15 observations | **Créée le 2026-12-04** : 5 accords cliqués (`S001`, `S003`, `S006`, `S007`, `S010`), 5 accords marqués `PIED NON VISIBLE` (`S002`, `S004`, `S005`, `S008`, `S009`) ; les 4 clics canoniques `S011`, `S012`, `S014`, `S015` ont été restaurés dans la fiche 15 après avoir été marqués non visible sans coordonnées ; `S013` reste non visible. `review_sheet.csv` inchangé. |
 | Recalcul au pied | **Effectué** : `human_only` 4, `foot_not_visible` 1. Distances au segment humain `Reyon_D` : 44,47 / 44,42 / 205,82 / 64,71 px ; au segment machine `Reyon_c` : 201,33 / 190,67 / 246,07 / 128,27 px (ordre `S011`, `S012`, `S014`, `S015`). Aucun chiffre pour `S013`. En pixels et diagonale, jamais en mètres. |
 | Arbitrage `S011`, `S012`, `S014`, `S015` | **`point_issue` confirmé** : au pied cliqué, le segment le plus proche est `Reyon_D` (humain), pas `Reyon_c` (machine) |
 | Arbitrage `S013` | **Non tranché** : pied non visible sur cette frame, aucune coordonnée cliquée ; le désaccord reste non arbitré au pied |
-| Géométrie `Reyon_c` | **Confirmée le 2026-12-03** par audit direct des 6 segments (frame 26, tolérance 14,58 px) ; preuves dans `geometry_audit_decisions.csv` et `geometry_audit_confirmation.md` ; `config/shelf_segments_reel.json` inchangé. Le recalcul au pied ne testait pas le tracé. |
+| Géométrie `Reyon_c` | **Confirmée le 2026-12-03** par audit direct des 6 segments (frame 26, tolérance 14,58 px) ; preuves dans `geometry_audit_decisions.csv` et `geometry_audit_confirmation.md`. Le 2026-12-04, à la demande de l'auteur, `Reyon_c` a été retiré de la configuration active ; la version à 6 segments est archivée dans `runs/20261201T101244Z_becc10/human_validation/geometry_audit/shelf_segments_reel_avant_retrait_Reyon_c_2026-12-04.json`. La confirmation et les résultats historiques restent tracés, sans réécriture. Le recalcul au pied ne testait pas le tracé. |
 | Outillage solution B | Livré : `src/shopsight/foot_point.py`, `scripts/annotate_shelf_foot_points.py`, `scripts/recompute_shelf_foot_distances.py`, `tests/test_foot_point.py` (13 tests), avec cadre cible, garde-fou anti-mauvais clic et panneau repliable |
-| Publication terrain | **Toujours bloquée** : géométrie confirmée, mais seuls les 5 désaccords ont été cliqués (10 accords non vérifiés au pied), `S013` non arbitré ; aucun KPI publié ; `distance_m=null`, `v_D` non injecté |
+| Publication terrain | **Toujours bloquée comme performance** : KPI exploratoire calculé sur `n=9` (6 pieds non visibles exclus), `S013` non arbitré ; `distance_m=null`, `v_D` non injecté |
 
 Conclusion : pour 4 des 5 désaccords (`S011`, `S012`, `S014`, `S015`), le point
 `bottom-center` déplaçait bien le résultat ; au pied cliqué, le segment humain
@@ -196,4 +198,37 @@ Conclusion : pour 4 des 5 désaccords (`S011`, `S012`, `S014`, `S015`), le point
 cible n'est pas visible sur cette frame, aucun clic valide n'est donc utilisé.
 L'audit géométrique direct du 2026-12-03 confirme le tracé des 6 segments, dont
 `Reyon_c` ; il valide la géométrie, pas la performance. Les 15 observations au
-pied restent à compléter avant tout KPI terrain.
+pied restent incomplètes : 6 pieds sont marqués non visible. Le KPI calculé le
+2026-12-04 est donc **exploratoire** (`n=9`, `k=9`, `p=100 %`, IC95 Wilson
+`[70,1 % ; 100 %]`, accord machine `5/9`) et ne constitue pas une performance
+terrain.
+
+## 6. Calcul du KPI exploratoire (2026-12-04)
+
+Commandes et format : `docs/SEGMENTS_RAYONNAGE_KPI_TERRAIN.md`. Sorties dans
+`runs/20261201T101244Z_becc10/human_validation/` : `foot_point_results_all15.csv`,
+`foot_point_report_all15.md`, `shelf_kpi.csv`, `shelf_kpi_report.md`.
+
+```
+n = 9, k = 9, p = 100,0 %, IC95 % Wilson = [70,1 % ; 100,0 %]
+accord machine = 5 / 9 (55,6 %) ; human_only = 4 ; both_match = 5
+```
+
+Exclusions : `S002`, `S004`, `S005`, `S008`, `S009`, `S013` (pied non visible).
+Les distances restent en pixels et en diagonale ; `distance_m=null`, `v_D`
+inchangé. Aucun résultat n'est généralisé au magasin.
+
+## 7. Retrait de `Reyon_c` (2026-12-04)
+
+- Segment retiré de `config/shelf_segments_reel.json` (fichier non suivi, non
+  indexé) ; la configuration active contient désormais 5 segments publiables.
+- Version antérieure à 6 segments archivée dans
+  `runs/20261201T101244Z_becc10/human_validation/geometry_audit/shelf_segments_reel_avant_retrait_Reyon_c_2026-12-04.json`.
+- Les preuves d'audit, `foot_point_results*.csv`, `shelf_kpi*` et les rapports
+  historiques ne sont pas réécrits : ils mentionnent encore `Reyon_c`.
+- Un recalcul historique doit passer explicitement
+  `--segments <archive>` ; avec la configuration active, les observations dont
+  `machine_segment_id=Reyon_c` ne sont plus calculables.
+- Aucune suppression de mesure, aucune substitution de segment, aucune
+  réattribution de `S011`–`S015` : le retrait ne vaut pas réexamen du point de
+  mesure.
