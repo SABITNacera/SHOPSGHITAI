@@ -67,22 +67,44 @@ Colonnes : `observation_id,label`.
 
 ## 4. MOT17 public — évaluation TrackEval (MS3)
 
-Le jeu public retenu est **MOT17**, split `train`, séquence `MOT17-04-FRCNN`.
-Il fournit des identités stables et le format MOTChallenge attendu par
-TrackEval 1.3.0. Le split `test` ne publie pas sa vérité terrain : ne pas
+Le jeu public retenu est **MOT17**, split `train`, variante `FRCNN`. Le
+protocole dev/test est déclaré dans `config/mot17_split.json` : les séquences
+`dev` servent au réglage, les séquences `test` restent verrouillées. MOT17
+fournit des identités stables et le format MOTChallenge attendu par TrackEval
+1.3.0. Le split `test` du jeu public ne publie pas sa vérité terrain : ne pas
 utiliser ses images pour une mesure locale. Le téléchargement n'est pas fait
 par le dépôt : MOTChallenge impose l'acceptation de sa licence.
+
+### Runner dédié `scripts/run_mot17.py`
+
+Le runner lit `img1/*.jpg`, applique YOLO + `config/bytetrack.yaml` et écrit
+`tracks.parquet` + `manifest.json` dans un dossier de run. Il ne télécharge
+rien et refuse une frame manquante.
+
+```powershell
+& '.\.venv\python.exe' scripts\run_mot17.py --split dev --out runs\mot17_dev
+& '.\.venv\python.exe' scripts\run_mot17.py `
+  --sequence MOT17-10-FRCNN --out runs\mot17_10_test --confirm-test
+```
+
+Le split courant est : `dev` = `MOT17-02/04/05/09-FRCNN`, `test` =
+`MOT17-10/11/13-FRCNN`. `MOT17-04-FRCNN` a déjà servi à un run exploratoire et
+reste en `dev`. Une séquence `test` exige `--confirm-test` ; aucune métrique de
+test ne doit guider le réglage. Détail des options, sorties et limites :
+`docs/MOT17_RUNNER.md`.
 
 ### Arborescence exacte à fournir
 
 ```text
 datasets/MOT17/train/MOT17-04-FRCNN/
-  seqinfo.ini          # [Sequence] seqLength = 1050
+  seqinfo.ini          # [Sequence] seqLength = 1050, imDir = img1
+  img1/000001.jpg ...  # requis par le runner
   gt/gt.txt            # vérité terrain, une ligne par détection
 ```
 
-`seqinfo.ini` n'est pas lu par l'adaptateur si `--seq-length` est fourni :
+L'adaptateur TrackEval ne lit pas `seqinfo.ini` si `--seq-length` est fourni :
 sans cette option, la longueur est déduite de la dernière frame de `gt.txt`.
+Le runner, lui, lit `seqinfo.ini` et exige toutes les frames de `1..seqLength`.
 Placez les fichiers hors Git (`datasets/` est ignoré) et ne recopiez jamais
 les sorties du pipeline dans `gt.txt`.
 
@@ -134,7 +156,7 @@ généralisation au magasin, ni la justesse du Re-ID.
 
 | Porte | Donnée requise | Statut |
 |---|---|---|
-| IDF1 / MOTA / IDSW (MS3) | `gt.txt` MOTChallenge avec identités stables | `PENDING` sur le clip magasin ; **outillé** sur MOT17 public (GT à placer) |
+| IDF1 / MOTA / IDSW (MS3) | `gt.txt` MOTChallenge avec identités stables | `PENDING` sur le clip magasin ; **outillé** sur MOT17 public (runner + TrackEval, run exploratoire 04 non publiable) |
 | Performance sur vraie vidéo de 1 h | vidéo de 1 h (les vidéos fournies font ≤ 98 s) | `PENDING` |
 | Re-ID cross-camera | jeu inter-caméras | hors périmètre v1 |
 | Checklist MS7 | exécution et signature par l'auteur | `PENDING` |

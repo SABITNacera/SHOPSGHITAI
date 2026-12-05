@@ -1687,6 +1687,50 @@ minimale et identifiant du segment retenu, séparation stricte entre validation
 géométrique et confirmation visuelle ; sensibilité DST/M3 et calibration mètres
 reportées. Détail : §1.38.
 
+### 1.39 Runner MOT17 reproductible — split verrouillé et pistes évaluables (2026-12-05)
+
+**Objet.** Rendre une séquence MOT17 locale directement mesurable : lire
+`img1/*.jpg`, appliquer le détecteur YOLO suivi de ByteTrack, écrire
+`tracks.parquet` au schéma attendu par `scripts/evaluate_tracking.py`, puis
+produire un manifeste qui identifie les entrées et le split utilisé.
+
+**Livré.**
+
+| Élément | Détail |
+|---|---|
+| `src/shopsight/mot17_runner.py` | Chargement et validation du split, lecture de `seqinfo.ini`, découverte stricte des frames `1..seqLength`, empreinte SHA-256 des frames, exécution séquence par séquence, validation des boîtes et écriture `tracks.parquet` + `manifest.json`. |
+| `scripts/run_mot17.py` | CLI `--sequence` / `--split`, `--model`, `--tracker`, `--conf`, `--iou`, `--imgsz`, `--max-frames`, `--dry-run` et `--confirm-test`. La confirmation et le split sont vérifiés avant toute création de dossier. |
+| `config/mot17_split.json` | `dev` = `MOT17-02/04/05/09-FRCNN` ; `test` = `MOT17-10/11/13-FRCNN` ; `test_locked = true`. `MOT17-04-FRCNN` reste en `dev` car il a déjà servi au run exploratoire. |
+| `tests/test_mot17_runner.py` | 19 tests : split, recouvrement, séquence inconnue, confirmation test, `seqinfo.ini`, frames manquantes, hash, configuration détecteur, exécution avec détecteur factice, manifeste, refus d'écrasement, `max_frames`, boîte invalide, CLI et validité du split réel. |
+| `docs/MOT17_RUNNER.md` | Usage, arborescence, protocole dev/test, options, sorties, commande d'évaluation, reproductibilité et portée explicite. |
+| `annotations/README.md` | Section MOT17 complétée : runner, arborescence `img1`, split et rappel que le run 04 est exploratoire. |
+
+**Protocole.** Le réglage se fait uniquement sur `dev`. Une exécution `test` ou
+`all` exige `--confirm-test` ; les métriques de test ne doivent pas guider les
+choix. Le split est refusé s'il recouvre `dev` et `test`, contient une séquence
+MOT17 inconnue ou une variante différente de `FRCNN`. Le manifeste porte
+`evaluation_scope = "mot17_public_benchmark"`, le rôle `dev`/`test`, les
+empreintes du modèle, du tracker, du split et de `tracks.parquet`.
+
+**Run exploratoire déjà mesuré.** Le run
+`runs/mot17_yolo11n_1280_conf025/` (ignoré par Git) porte sur
+`MOT17-04-FRCNN` avec `yolo11n.pt`, `imgsz=1280`, `conf=0.25` et ByteTrack
+épinglé. Il donne `HOTA ≈ 0,483`, `MOTA ≈ 0,479`, `IDF1 ≈ 0,574` et
+`IDSW_rate ≈ 0,892` : les trois seuils MS3 ne sont pas atteints. Ce résultat est
+**exploratoire et non publiable comme KPI produit** ; il ne mesure ni le
+magasin, ni le Re-ID, ni un comptage client. Les autres séquences du split
+exigent leurs images locales avant toute mesure.
+
+**Validation.** 19 tests ciblés verts. Suite complète **547 passed, 1 skipped** ;
+Ruff 0 erreur sur `src`, `scripts` et `tests` ; `git diff --check` propre. Aucun
+téléchargement, aucun fichier de `datasets/` ou `runs/` indexé, `README.md` non
+modifié, fichiers non suivis préexistants non indexés.
+
+**Décision (D-48) :** runner MOT17 dédié et split dev/test verrouillé ; le run
+04 reste une base de diagnostic `dev`, jamais la référence finale. Un score
+MOT17 reste un benchmark public, sans revendication magasin, Re-ID ou KPI
+client. Détail : `docs/MOT17_RUNNER.md` et `annotations/README.md`.
+
 ---
 
 ## 2. [SYSTEM_FLOW]
@@ -2369,6 +2413,7 @@ Critères de sortie :
 | D-43 | **Garde-fou de validation et score de proximité préparé pour le trait d'étagère (2026-11-29)** : audit initial consigné avant code (zones sans segment, bbox/foot existants, `v_D` historique au centroïde, streaming sans artefact). Arbitrage P0/P1 avant code. Nouveau package `src/shopsight/geometry/` (`shelf_line.py`, `distance.py`, `validation.py`) avec calcul pur partageable batch/streaming : coordonnées nulles et `validated=False` par défaut, preuve visuelle obligatoire, projection orthogonale bornée, normalisation par la diagonale et `shelf_proximity_vd = exp(-d/d_ref)` sans valeur par défaut pour `d_ref`. `shelf_distance.py` devient un pont compatible D-42 et ajoute `shelf_distance_norm`, `shelf_proximity_score`, `shelf_geometry_valid`, `shelf_line_id` ; `run(..., shelf_d_ref=None)` et `--shelf-d-ref` permettent de fournir `d_ref` explicitement. Sans preuve visuelle : bloc `PENDING`, coordonnées nulles, aucun artefact ni score. Le `v_D` DST/M3 historique et les colonnes de `observations.parquet` sont inchangés. Douze tests T01 à T12 rouges puis verts, sept tests d'intégration ; suite ciblée **19 passed** ; suite complète **417 passed, 1 skipped** ; Ruff 0 erreur ; `git diff --check` propre. | Aucune coordonnée réelle ni preuve visuelle de l'étagère n'est fournie : géométrie non validée sur la vidéo source, aucun résultat terrain publié. Calibration mètres et injection du score dans la fusion DST/M3 restent des arbitrages futurs distincts. `README.md` non modifié ; fichiers non suivis préexistants non indexés. Détail : §1.35. |
 | D-46 | **Segments de rayonnage multiples par zone livrés (2026-11-30, à la demande de l'auteur)** : audit VERY THOROUGH consigné avant code (géométrie mono-segment en pixels, `validated` fusionnant géométrie et preuve, `zones.json` `extra="forbid"`, `v_D` centroïde inchangé, streaming sans consommation de géométrie). Rôle de l'image jointe `Trait_distance.jpg` = preuve visuelle à joindre, sans lecture de son contenu ni coordonnée déduite ; exemple fictif non publiable retenu. Nouveaux `geometry/shelf_segments.py`, `validate_shelf_segment_set()`/`load_shelf_segment_set()`, `_projection()` bornée et `compute_zone_shelf_distance_from_point()` (filtre `(layer, zone_id)`, segments publiables seulement, départage lexicographique, arrondi 6). Cinq colonnes ajoutées **en fin** de `shelf_distance.parquet` ; `--shelf-segments` et bloc manifeste dédié ; annotateur OpenCV étendu (outil 2 segments, outil 3 sélection, `N` ajoute, `C` confirme avec note, `Suppr` supprime, déplacement révoquant la confirmation). T13/T14 et tests de déterminisme, projections, normalisation, multi-zones, non-régression DST/M3, batch et streaming ajoutés : **13 + 6 passed** ciblés, **44 passed** de non-régression, **467 passed, 1 skipped** sur la suite complète (chemin de preuve absolu, chargement `zones.json` v2, préchargement `--preload-zones`, touche `H`, HUD cliquable avec `DEL` et `NaN` du manifeste corrigés) ; Ruff et `py_compile` verts. | Géométrie réelle et confirmation visuelle humaine non fournies : **aucun résultat terrain publié**. `d_ref` sans valeur numérique par défaut, `distance_m=null`, calibration mètres et injection dans `v_D` reportées. Le mode legacy `--shelf-line` reste disponible mais non publiable (`shelf_visual_confirmed=False`). `zones.json`, `observations.parquet`, `v_D`, dashboard, `README.md` et fichiers non suivis préexistants inchangés. Détail : §1.38 ; rapports `docs/SEGMENTS_RAYONNAGE_*.md`. |
 | D-47 | **Solution B — clic humain du pied réel livrée (2026-12-02, à la demande de l'auteur)** : la comparaison exploratoire du 2026-12-01 (15 observations) donne **10 accords / 5 désaccords / 0 ambigu** ; les 5 désaccords `S011`–`S015` sont `point_issue` (`bottom_center_at_feet=no`, `geometry_plausible=not_evaluated`, `decision=point_issue`) car le point machine tombe sur l'épaule, le buste, le haut du dos ou la tête. Nouveaux `src/shopsight/foot_point.py` (`FootPointDraft`, `build_foot_point_rows()`, `recompute_foot_results()`, `summarize_foot_results()`, colonnes CSV), `scripts/annotate_shelf_foot_points.py` (clic gauche, panneau latéral cliquable, `SAVE / SUIVANT`, `EFFACER`, `PIED NON VISIBLE`, `PRECEDENT`, `QUITTER`, raccourcis `ENTER/S`, `R`, `X`, `P`, `ESC`), `scripts/recompute_shelf_foot_distances.py` (`foot_point_results.csv`, `foot_point_report.md`) et `tests/test_foot_point.py` (**13 passed**). L'interface affiche le cadre orange de la piste cible et un guide vertical ; un clic hors de cet axe est refusé (garde-fou `foot_click_is_consistent`). Le panneau latéral est repliable avec `H` ou `MASQUER PANNEAU (H)`, et un onglet `AIDE` le rouvre sans masquer les clients. Recalcul uniquement en `distance_px` / `distance_norm_diag` ; jamais de mètres. Suite complète **506 passed, 1 skipped** ; Ruff et `py_compile` verts. | **Validation au pied du 2026-12-03** : 4 clics (`S011`, `S012`, `S014`, `S015`) sont acceptés par le garde-fou et `S013` est marqué `PIED NON VISIBLE` ; recalcul après reprise de `S013` donne `human_only` 4 / `foot_not_visible` 1. Au pied, `Reyon_D` (humain) est le plus proche pour `S011`, `S012`, `S014` et `S015` (44,47 / 44,42 / 205,82 / 64,71 px), contre `Reyon_c` (machine) à 201,33 / 190,67 / 246,07 / 128,27 px : ces 4 cas confirment `point_issue`. `S013` est marqué `PIED NON VISIBLE` après reprise, sans coordonnées ni chiffre : le désaccord reste non arbitré, sans conclure à un défaut de géométrie. La géométrie de `Reyon_c` est **confirmée le 2026-12-03** par l'audit direct des 6 segments (`scripts/audit_shelf_segment_geometry.py` + `scripts/review_shelf_segment_geometry.py`, 11 tests, tolérance 14,58 px, frame 26, `geometry_audit_decisions.csv` : 6 `confirmed`) ; `config/shelf_segments_reel.json` n'est pas modifié. Le premier essai non exploitable reste archivé sous `*_attempt1_wrong_person.*`. Aucune publication de performance terrain ; `distance_m=null`, `v_D` non injecté. `Reyon_c` et `config/shelf_segments_reel.json` n'ont pas été modifiés le 2026-12-03 ; `Reyon_c` a ensuite été retiré de la configuration active le 2026-12-04 (archive datée, preuves historiques non réécrites) ; `zones.json`, annotations historiques, `review_sheet.csv`, `machine_reference.csv`, `observations.parquet`, `README.md` inchangés. Le protocole KPI (`docs/SEGMENTS_RAYONNAGE_KPI_TERRAIN.md`, `scripts/compute_shelf_kpi.py`, 7 tests) et le socle de calibration sol (`src/shopsight/geometry/ground_plane.py`, 8 tests, sans mesure réelle) sont livrés le même jour ; `distance_m` reste `null`. KPI calculé le 2026-12-04 : `n=9`, `k=9`, exploratoire et non publiable. Détail : §1.38 ; `docs/SEGMENTS_RAYONNAGE_VALIDATION_TERRAIN.md`. |
+| D-48 | **Runner MOT17 reproductible et split verrouillé livrés (2026-12-05)** : `src/shopsight/mot17_runner.py` lit `img1`, applique `PersonDetector` (YOLO + `config/bytetrack.yaml`) et écrit `tracks.parquet` + manifeste avec empreintes ; `scripts/run_mot17.py` ajoute `--sequence`/`--split`, `--dry-run` et `--confirm-test`. `config/mot17_split.json` fixe `dev` = `MOT17-02/04/05/09-FRCNN`, `test` = `MOT17-10/11/13-FRCNN`, `test_locked=true` ; `MOT17-04-FRCNN` reste en `dev` car déjà mesuré. 19 tests dans `tests/test_mot17_runner.py` ; suite complète **547 passed, 1 skipped** ; Ruff 0 erreur sur `src`/`scripts`/`tests` ; `git diff --check` propre. Documentation : `docs/MOT17_RUNNER.md` et section MOT17 de `annotations/README.md`. | Le run exploratoire `MOT17-04-FRCNN` (`yolo11n`, `1280`, `conf=0,25`) donne HOTA ≈ 0,483, MOTA ≈ 0,479, IDF1 ≈ 0,574, `IDSW_rate` ≈ 0,892 : les trois seuils MS3 ne sont pas atteints. Ce chiffre est **exploratoire et non publiable** ; MOT17 reste un benchmark public qui ne prouve ni la généralisation magasin, ni le Re-ID, ni un comptage client. Aucun téléchargement, `datasets/`/`runs/` non indexés, `README.md` non modifié. Détail : §1.39. |
 
 ### 7.3 Dépendances externes restantes (hors contrôle du sprint)
 

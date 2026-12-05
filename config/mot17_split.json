@@ -1,0 +1,25 @@
+{
+  "dataset": "MOT17",
+  "source_split": "train",
+  "variant": "FRCNN",
+  "dev": [
+    "MOT17-02-FRCNN",
+    "MOT17-04-FRCNN",
+    "MOT17-05-FRCNN",
+    "MOT17-09-FRCNN"
+  ],
+  "test": [
+    "MOT17-10-FRCNN",
+    "MOT17-11-FRCNN",
+    "MOT17-13-FRCNN"
+  ],
+  "test_locked": true,
+  "protocol": "Regler les seuils, le modele et le tracker uniquement sur dev. Ne pas inspecter les metriques de test avant le choix final ; une execution test exige --confirm-test. MOT17-04-FRCNN a deja servi a un run exploratoire : il reste en dev et ne peut pas devenir la reference finale.",
+  "notes": {
+    "scope": "mot17_public_benchmark",
+    "measured_dev": [
+      "MOT17-04-FRCNN"
+    ],
+    "test_policy": "Verrouille jusqu'au gel des choix de developpement ; aucune metrique de test ne doit guider le reglage."
+  }
+}
