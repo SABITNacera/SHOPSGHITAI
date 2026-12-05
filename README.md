@@ -30,7 +30,7 @@ ete **integralement supprimee** en D-40 (§1.15). Le produit livre reste
 | Perception | frames | tracks de personnes (YOLO11 + ByteTrack) |
 | Spatial | tracks | zones fonctionnelle et commerciale, segments de visite |
 | M3 | segments | score pondere + fusion Dempster-Shafer (croyance, plausibilite, conflit) |
-| Restitution | artefacts | heatmap, overlay annote, dashboard Streamlit 5 onglets |
+| Restitution | artefacts | heatmap, overlay annote, dashboard Streamlit 6 onglets |
 
 **Ce qu'il ne fait pas (assume et affiche dans le manifeste) :**
 
@@ -374,17 +374,20 @@ relancer le pipeline.
   (`observations.parquet` -> `engagement.parquet` avec les memes fonctions que
   le pipeline), compteurs d'accord, lecture de la heatmap brute et detection de
   colonnes PII.
-- `dashboard/app.py` : cinq vues **Synthèse, Zones, Heatmap, Trajectoires,
-  Preuves M3**. La barre laterale filtre d'abord par `video_id`, puis par run.
-  La Synthèse répartit les indicateurs en sections « Volume et traitement »,
-  « Engagement et réconciliation » et « Preuves M3 » ; les filtres des autres
-  vues sont alignés et les paires libellé/valeur remplacent les dictionnaires
-  Python bruts (D-33, D-39, D-40).
+- `dashboard/app.py` : six vues **Synthèse, Démonstration, Zones, Heatmap,
+  Trajectoires, Preuves M3**. La barre laterale filtre d'abord par `video_id`,
+  puis par run. La Synthèse répartit les indicateurs en sections « Volume et
+  traitement », « Engagement et réconciliation » et « Preuves M3 » ; les filtres
+  des autres vues sont alignés et les paires libellé/valeur remplacent les
+  dictionnaires Python bruts (D-33, D-39, D-40). La vue **Démonstration** lit
+  l'overlay `overlay.mp4` du run courant (repli explicite si absent) et affiche
+  la portée `same_clip`.
 - Chaque vue affiche un etat vide explicite. L'alerte sur les artefacts absents
   reste visible ; les deux bandeaux concepts (`same_clip` et « engagement
   observé ≠ intention d'achat ») ont été retirés de l'en-tête (D-33), la portée
-  restant consultable dans « Qualité, limites et traçabilité ». Aucune image
-  brute de personne, aucun crop, aucune PII.
+  restant consultable dans « Qualité, limites et traçabilité ». Hors la vue
+  Démonstration, aucune image brute de personne n'est affichée : aucun crop,
+  aucune PII.
 - `scripts/bench_dashboard.py` tuile un run reel court jusqu'a 1 h et execute
   le script complet via `streamlit.testing.v1.AppTest`.
 
@@ -465,7 +468,7 @@ fonctionnelle `caisse`.
 |---|---|
 | Configuration | le champ `employee_zone` est retire de `config/zones.json`, `config/zones_V02.json` et `legacy/cctv_heatmap/zones.json` ; le modele `Zone` (Pydantic, `extra = "forbid"`) le refuse |
 | Produit | module de classification supprime ; plus de colonne `is_employee`, d'artefact `employee_tracks.parquet` / `zone_metrics_customer.parquet`, ni de bloc `manifest.employee_zone` ou de compteurs `n_employees` / `n_customer_tracks` |
-| Dashboard | lecture seule, cinq vues inchangees ; plus de filtre ni de couleur liee a une classe de personne ; le KPI « Engagement » est calcule sur toutes les observations |
+| Dashboard | lecture seule, cinq vues analytiques plus une vue Démonstration ; plus de filtre ni de couleur liee a une classe de personne ; le KPI « Engagement » est calcule sur toutes les observations |
 | Legacy | module de classification supprime ; `main.py`, `core/zone_manager.py` et `utils/dashboard.py` ne separent plus aucune detection |
 | Runs existants | quatre runs reecrits apres sauvegarde complete : colonnes, artefacts et manifestes nettoyes, `m3` et `zone_engagement.csv` recalculs sur toutes les pistes ; `evaluation_scope = "same_clip"` conserve |
 
@@ -568,9 +571,11 @@ la sortie et 3,0 s d'absence minimale pour une revisite.
 ```
 
 Le dashboard lit `runs/<run_id>/manifest.json` et les artefacts ; il ne recalcule rien.
-Cinq vues : **Synthese, Zones, Heatmap, Trajectoires, Preuves M3**. La barre laterale
-filtre d'abord par `video_id` (runs partageant la meme video), puis par run ; chaque vue
-offre les filtres couche, categorie et zone (la vue Preuves M3 ajoute decision et accord).
+Six vues : **Synthese, Demonstration, Zones, Heatmap, Trajectoires, Preuves M3**.
+La barre laterale filtre d'abord par `video_id` (runs partageant la meme video),
+puis par run ; chaque vue offre les filtres couche, categorie et zone (la vue
+Preuves M3 ajoute decision et accord). La vue **Demonstration** affiche
+l'overlay `overlay.mp4` du run selectionne comme demonstration explicite.
 Par defaut il ouvre le run le plus recent ; pour en imposer un :
 
 ```powershell
@@ -579,11 +584,13 @@ Par defaut il ouvre le run le plus recent ; pour en imposer un :
 
 Toutes les vues lisent les compteurs complets du run : aucune piste n'est exclue
 et aucune classe de personne n'est affichee (§1.15). Un artefact absent ou
-illisible affiche un message explicite, jamais un chiffre invente. Le dashboard
-ne montre aucune image brute de personne : la heatmap est un agregat de points
-de pied. Les avertissements `same_clip` et « engagement observe != intention
-d'achat » sont affiches. Pour rejouer le benchmark de performance (artefacts
-tuiles a l'echelle 1 h, execution headless) :
+illisible affiche un message explicite, jamais un chiffre invente. Hors la vue
+Demonstration, le dashboard ne montre aucune image brute de personne : la heatmap
+est un agregat de points de pied. La vue Demonstration affiche l'overlay source
+avec un avertissement `same_clip` et ne modifie aucun indicateur. Les
+avertissements `same_clip` et « engagement observe != intention d'achat » sont
+affiches. Pour rejouer le benchmark de performance (artefacts tuiles a l'echelle
+1 h, execution headless) :
 
 ```powershell
 & '.\.venv\python.exe' scripts\bench_dashboard.py --run runs\<run_id> --out runs\dashboard_bench\ms7
@@ -951,7 +958,7 @@ config/            zones.json, bytetrack.yaml
 models/            yolo11n.pt (fallback COCO), best.pt (modele fine-tune)
 src/shopsight/     package applicatif (config, zones, video, coverage, heatmap,
                    m3_metrics, pipeline, cli)
-src/shopsight/dashboard/    app.py (Streamlit, 5 vues, lecture seule), data.py
+src/shopsight/dashboard/    app.py (Streamlit, 6 vues dont Demonstration, lecture seule), data.py
                             (MS7 : chargement, filtres, repli M3, garde PII)
 src/shopsight/fusion/       __init__.py (contrat public), m3.py (score pondere,
                             Dempster-Shafer, decisions, garde u_max)

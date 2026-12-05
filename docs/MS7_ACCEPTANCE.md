@@ -22,7 +22,8 @@ d'acceptation manuelle signée » reste **`PENDING`**.
 
 | Élément | Résultat | Référence |
 |---|---|---|
-| 5 vues déclarées et exécutées sans exception | **PASS** : `Synthese`, `Zones`, `Heatmap`, `Trajectoires`, `Preuves M3` | `scripts/bench_dashboard.py` (`views_match = true`) |
+| 6 vues déclarées et exécutées sans exception | **PASS** : `Synthèse`, `Démonstration`, `Zones`, `Heatmap`, `Trajectoires`, `Preuves M3` | `scripts/bench_dashboard.py` (`views_match = true`) ; `AppTest` détecte l'élément `video` |
+| Vue Démonstration : overlay du run et repli | **PASS headless** : `overlay.mp4` affiché si présent, message explicite sinon | `tests/test_dashboard.py` (`overlay_path`) ; `AppTest` sur `20261205T135318Z_0eddb2` |
 | Performance sur artefacts d'échelle 1 h, cache chaud | **PASS synthétique** : médiane **0,4427 s**, max **0,4566 s** (< 2 s) | `runs/dashboard_bench/ms7_20261114/benchmark.json` (hors dépôt) |
 | Base du benchmark | run réel de 97,991 s tuilé ×37 → **3 625,678 s** ; 539 682 lignes de tracks, 8 140 observations | même rapport |
 | Artefact absent ou corrompu | message explicite, aucune exception | `tests/test_dashboard.py` |
@@ -49,7 +50,7 @@ absente.
 | # | Contrôle | Attendu | Résultat | Commentaire / preuve |
 |---:|---|---|---|---|
 | 1 | Lancement local | l'interface s'ouvre sur `127.0.0.1:8501` | `OBSERVÉ` | Interface ouverte sur `127.0.0.1:8502` ; port 8501 non testé. La session s'est terminée par une erreur Python interne à la déconnexion WebSocket, sans exception applicative. |
-| 2 | Navigation | les 5 onglets sont visibles et cliquables | `OBSERVÉ` | Cinq onglets cliqués ; contenu rendu dans chacun. |
+| 2 | Navigation | les 6 onglets sont visibles et cliquables | `OBSERVÉ (partiel)` | Cinq onglets cliqués le 2026-11-20 ; l'onglet Démonstration ajouté le 2026-12-05 n'a pas été re-testé au navigateur (`PENDING`). |
 | 3 | Filtre `video_id` | la liste des runs se restreint à la vidéo choisie | `PENDING` | Widget de barre latérale non exercé en navigateur ; couvert par `tests/test_dashboard.py`. |
 | 4 | Filtre run | le run sélectionné est bien celui affiché | `OBSERVÉ` | `--run runs\20261120T082434Z_5f8da7` → en-tête `run : 20261120T082434Z_5f8da7`. |
 | 5 | Filtre couche (Zones, Trajectoires, M3) | les tableaux et figures changent de couche | `PENDING` | Non exercé en navigateur ; couvert par tests automatisés. |
@@ -63,10 +64,11 @@ absente.
 | 13 | Repli M3 | sans `observations.parquet`, l'avertissement de repli s'affiche | `OBSERVÉ` | Run ancien : « observations.parquet absent : compteurs dérivés de engagement.parquet avec les mêmes fonctions que le pipeline ». |
 | 14 | Avertissement sémantique | « engagement observé ≠ intention d'achat » visible | `OBSERVÉ` | Visible dans la vue Preuves M3 ; bandeau d'en-tête retiré par D-33, garde-fou conservé dans la documentation. |
 | 15 | Portée d'évaluation | l'avertissement `same_clip` est visible | `OBSERVÉ` | Cellule `evaluation_scope = same_clip` dans le bloc « États d'évaluation ». |
-| 16 | Absence de PII | aucun visage, nom, crop, biométrie ni identité nominale affichés | `OBSERVÉ` | Aucun affiché dans les cinq vues ; garde PII et tests automatisés. |
-| 17 | Performance perçue | les 5 vues restent utilisables sans attente visible | `OBSERVÉ (partiel)` | Navigation : réponse 148 ms, DCL/load 1 591/1 594 ms, 135 ressources ; changement d'onglet mesuré à 218 ms ; 6 tâches longues (1 110 ms cumulés, max 742 ms). |
+| 16 | Absence de PII | aucun visage, nom, crop, biométrie ni identité nominale affichés | `OBSERVÉ (hors Démonstration)` | Aucun affiché dans les cinq vues analytiques ; la vue Démonstration affiche l'overlay source explicitement, sans crop ni biométrie, avec avertissement `same_clip`. Garde PII et tests automatisés. |
+| 17 | Performance perçue | les 5 vues analytiques restent utilisables sans attente visible | `OBSERVÉ (partiel)` | Navigation : réponse 148 ms, DCL/load 1 591/1 594 ms, 135 ressources ; changement d'onglet mesuré à 218 ms ; 6 tâches longues (1 110 ms cumulés, max 742 ms). La vue Démonstration charge une vidéo locale et n'est pas incluse dans cette mesure. |
 | 18 | Vidéo de 1 h réelle | artefacts d'une vraie vidéo de 1 h chargés en < 2 s à cache chaud | `PENDING` | Aucune vidéo de 1 h fournie ; non disponible à ce jour. |
 | 19 | Rendu navigateur | temps de peinture mesuré dans le navigateur local | `PENDING (partiel)` | Latence mesurée en #17 ; peinture non instrumentée (Paint Timing vide, `requestAnimationFrame` bridé à 1 image), LCP/INP/CLS non calculés par l'outil de trace. |
+| 20 | Vue Démonstration | overlay `overlay.mp4` du run affiché avec avertissement `same_clip` ; absence gérée sans vidéo de remplacement | `OBSERVÉ (headless)` | `AppTest` sur `20261205T135318Z_0eddb2` : 0 exception, élément `video` présent, avertissement affiché ; rendu navigateur `PENDING`. |
 
 ## 4. Signature
 
