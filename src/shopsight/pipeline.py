@@ -170,6 +170,25 @@ def _build_zone_overlay(
     return canvas, mask.astype(bool)
 
 
+def _open_overlay_writer(
+    path: Path, fps: float, size: tuple[int, int]
+) -> cv2.VideoWriter | None:
+    """Ouvre l'overlay en H.264 (lisible navigateur), avec repli MPEG-4.
+
+    Le H.264 est le codec attendu par la balise ``<video>`` des navigateurs.
+    Si l'encodeur n'est pas disponible sur la machine, le repli ``mp4v`` garde
+    l'artefact produit ; le dashboard le convertit alors pour l'affichage.
+    """
+    for codec in ("avc1", "mp4v"):
+        writer = cv2.VideoWriter(
+            str(path), cv2.VideoWriter_fourcc(*codec), fps, size
+        )
+        if writer.isOpened():
+            return writer
+        writer.release()
+    return None
+
+
 def _draw_detections(frame: np.ndarray, detections: list[Detection]) -> None:
     for det in detections:
         x1, y1, x2, y2 = (int(round(v)) for v in det.bbox)
@@ -362,16 +381,12 @@ def run(
                 zone_canvas, zone_mask = _build_zone_overlay(
                     (video.height, video.width), zone_set, "functional"
                 )
-                writer = cv2.VideoWriter(
-                    str(run_dir / "overlay.mp4"),
-                    cv2.VideoWriter_fourcc(*"mp4v"),
-                    fps_effective,
-                    (video.width, video.height),
+                writer = _open_overlay_writer(
+                    run_dir / "overlay.mp4", fps_effective, (video.width, video.height)
                 )
-                if not writer.isOpened():
+                if writer is None:
                     log.warning("VideoWriter indisponible : overlay desactive",
                                 extra={"event": "overlay_disabled"})
-                    writer = None
                     overlay_disabled = True
 
             detections = detector.track(frame, frame_idx, ts)

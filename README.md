@@ -587,10 +587,12 @@ et aucune classe de personne n'est affichee (§1.15). Un artefact absent ou
 illisible affiche un message explicite, jamais un chiffre invente. Hors la vue
 Demonstration, le dashboard ne montre aucune image brute de personne : la heatmap
 est un agregat de points de pied. La vue Demonstration affiche l'overlay source
-avec un avertissement `same_clip` et ne modifie aucun indicateur. Les
-avertissements `same_clip` et « engagement observe != intention d'achat » sont
-affiches. Pour rejouer le benchmark de performance (artefacts tuiles a l'echelle
-1 h, execution headless) :
+avec un avertissement `same_clip` et ne modifie aucun indicateur. Un overlay
+H.264 est lu directement ; un overlay herite MPEG-4 Part 2 est converti
+localement une seule fois dans un cache temporaire, sans toucher aux artefacts du
+run. Les avertissements `same_clip` et « engagement observe != intention
+d'achat » sont affiches. Pour rejouer le benchmark de performance (artefacts
+tuiles a l'echelle 1 h, execution headless) :
 
 ```powershell
 & '.\.venv\python.exe' scripts\bench_dashboard.py --run runs\<run_id> --out runs\dashboard_bench\ms7
@@ -959,7 +961,8 @@ models/            yolo11n.pt (fallback COCO), best.pt (modele fine-tune)
 src/shopsight/     package applicatif (config, zones, video, coverage, heatmap,
                    m3_metrics, pipeline, cli)
 src/shopsight/dashboard/    app.py (Streamlit, 6 vues dont Demonstration, lecture seule), data.py
-                            (MS7 : chargement, filtres, repli M3, garde PII)
+                            (MS7 : chargement, filtres, repli M3, garde PII), overlay.py
+                            (lecture navigateur : detection de codec, conversion H.264 en cache)
 src/shopsight/fusion/       __init__.py (contrat public), m3.py (score pondere,
                             Dempster-Shafer, decisions, garde u_max)
 src/shopsight/perception/   detector.py (YOLO11 + ByteTrack), tracker.py

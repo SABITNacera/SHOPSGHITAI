@@ -68,7 +68,7 @@ absente.
 | 17 | Performance perçue | les 5 vues analytiques restent utilisables sans attente visible | `OBSERVÉ (partiel)` | Navigation : réponse 148 ms, DCL/load 1 591/1 594 ms, 135 ressources ; changement d'onglet mesuré à 218 ms ; 6 tâches longues (1 110 ms cumulés, max 742 ms). La vue Démonstration charge une vidéo locale et n'est pas incluse dans cette mesure. |
 | 18 | Vidéo de 1 h réelle | artefacts d'une vraie vidéo de 1 h chargés en < 2 s à cache chaud | `PENDING` | Aucune vidéo de 1 h fournie ; non disponible à ce jour. |
 | 19 | Rendu navigateur | temps de peinture mesuré dans le navigateur local | `PENDING (partiel)` | Latence mesurée en #17 ; peinture non instrumentée (Paint Timing vide, `requestAnimationFrame` bridé à 1 image), LCP/INP/CLS non calculés par l'outil de trace. |
-| 20 | Vue Démonstration | overlay `overlay.mp4` du run affiché avec avertissement `same_clip` ; absence gérée sans vidéo de remplacement | `OBSERVÉ (headless)` | `AppTest` sur `20261205T135318Z_0eddb2` : 0 exception, élément `video` présent, avertissement affiché ; rendu navigateur `PENDING`. |
+| 20 | Vue Démonstration | overlay `overlay.mp4` du run affiché avec avertissement `same_clip` ; absence gérée sans vidéo de remplacement | `OBSERVÉ (navigateur)` | Chromium local sur `20261205T135318Z_0eddb2` : overlay hérité converti en H.264 (5,43 s, cache 0,02 s), `videoWidth = 634`, `videoHeight = 360`, `readyState = 4`, aucune erreur, `currentTime` progresse de 0 à 2,51 s. `AppTest` : 0 exception, élément `video` présent. |
 
 ## 4. Signature
 

@@ -483,6 +483,7 @@ def test_tracking_demo_reads_overlay_and_states_same_clip_scope() -> None:
     assert "performance produit" in demo
     assert "st.video(" in demo
     assert "Aucune vidéo de remplacement" in demo
+    assert "browser_playable_overlay(" in demo
     assert "st.video(" not in _function_source(app_source, "sidebar")
 
 
@@ -531,6 +532,73 @@ def test_video_sha256_is_streamed_and_tolerates_missing_file(tmp_path: Path) -> 
     clip.write_bytes(b"abc")
     assert _sha256_file(clip) == hashlib.sha256(b"abc").hexdigest()
     assert _sha256_file(tmp_path / "absent.mkv") is None
+
+
+def _write_test_video(path: Path, codec: str, frames: int = 8) -> bool:
+    """Écrit une petite vidéo synthétique ; ``False`` si le codec est absent."""
+    import cv2
+    import numpy as np
+
+    writer = cv2.VideoWriter(
+        str(path), cv2.VideoWriter_fourcc(*codec), 5.0, (64, 48)
+    )
+    if not writer.isOpened():
+        writer.release()
+        return False
+    for index in range(frames):
+        frame = np.full((48, 64, 3), (index * 25) % 255, dtype=np.uint8)
+        writer.write(frame)
+    writer.release()
+    return path.is_file() and path.stat().st_size > 0
+
+
+def test_overlay_codec_detection(tmp_path: Path) -> None:
+    from shopsight.dashboard.overlay import fourcc_name, is_browser_playable
+
+    assert fourcc_name(tmp_path / "absent.mp4") is None
+
+    legacy = tmp_path / "legacy.mp4"
+    if not _write_test_video(legacy, "mp4v"):
+        pytest.skip("codec mp4v indisponible sur cette machine")
+    assert fourcc_name(legacy) is not None
+    assert not is_browser_playable(legacy)
+
+    compatible = tmp_path / "compatible.mp4"
+    if not _write_test_video(compatible, "avc1"):
+        pytest.skip("codec avc1 indisponible sur cette machine")
+    assert fourcc_name(compatible) is not None
+    assert is_browser_playable(compatible)
+
+
+def test_browser_playable_overlay_converts_legacy_codec(tmp_path: Path) -> None:
+    from shopsight.dashboard.overlay import (
+        browser_playable_overlay,
+        is_browser_playable,
+    )
+
+    source = tmp_path / "overlay.mp4"
+    if not _write_test_video(source, "mp4v"):
+        pytest.skip("codec mp4v indisponible sur cette machine")
+    cache = tmp_path / "cache"
+
+    playable = browser_playable_overlay(source, cache_dir=cache)
+    if playable == source:
+        pytest.skip("aucun encodeur navigateur disponible sur cette machine")
+    assert playable.is_file() and playable.stat().st_size > 0
+    assert is_browser_playable(playable)
+
+    # Une deuxième lecture réutilise la copie en cache, sans réencoder.
+    assert browser_playable_overlay(source, cache_dir=cache) == playable
+
+
+def test_browser_playable_overlay_keeps_compatible_source(tmp_path: Path) -> None:
+    from shopsight.dashboard.overlay import browser_playable_overlay
+
+    source = tmp_path / "overlay.mp4"
+    if not _write_test_video(source, "avc1"):
+        pytest.skip("codec avc1 indisponible sur cette machine")
+
+    assert browser_playable_overlay(source, cache_dir=tmp_path / "cache") == source
 
 
 def test_heatmap_save_leaves_video_untouched(tmp_path) -> None:

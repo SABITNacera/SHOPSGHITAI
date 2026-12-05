@@ -51,6 +51,7 @@ from shopsight.dashboard.data import (
     video_options,
     zone_names,
 )
+from shopsight.dashboard.overlay import browser_playable_overlay, is_browser_playable
 
 DECISION_LABELS = {
     "Toutes": "Toutes",
@@ -625,13 +626,28 @@ def tracking_demo(data: RunData) -> None:
         "identité n'est établie.",
         icon="⚠️",
     )
-    st.video(str(overlay))
+    with st.spinner("Préparation de la vidéo pour lecture dans le navigateur…"):
+        playable = browser_playable_overlay(overlay)
+    if not is_browser_playable(playable):
+        st.error(
+            "Le navigateur ne peut pas lire le codec de cet overlay et la "
+            "conversion locale a échoué. Le fichier reste disponible dans le "
+            f"run : `{overlay}`."
+        )
+        return
+    st.video(str(playable))
     size_mb = overlay.stat().st_size / (1024 * 1024)
     st.caption(
         f"`{overlay.name}` — {size_mb:.1f} Mo. Les numéros sont des identifiants "
         "de suivi, pas des personnes identifiées. Cette démonstration est locale "
         "au run sélectionné et ne modifie aucun indicateur."
     )
+    if playable != overlay:
+        st.caption(
+            "Codec source non lisible directement par le navigateur : une copie "
+            "H.264 a été générée localement dans un cache temporaire, sans "
+            "modifier les artefacts du run."
+        )
 
 
 def tab_trajectories(data: RunData) -> None:
