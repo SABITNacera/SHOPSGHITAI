@@ -643,11 +643,7 @@ def tracking_demo(data: RunData) -> None:
         "au run sélectionné et ne modifie aucun indicateur."
     )
     if playable != overlay:
-        st.caption(
-            "Codec source non lisible directement par le navigateur : une copie "
-            "H.264 a été générée localement dans un cache temporaire, sans "
-            "modifier les artefacts du run."
-        )
+        st.caption("Vidéo convertie localement pour la lecture dans le navigateur.")
 
 
 def tab_trajectories(data: RunData) -> None:
