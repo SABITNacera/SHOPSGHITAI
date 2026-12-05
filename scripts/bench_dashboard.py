@@ -5,7 +5,7 @@ artefacts d'une video de 1 h (machine locale, cache chaud) ».
 
 Methode honnete : a defaut de video de 1 h annotee, les artefacts d'un run reel
 court sont tuiles jusqu'a depasser 1 h. Le benchmark execute le script
-Streamlit complet via ``streamlit.testing.v1.AppTest`` (les 5 onglets, donnees
+Streamlit complet via ``streamlit.testing.v1.AppTest`` (les 6 onglets, donnees
 et figures Plotly), une fois a froid puis plusieurs fois a chaud. Le temps total
 majore donc le temps de chaque vue.
 
@@ -35,7 +35,14 @@ import pandas as pd
 from shopsight.artifacts import read_json, read_table, write_json, write_table
 
 APP_PATH = Path(__file__).resolve().parents[1] / "src" / "shopsight" / "dashboard" / "app.py"
-VIEWS = ["Synthese", "Zones", "Heatmap", "Trajectoires", "Preuves M3"]
+VIEWS = [
+    "Synthèse",
+    "Démonstration",
+    "Zones",
+    "Heatmap",
+    "Trajectoires",
+    "Preuves M3",
+]
 GATE_SECONDS = 2.0
 
 
@@ -331,7 +338,7 @@ def benchmark_app(
     measured_runs: int = 3,
     timeout: float = 300.0,
 ) -> dict[str, Any]:
-    """Execute le script Streamlit complet (5 onglets) via ``AppTest``."""
+    """Execute le script Streamlit complet (6 onglets) via ``AppTest``."""
     from streamlit.testing.v1 import AppTest
 
     if measured_runs < 1:
@@ -405,7 +412,7 @@ def build_report(
             "real_1h_video": "PENDING",
             "browser_render": "PENDING",
             "per_view_timing": (
-                "non mesure separement : le temps total des 5 onglets majore chaque vue"
+                "non mesure separement : le temps total des 6 onglets majore chaque vue"
             ),
             "synthetic_basis": (
                 "artefacts d'un run reel court tuiles ; aucune inference ni video de 1 h"

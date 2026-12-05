@@ -3,11 +3,12 @@
 Lancement :
     streamlit run src/shopsight/dashboard/app.py -- --run runs/<run_id>
 
-Cinq vues : Synthèse, Zones, Heatmap, Trajectoires, Preuves M3.
+Six vues : Synthèse, Démonstration, Zones, Heatmap, Trajectoires, Preuves M3.
 
 Le dashboard ne recalcule jamais le pipeline : il lit ``manifest.json`` et les
-artefacts deja valides. Aucune image brute de personne n'est affichee : la
-heatmap est un agregat de points de pied, pas une frame video.
+artefacts deja valides. La vue Démonstration lit l'overlay de tracking local
+(``overlay.mp4``) ; les autres vues restent des agrégats et n'affichent aucune
+image brute de personne en dehors de cette démonstration explicite.
 """
 
 from __future__ import annotations
@@ -65,6 +66,7 @@ AGREEMENT_LABELS = {
 }
 BROWSE_VIDEO_LABEL = "Parcourir une vidéo…"
 VIDEO_SUFFIXES = (".mp4", ".avi", ".mov", ".mkv", ".webm")
+OVERLAY_FILENAME = "overlay.mp4"
 TRACK_BOX_COLOR = "#2E86DE"
 ZONE_FILL_COLOR = "rgba(120, 160, 220, 0.08)"
 ZONE_LINE_COLOR = "rgba(120, 160, 220, 0.55)"
@@ -583,6 +585,55 @@ def tracking_figure(
     return figure
 
 
+def overlay_path(run_dir: Path, manifest: dict[str, Any]) -> Path | None:
+    """Overlay de tracking déclaré par le manifeste, avec repli ``overlay.mp4``.
+
+    Retourne ``None`` si aucun fichier non vide n'existe : aucune vidéo de
+    remplacement n'est inventée.
+    """
+    declared = (manifest.get("artifacts") or {}).get("overlay")
+    candidates: list[Path] = []
+    if declared:
+        candidate = Path(str(declared))
+        candidates.append(candidate if candidate.is_absolute() else run_dir / candidate)
+    candidates.append(run_dir / OVERLAY_FILENAME)
+    for candidate in candidates:
+        try:
+            if candidate.is_file() and candidate.stat().st_size > 0:
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+def tracking_demo(data: RunData) -> None:
+    """Démonstration explicite : overlay vidéo du run courant, jamais un KPI."""
+    st.subheader("Démonstration — tracking overlay")
+    overlay = overlay_path(data.root, data.manifest)
+    if overlay is None:
+        st.info(
+            "Overlay absent : `overlay.mp4` est introuvable ou vide pour ce run. "
+            "Aucune vidéo de remplacement n'est affichée."
+        )
+        return
+
+    st.warning(
+        "Vidéo de démonstration : l'overlay réaffiche la vidéo source avec les "
+        "boîtes et numéros de suivi. Résultats en distribution (`same_clip`) sur "
+        "un seul clip : ce n'est ni une performance produit, ni une preuve de "
+        "généralisation. Les personnes apparaissent à l'image, mais aucune "
+        "identité n'est établie.",
+        icon="⚠️",
+    )
+    st.video(str(overlay))
+    size_mb = overlay.stat().st_size / (1024 * 1024)
+    st.caption(
+        f"`{overlay.name}` — {size_mb:.1f} Mo. Les numéros sont des identifiants "
+        "de suivi, pas des personnes identifiées. Cette démonstration est locale "
+        "au run sélectionné et ne modifie aucun indicateur."
+    )
+
+
 def tab_trajectories(data: RunData) -> None:
     all_tracks = data.table("tracks")
     if all_tracks.empty:
@@ -885,16 +936,20 @@ def main() -> None:
     data = cached_run(str(run_dir))
     render_header(data)
 
-    tabs = st.tabs(["Synthèse", "Zones", "Heatmap", "Trajectoires", "Preuves M3"])
+    tabs = st.tabs(
+        ["Synthèse", "Démonstration", "Zones", "Heatmap", "Trajectoires", "Preuves M3"]
+    )
     with tabs[0]:
         tab_summary(data)
     with tabs[1]:
-        tab_zones(data)
+        tracking_demo(data)
     with tabs[2]:
-        tab_heatmap(data)
+        tab_zones(data)
     with tabs[3]:
-        tab_trajectories(data)
+        tab_heatmap(data)
     with tabs[4]:
+        tab_trajectories(data)
+    with tabs[5]:
         tab_m3(data)
 
 

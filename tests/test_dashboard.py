@@ -359,12 +359,17 @@ def _function_source(source: str, name: str) -> str:
     return source[start:] if end == -1 else source[start:end]
 
 
-def test_importing_app_keeps_five_declared_views() -> None:
+def test_importing_app_keeps_six_declared_views() -> None:
     source = _app_source()
-    assert (
-        'st.tabs(["Synthèse", "Zones", "Heatmap", "Trajectoires", "Preuves M3"])'
-        in source
-    )
+    for label in (
+        '"Synthèse"',
+        '"Démonstration"',
+        '"Zones"',
+        '"Heatmap"',
+        '"Trajectoires"',
+        '"Preuves M3"',
+    ):
+        assert label in source
     for fragment in ("engagement observé", "Artefacts absents", "Aucun run"):
         assert fragment.lower() in source.lower()
 
@@ -467,7 +472,41 @@ def test_video_browse_stays_read_only() -> None:
     assert "sha256" in app_source
     assert "ne relance pas le pipeline" in source.lower()
     assert "pipeline.run(" not in app_source
-    assert "st.video(" not in app_source
+    assert "st.video(" not in source
+
+
+def test_tracking_demo_reads_overlay_and_states_same_clip_scope() -> None:
+    app_source = _app_source()
+    demo = _function_source(app_source, "tracking_demo")
+    assert "Démonstration — tracking overlay" in demo
+    assert "same_clip" in demo
+    assert "performance produit" in demo
+    assert "st.video(" in demo
+    assert "Aucune vidéo de remplacement" in demo
+    assert "st.video(" not in _function_source(app_source, "sidebar")
+
+
+def test_overlay_path_prefers_declared_then_falls_back(tmp_path: Path) -> None:
+    from shopsight.dashboard.app import overlay_path
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    assert overlay_path(run_dir, {}) is None
+    assert overlay_path(run_dir, {"artifacts": {"overlay": None}}) is None
+
+    overlay = run_dir / "overlay.mp4"
+    overlay.write_bytes(b"\x00")
+    assert overlay_path(run_dir, {}) == overlay
+    assert overlay_path(run_dir, {"artifacts": {"overlay": "overlay.mp4"}}) == overlay
+
+    declared = run_dir / "custom.mp4"
+    declared.write_bytes(b"\x00")
+    assert overlay_path(run_dir, {"artifacts": {"overlay": "custom.mp4"}}) == declared
+
+    overlay.write_bytes(b"")
+    assert overlay_path(run_dir, {"artifacts": {"overlay": "absent.mp4"}}) is None
+    declared.write_bytes(b"")
+    assert overlay_path(run_dir, {"artifacts": {"overlay": "custom.mp4"}}) is None
 
 
 def test_video_path_validation(tmp_path: Path) -> None:
