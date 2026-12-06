@@ -1,6 +1,6 @@
 # Validations terrain restantes — segments de rayonnage
 
-Date : 2026-12-03, mise à jour du 2026-12-04. Statut : **logiciel livré,
+Date : 2026-12-03, mise à jour du 2026-12-06. Statut : **logiciel livré,
 solution B exécutée, `Reyon_c` retiré de la configuration active, calibration sol
 outillée sans mesure réelle, résultat terrain non publiable**.
 
@@ -262,3 +262,66 @@ un JSON compatible avec `load_ground_plane()` et affiche l'erreur de contrôle
 maximale. Protocole et commandes : `docs/CALIBRATION_SOL_HOMOGRAPHIE.md` §7.
 Tant qu'aucune mesure réelle n'est fournie, `distance_m=null` et `v_D` reste
 inchangé.
+
+## 9. Revalidation automatique de la géométrie et de la distance (2026-12-06)
+
+**Objet.** Vérifier, sans réécrire d'artefact, que la configuration active et le
+calcul de distance restent cohérents après le retrait de `Reyon_c` et l'ajout du
+tracé des segments dans la vue Démonstration.
+
+**Géométrie.**
+
+| Contrôle | Résultat |
+|---|---|
+| `config/shelf_segments_reel.json` chargé par `load_shelf_segment_set()` en 634×360 | **PASS** : 5 segments, résolution cohérente |
+| Validation géométrique (A) | **PASS** : `geometry_valid=true` pour `Reyon_D`, `Reyon_B`, `Reyon_E`, `Reyon_A1`, `Reyon_A2` ; coordonnées dans `[0,1]`, extrémités distinctes |
+| Confirmation visuelle (B) | **PASS** : `visual_confirmed=true` et preuve `config/shelf_segments_reel_evidence.png` présente pour les 5 segments |
+| Archive du run `20261201T101244Z_becc10` (6 segments avec `Reyon_c`) | **PASS** : SHA-256 identique au manifeste (`9fd2b6dd…`), 6 segments publiables |
+
+**Distance.**
+
+| Contrôle | Résultat |
+|---|---|
+| `shelf_distance.parquet` du run `becc10` | 14 586 lignes ; 13 036 observations zonées, 1 550 hors zone |
+| Observations zonées | **PASS** : `shelf_geometry_valid` et `shelf_visual_confirmed` vrais sur les 13 036 lignes |
+| Observations hors zone | **PASS** : aucune distance inventée (`distance_px`, `shelf_distance_norm` et `shelf_nearest_id` nuls) |
+| Recalcul indépendant | **PASS** : 201 lignes rééchantillonnées, 0 écart sur le segment le plus proche et `distance_px` |
+| Normalisation | **PASS** : `distance_norm_diag == shelf_distance_norm` sur toutes les lignes zonées ; écart max `5e-7` px/diagonale |
+| Segments les plus proches | `Reyon_A1`, `Reyon_A2`, `Reyon_B`, `Reyon_D`, `Reyon_E`, `Reyon_c` |
+| Score de proximité | `null` partout : aucun `d_ref` explicite fourni, conformément au garde-fou |
+| Unités | Pixels et diagonale uniquement ; `distance_m=null`, `calibration_status=PENDING` |
+
+**Tests.** Modules `test_shelf_segments`, `test_shelf_distance`,
+`test_bbox_shelf_distance`, `test_pipeline_shelf_distance`,
+`test_pipeline_shelf_segments`, `test_shelf_kpi`, `test_foot_point` :
+**70 passed**. Ruff sans erreur sur `geometry/`, `shelf_distance.py` et les
+scripts d'audit.
+
+**Portée.** Cette revalidation confirme la géométrie et le calcul de distance
+existants ; elle ne constitue pas une performance terrain et ne débloque ni la
+publication d'un KPI, ni la conversion en mètres, ni l'injection du score dans
+`v_D`. Le run `20261205T135318Z_0eddb2` reste `PENDING` : aucune géométrie
+d'étagère ne lui a été fournie, donc aucune distance n'y est calculée.
+
+### 9.1 Nouveau run de démonstration `MEASURED` (2026-12-06)
+
+Le run `20261206T121243Z_c262d4` a été produit sur `HD_CCTV.mp4` avec
+`--shelf-segments config/shelf_segments_reel.json` (5 segments actifs), sans
+`--shelf-d-ref`. Il constitue le run de démonstration de référence pour la vue
+Démonstration.
+
+| Contrôle | Résultat |
+|---|---|
+| Bloc `shelf_line_distance` | **PASS** : `status=MEASURED`, `mode=multi_segments`, `shelf_segments_count=5`, `shelf_visual_confirmed=true`, `shelf_geometry_valid=true` |
+| Géométrie | SHA-256 du manifeste identique à `config/shelf_segments_reel.json` ; `Reyon_D`, `Reyon_B`, `Reyon_E`, `Reyon_A1`, `Reyon_A2` |
+| `shelf_distance.parquet` | 14 586 lignes ; 13 036 observations zonées, 1 550 hors zone |
+| Observations zonées | **PASS** : géométrie valide et confirmation visuelle sur les 13 036 lignes ; segments les plus proches limités aux 5 segments actifs (aucun `Reyon_c`) |
+| Recalcul indépendant | **PASS** : 201 lignes rééchantillonnées, 0 écart ; écart max de normalisation `5e-7` |
+| Score de proximité | `null` partout : `d_ref` absent ; `distance_m=null`, unité pixels |
+| Overlay source | H.264, 1 283 frames, 634×360 |
+| Vue Démonstration (Chromium) | **PASS** : 5 segments tracés (100 % des points échantillonnés à `t=1,5 s`), boîtes de suivi conservées, aucune erreur console |
+| Durée du run | 166,651 s sur CPU, 97 pistes, mêmes compteurs de tracks que `becc10` |
+
+Ce run ne remplace pas l'archive historique `20261201T101244Z_becc10` (6 segments
+dont `Reyon_c`) : il matérialise la configuration active à 5 segments. Aucun KPI
+terrain n'est déduit de ce run supplémentaire, et `v_D` reste inchangé.

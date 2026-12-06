@@ -1789,9 +1789,14 @@ segments qui manquaient à l'image.
 | Tests | `tests/test_dashboard.py` : tracé effectif d'un segment sur une vidéo synthétique, cache distinct avec et sans segments, filtrage des segments non confirmés ou incomplets. |
 | Documentation | `README.md`, `PROJECT_MAP.md` et `docs/MS7_ACCEPTANCE.md` mis à jour. |
 
-**Validation.** Run `20261201T101244Z_becc10` (même clip, 6 segments publiables) :
-la copie de démonstration est convertie avec les six traits, les boîtes de suivi
-restent présentes, le cache est réutilisé ensuite. Le run de référence
+**Validation.** Un run de démonstration `20261206T121243Z_c262d4` (même clip) a
+été régénéré le 2026-12-06 avec `--shelf-segments config/shelf_segments_reel.json`
+(5 segments actifs) : `shelf_line_distance.status=MEASURED`,
+`shelf_segments_count=5`, 13 036 observations zonées toutes valides et recalcul
+indépendant sans écart sur 201 lignes. Dans Chromium, la copie H.264 servie trace
+les 5 segments (100 % des points échantillonnés) et conserve les boîtes de suivi,
+sans erreur console. Le run historique `20261201T101244Z_becc10` (6 segments dont
+`Reyon_c`) reste lisible avec ses six traits. Le run de référence
 `20261205T135318Z_0eddb2` ne déclare aucune géométrie d'étagère : sa vidéo reste
 donc sans segments, conformément à ce que le run a réellement mesuré.
 
