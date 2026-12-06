@@ -575,7 +575,8 @@ Six vues : **Synthese, Demonstration, Zones, Heatmap, Trajectoires, Preuves M3**
 La barre laterale filtre d'abord par `video_id` (runs partageant la meme video),
 puis par run ; chaque vue offre les filtres couche, categorie et zone (la vue
 Preuves M3 ajoute decision et accord). La vue **Demonstration** affiche
-l'overlay `overlay.mp4` du run selectionne comme demonstration explicite.
+l'overlay `overlay.mp4` du run selectionne comme demonstration explicite et y
+trace les segments d'etagere declares par ce run.
 Par defaut il ouvre le run le plus recent ; pour en imposer un :
 
 ```powershell
@@ -587,11 +588,13 @@ et aucune classe de personne n'est affichee (§1.15). Un artefact absent ou
 illisible affiche un message explicite, jamais un chiffre invente. Hors la vue
 Demonstration, le dashboard ne montre aucune image brute de personne : la heatmap
 est un agregat de points de pied. La vue Demonstration affiche l'overlay source
-avec un avertissement `same_clip` et ne modifie aucun indicateur. Un overlay
-H.264 est lu directement ; un overlay herite MPEG-4 Part 2 est converti
-localement une seule fois dans un cache temporaire, sans toucher aux artefacts du
-run. Les avertissements `same_clip` et « engagement observe != intention
-d'achat » sont affiches. Pour rejouer le benchmark de performance (artefacts
+avec un avertissement `same_clip` et ne modifie aucun indicateur. Quand le run
+declare des segments d'etagere valides et confirmes, ils sont traces sur la
+video de demonstration (identifiants `Reyon_*`), sans recalcul ni nouvel
+indicateur. Un overlay H.264 est lu directement ; un overlay herite MPEG-4 Part 2
+est converti localement une seule fois dans un cache temporaire, sans toucher aux
+artefacts du run. Les avertissements `same_clip` et « engagement observe !=
+intention d'achat » sont affiches. Pour rejouer le benchmark de performance (artefacts
 tuiles a l'echelle 1 h, execution headless) :
 
 ```powershell

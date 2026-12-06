@@ -484,6 +484,9 @@ def test_tracking_demo_reads_overlay_and_states_same_clip_scope() -> None:
     assert "st.video(" in demo
     assert "Aucune vidéo de remplacement" in demo
     assert "browser_playable_overlay(" in demo
+    assert "declared_shelf_segments(" in demo
+    assert "d'étagère utilisés sont tracés" in demo
+    assert "Segments d'étagère déclarés par ce run" in demo
     assert "st.video(" not in _function_source(app_source, "sidebar")
 
 
@@ -599,6 +602,86 @@ def test_browser_playable_overlay_keeps_compatible_source(tmp_path: Path) -> Non
         pytest.skip("codec avc1 indisponible sur cette machine")
 
     assert browser_playable_overlay(source, cache_dir=tmp_path / "cache") == source
+
+
+def test_browser_playable_overlay_draws_declared_shelf_segments(tmp_path: Path) -> None:
+    import cv2
+
+    from shopsight.dashboard.overlay import browser_playable_overlay
+
+    source = tmp_path / "overlay.mp4"
+    if not _write_test_video(source, "mp4v"):
+        pytest.skip("codec mp4v indisponible sur cette machine")
+    cache = tmp_path / "cache"
+    plain = browser_playable_overlay(source, cache_dir=cache)
+    if plain == source:
+        pytest.skip("aucun encodeur navigateur disponible sur cette machine")
+
+    segments = [
+        {"segment_id": "Reyon_A", "x1": 0.1, "y1": 0.5, "x2": 0.9, "y2": 0.5}
+    ]
+    annotated = browser_playable_overlay(source, cache_dir=cache, segments=segments)
+    assert annotated != plain
+    assert annotated.is_file() and annotated.stat().st_size > 0
+
+    capture = cv2.VideoCapture(str(annotated))
+    ok, frame = capture.read()
+    capture.release()
+    assert ok and frame is not None
+    # Le trait vert attendu traverse la frame à mi-hauteur.
+    row = frame[int(round(0.5 * frame.shape[0])), 6:58]
+    green = (row[:, 1] > 150) & (row[:, 0] < 100) & (row[:, 2] < 100)
+    assert int(green.sum()) >= 10
+
+
+def test_declared_shelf_segments_keep_only_publishable_geometry() -> None:
+    from shopsight.dashboard.app import declared_shelf_segments
+
+    assert declared_shelf_segments({}) == []
+    assert declared_shelf_segments({"shelf_line_distance": {"segments": None}}) == []
+
+    manifest = {
+        "shelf_line_distance": {
+            "segments": [
+                {
+                    "segment_id": "Reyon_B",
+                    "geometry_valid": True,
+                    "visual_confirmed": True,
+                    "coordinates": {"x1": 0.1, "y1": 0.2, "x2": 0.3, "y2": 0.4},
+                },
+                {
+                    "segment_id": "Reyon_X",
+                    "geometry_valid": True,
+                    "visual_confirmed": False,
+                    "coordinates": {"x1": 0.1, "y1": 0.2, "x2": 0.3, "y2": 0.4},
+                },
+                {
+                    "segment_id": "Reyon_Y",
+                    "geometry_valid": True,
+                    "visual_confirmed": True,
+                    "coordinates": {"x1": 0.1, "y1": 0.2, "x2": None, "y2": 0.4},
+                },
+                {
+                    "segment_id": "Reyon_A",
+                    "geometry_valid": True,
+                    "visual_confirmed": True,
+                    "x1": 0.5,
+                    "y1": 0.5,
+                    "x2": 0.9,
+                    "y2": 0.5,
+                },
+            ]
+        }
+    }
+    segments = declared_shelf_segments(manifest)
+    assert [segment["segment_id"] for segment in segments] == ["Reyon_A", "Reyon_B"]
+    assert segments[1] == {
+        "segment_id": "Reyon_B",
+        "x1": 0.1,
+        "y1": 0.2,
+        "x2": 0.3,
+        "y2": 0.4,
+    }
 
 
 def test_heatmap_save_leaves_video_untouched(tmp_path) -> None:

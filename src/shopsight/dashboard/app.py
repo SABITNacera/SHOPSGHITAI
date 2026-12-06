@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import math
 from pathlib import Path
 from typing import Any
 
@@ -607,6 +608,44 @@ def overlay_path(run_dir: Path, manifest: dict[str, Any]) -> Path | None:
     return None
 
 
+def declared_shelf_segments(manifest: dict[str, Any]) -> list[dict[str, Any]]:
+    """Segments d'étagère publiables déclarés par le run, normalisés ``0..1``.
+
+    Seuls les segments à la fois validés géométriquement et confirmés
+    visuellement sont retenus : ce sont exactement ceux qui alimentent la
+    distance bbox-segment. Un segment incomplet ou hors cadre est ignoré.
+    """
+    block = manifest.get("shelf_line_distance") or {}
+    entries = block.get("segments") or []
+    segments: list[dict[str, Any]] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        if not entry.get("geometry_valid") or not entry.get("visual_confirmed"):
+            continue
+        segment_id = str(entry.get("segment_id") or "").strip()
+        if not segment_id:
+            continue
+        coordinates = entry.get("coordinates")
+        source = coordinates if isinstance(coordinates, dict) else entry
+        try:
+            values = [float(source[name]) for name in ("x1", "y1", "x2", "y2")]
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not all(math.isfinite(value) and 0.0 <= value <= 1.0 for value in values):
+            continue
+        segments.append(
+            {
+                "segment_id": segment_id,
+                "x1": values[0],
+                "y1": values[1],
+                "x2": values[2],
+                "y2": values[3],
+            }
+        )
+    return sorted(segments, key=lambda item: item["segment_id"])
+
+
 def tracking_demo(data: RunData) -> None:
     """Démonstration explicite : overlay vidéo du run courant, jamais un KPI."""
     st.subheader("Démonstration — tracking overlay")
@@ -618,16 +657,18 @@ def tracking_demo(data: RunData) -> None:
         )
         return
 
+    segments = declared_shelf_segments(data.manifest)
     st.warning(
         "Vidéo de démonstration : l'overlay réaffiche la vidéo source avec les "
-        "boîtes et numéros de suivi. Résultats en distribution (`same_clip`) sur "
-        "un seul clip : ce n'est ni une performance produit, ni une preuve de "
+        "boîtes et numéros de suivi ; quand le run les déclare, les segments "
+        "d'étagère utilisés sont tracés. Résultats en distribution (`same_clip`) "
+        "sur un seul clip : ce n'est ni une performance produit, ni une preuve de "
         "généralisation. Les personnes apparaissent à l'image, mais aucune "
         "identité n'est établie.",
         icon="⚠️",
     )
     with st.spinner("Préparation de la vidéo pour lecture dans le navigateur…"):
-        playable = browser_playable_overlay(overlay)
+        playable = browser_playable_overlay(overlay, segments=segments or None)
     if not is_browser_playable(playable):
         st.error(
             "Le navigateur ne peut pas lire le codec de cet overlay et la "
@@ -642,6 +683,12 @@ def tracking_demo(data: RunData) -> None:
         "de suivi, pas des personnes identifiées. Cette démonstration est locale "
         "au run sélectionné et ne modifie aucun indicateur."
     )
+    if segments:
+        st.caption(
+            "Segments d'étagère déclarés par ce run : "
+            + ", ".join(f"`{segment['segment_id']}`" for segment in segments)
+            + "."
+        )
     if playable != overlay:
         st.caption("Vidéo convertie localement pour la lecture dans le navigateur.")
 

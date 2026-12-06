@@ -1743,7 +1743,7 @@ ShopSight comme démonstration explicite dans le dashboard.
 | Élément | Détail |
 |---|---|
 | `src/shopsight/dashboard/app.py` | Sixième onglet **Démonstration** : lit `artifacts.overlay` du manifeste, avec repli `overlay.mp4` du run ; un fichier absent ou vide produit un message explicite ; `st.video` n'est appelé que dans cette vue. |
-| `src/shopsight/dashboard/overlay.py` | Détection du codec (`mp4v`/`FMP4` historique contre H.264, VP8/VP9, AV1) et conversion locale mise en cache pour les overlays non lisibles par les navigateurs ; aucun fichier écrit dans `runs/`. |
+| `src/shopsight/dashboard/overlay.py` | Détection du codec (`mp4v`/`FMP4` historique contre H.264, VP8/VP9, AV1) et conversion locale mise en cache pour les overlays non lisibles par les navigateurs ; les segments d'étagère déclarés par le run sont tracés pendant la conversion ; aucun fichier écrit dans `runs/`. |
 | `src/shopsight/pipeline.py` | `_open_overlay_writer()` encode désormais l'overlay en H.264 (`avc1`) quand l'encodeur est disponible, avec repli `mp4v` ; l'artefact reste `overlay.mp4`. |
 | Portée | Bandeau `same_clip` : vidéo de démonstration locale, résultats en distribution sur un seul clip, aucune performance produit, aucune preuve de généralisation, aucun identifiant de personne. |
 | Tests | `tests/test_dashboard.py` : six vues déclarées, `overlay_path()` (manifeste, repli, absence, fichier vide), détection de codec, conversion d'un overlay MPEG-4 Part 2 et réutilisation du cache, source H.264 laissée intacte, présence de `st.video` uniquement dans la vue Démonstration ; `scripts/bench_dashboard.py` aligné sur six onglets. |
@@ -1771,6 +1771,33 @@ non-KPI et conserve `same_clip` ; les cinq vues analytiques, leurs calculs et
 les artefacts sont inchangés. L'overlay est servi en H.264 lisible par le
 navigateur ; les artefacts hérités en MPEG-4 Part 2 sont convertis localement
 dans un cache temporaire, sans réécriture du run.
+
+### 1.41 Segments d'étagère tracés dans la vue Démonstration (2026-12-06)
+
+**Objet.** À la demande de l'auteur, rendre visibles dans la vidéo de
+démonstration les segments d'étagère (`Reyon_*`) utilisés par la distance
+bbox-segment. Les boîtes et numéros de suivi étaient déjà présents ; ce sont les
+segments qui manquaient à l'image.
+
+**Livré.**
+
+| Élément | Détail |
+|---|---|
+| `src/shopsight/dashboard/app.py` | `declared_shelf_segments()` ne retient que les segments `geometry_valid` **et** `visual_confirmed` du manifeste (`shelf_line_distance.segments`), en coordonnées normalisées ; la vue Démonstration les passe à la conversion et affiche leurs identifiants. |
+| `src/shopsight/dashboard/overlay.py` | `draw_shelf_segments()` trace chaque segment (liseré sombre + trait vert, extrémités, identifiant) sur les frames de la copie H.264 mise en cache ; la clé de cache inclut la géométrie et la version du rendu. Aucun fichier du run n'est modifié. |
+| Portée | Le tracé ne recalcule aucune distance et ne crée aucun indicateur : il réaffiche la géométrie déjà déclarée par le run. Un run sans segments publiables reste affiché sans trait, avec le même avertissement `same_clip`. |
+| Tests | `tests/test_dashboard.py` : tracé effectif d'un segment sur une vidéo synthétique, cache distinct avec et sans segments, filtrage des segments non confirmés ou incomplets. |
+| Documentation | `README.md`, `PROJECT_MAP.md` et `docs/MS7_ACCEPTANCE.md` mis à jour. |
+
+**Validation.** Run `20261201T101244Z_becc10` (même clip, 6 segments publiables) :
+la copie de démonstration est convertie avec les six traits, les boîtes de suivi
+restent présentes, le cache est réutilisé ensuite. Le run de référence
+`20261205T135318Z_0eddb2` ne déclare aucune géométrie d'étagère : sa vidéo reste
+donc sans segments, conformément à ce que le run a réellement mesuré.
+
+**Décision (D-50) :** le tracé des segments est une **couche de présentation**
+de la vue Démonstration, pas un recalcul. Seuls les segments publiables du
+manifeste sont dessinés, dans le cache temporaire, et jamais dans `runs/`.
 
 ---
 
