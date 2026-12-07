@@ -8,12 +8,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
-
 # Datasets annotes fournis : restent hors depot (donnees brutes)
 /dataset/
 /dataset_v2/
 /datasets/
-
 # Donnees brutes volumineuses (regenerables / non redistribuables)
 /videos/
 data/raw/*.mp4
@@ -33,11 +31,10 @@ legacy/**/*.pt
 /runs-*/
 # Fallback COCO telechargeable par Ultralytics
 /models/yolo11n.pt
-
 # Sorties de runs
 runs/
 data/processed/
-
 # Legacy : baseline conservee pour tracabilite (correction ciblee D-25)
 legacy/cctv_heatmap/**/__pycache__/
 legacy/cctv_heatmap/output/
+PROJECT_MAP.md
