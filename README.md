@@ -593,9 +593,13 @@ declare des segments d'etagere valides et confirmes, ils sont traces sur la
 video de demonstration (identifiants `Reyon_*`), sans recalcul ni nouvel
 indicateur. Un overlay H.264 est lu directement ; un overlay herite MPEG-4 Part 2
 est converti localement une seule fois dans un cache temporaire, sans toucher aux
-artefacts du run. Les avertissements `same_clip` et « engagement observe !=
-intention d'achat » sont affiches. Pour rejouer le benchmark de performance (artefacts
-tuiles a l'echelle 1 h, execution headless) :
+artefacts du run. Les copies MP4 sont remuxees en **faststart** (`moov` avant
+`mdat`) : la duree s'affiche et la lecture demarre sans fenetre de telechargement.
+La conversion prefere FFmpeg (variable `SHOPSIGHT_FFMPEG`, `PATH` ou installation
+Conda locale), puis les encodeurs d'OpenCV, avec un repli WebM. Les avertissements
+`same_clip` et « engagement observe != intention d'achat » sont affiches. Pour
+rejouer le benchmark de performance (artefacts tuiles a l'echelle 1 h, execution
+headless) :
 
 ```powershell
 & '.\.venv\python.exe' scripts\bench_dashboard.py --run runs\<run_id> --out runs\dashboard_bench\ms7
@@ -965,7 +969,7 @@ src/shopsight/     package applicatif (config, zones, video, coverage, heatmap,
                    m3_metrics, pipeline, cli)
 src/shopsight/dashboard/    app.py (Streamlit, 6 vues dont Demonstration, lecture seule), data.py
                             (MS7 : chargement, filtres, repli M3, garde PII), overlay.py
-                            (lecture navigateur : detection de codec, conversion H.264 en cache)
+                            (lecture navigateur : detection de codec, conversion H.264 faststart en cache)
 src/shopsight/fusion/       __init__.py (contrat public), m3.py (score pondere,
                             Dempster-Shafer, decisions, garde u_max)
 src/shopsight/perception/   detector.py (YOLO11 + ByteTrack), tracker.py

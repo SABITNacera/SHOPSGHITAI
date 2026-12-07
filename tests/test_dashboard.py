@@ -487,6 +487,7 @@ def test_tracking_demo_reads_overlay_and_states_same_clip_scope() -> None:
     assert "declared_shelf_segments(" in demo
     assert "d'étagère utilisés sont tracés" in demo
     assert "Segments d'étagère déclarés par ce run" in demo
+    assert "format=_video_format(playable)" in demo
     assert "st.video(" not in _function_source(app_source, "sidebar")
 
 
@@ -575,6 +576,7 @@ def test_overlay_codec_detection(tmp_path: Path) -> None:
 
 def test_browser_playable_overlay_converts_legacy_codec(tmp_path: Path) -> None:
     from shopsight.dashboard.overlay import (
+        _mp4_needs_faststart,
         browser_playable_overlay,
         is_browser_playable,
     )
@@ -589,25 +591,104 @@ def test_browser_playable_overlay_converts_legacy_codec(tmp_path: Path) -> None:
         pytest.skip("aucun encodeur navigateur disponible sur cette machine")
     assert playable.is_file() and playable.stat().st_size > 0
     assert is_browser_playable(playable)
+    assert not _mp4_needs_faststart(playable)
 
     # Une deuxième lecture réutilise la copie en cache, sans réencoder.
     assert browser_playable_overlay(source, cache_dir=cache) == playable
 
 
-def test_browser_playable_overlay_keeps_compatible_source(tmp_path: Path) -> None:
-    from shopsight.dashboard.overlay import browser_playable_overlay
+def test_browser_playable_overlay_prefers_ffmpeg_h264_mp4(tmp_path: Path) -> None:
+    from shopsight.dashboard.overlay import (
+        _ffmpeg_backend,
+        _mp4_needs_faststart,
+        browser_playable_overlay,
+        fourcc_name,
+        is_browser_playable,
+    )
+
+    if _ffmpeg_backend() is None:
+        pytest.skip("FFmpeg avec encodeur H.264 indisponible")
+    source = tmp_path / "overlay.mp4"
+    if not _write_test_video(source, "mp4v"):
+        pytest.skip("codec mp4v indisponible sur cette machine")
+
+    playable = browser_playable_overlay(source, cache_dir=tmp_path / "cache")
+    assert playable != source
+    assert playable.name.endswith("-h264.mp4")
+    assert is_browser_playable(playable)
+    assert (fourcc_name(playable) or "").lower() in {"h264", "avc1", "avc3"}
+    assert not _mp4_needs_faststart(playable)
+
+
+def test_browser_playable_overlay_remuxes_compatible_source(tmp_path: Path) -> None:
+    import hashlib
+
+    from shopsight.dashboard.overlay import (
+        _mp4_needs_faststart,
+        browser_playable_overlay,
+        is_browser_playable,
+    )
 
     source = tmp_path / "overlay.mp4"
     if not _write_test_video(source, "avc1"):
         pytest.skip("codec avc1 indisponible sur cette machine")
+    before = hashlib.sha256(source.read_bytes()).hexdigest()
 
-    assert browser_playable_overlay(source, cache_dir=tmp_path / "cache") == source
+    playable = browser_playable_overlay(source, cache_dir=tmp_path / "cache")
+    assert is_browser_playable(playable)
+    assert not _mp4_needs_faststart(playable)
+    # La source du run n'est jamais modifiée.
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == before
+    # Aucun réencodage : le remux conserve la taille exacte du fichier.
+    assert playable.stat().st_size == source.stat().st_size
+    # Une deuxième lecture réutilise la copie en cache.
+    assert browser_playable_overlay(source, cache_dir=tmp_path / "cache") == playable
+
+
+def test_faststart_remux_preserves_playback(tmp_path: Path) -> None:
+    import cv2
+
+    from shopsight.dashboard.overlay import (
+        _faststart_mp4,
+        _mp4_layout,
+        _mp4_needs_faststart,
+    )
+
+    source = tmp_path / "source.mp4"
+    if not _write_test_video(source, "mp4v", frames=12):
+        pytest.skip("codec mp4v indisponible sur cette machine")
+    if not _mp4_needs_faststart(source):
+        pytest.skip("l'encodeur écrit déjà un MP4 faststart")
+
+    target = tmp_path / "faststart.mp4"
+    assert _faststart_mp4(source, target)
+    order = [box[0] for box in _mp4_layout(target)]
+    assert order.index(b"moov") < order.index(b"mdat")
+    assert target.stat().st_size == source.stat().st_size
+
+    def decoded_frames(path: Path) -> list[int]:
+        capture = cv2.VideoCapture(str(path))
+        assert capture.isOpened()
+        values: list[int] = []
+        while True:
+            ok, frame = capture.read()
+            if not ok:
+                break
+            values.append(int(frame[0, 0, 0]))
+        capture.release()
+        return values
+
+    # Les offsets corrigés pointent vers exactement les mêmes images.
+    assert decoded_frames(target) == decoded_frames(source)
 
 
 def test_browser_playable_overlay_draws_declared_shelf_segments(tmp_path: Path) -> None:
     import cv2
 
-    from shopsight.dashboard.overlay import browser_playable_overlay
+    from shopsight.dashboard.overlay import (
+        _mp4_needs_faststart,
+        browser_playable_overlay,
+    )
 
     source = tmp_path / "overlay.mp4"
     if not _write_test_video(source, "mp4v"):
@@ -623,6 +704,7 @@ def test_browser_playable_overlay_draws_declared_shelf_segments(tmp_path: Path) 
     annotated = browser_playable_overlay(source, cache_dir=cache, segments=segments)
     assert annotated != plain
     assert annotated.is_file() and annotated.stat().st_size > 0
+    assert not _mp4_needs_faststart(annotated)
 
     capture = cv2.VideoCapture(str(annotated))
     ok, frame = capture.read()

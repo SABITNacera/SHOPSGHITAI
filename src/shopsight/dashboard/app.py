@@ -646,6 +646,11 @@ def declared_shelf_segments(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     return sorted(segments, key=lambda item: item["segment_id"])
 
 
+def _video_format(path: Path) -> str:
+    """MIME type adapté au conteneur servi (MP4 par défaut, WebM en repli)."""
+    return "video/webm" if path.suffix.lower() == ".webm" else "video/mp4"
+
+
 def tracking_demo(data: RunData) -> None:
     """Démonstration explicite : overlay vidéo du run courant, jamais un KPI."""
     st.subheader("Démonstration — tracking overlay")
@@ -676,7 +681,7 @@ def tracking_demo(data: RunData) -> None:
             f"run : `{overlay}`."
         )
         return
-    st.video(str(playable))
+    st.video(str(playable), format=_video_format(playable))
     size_mb = overlay.stat().st_size / (1024 * 1024)
     st.caption(
         f"`{overlay.name}` — {size_mb:.1f} Mo. Les numéros sont des identifiants "

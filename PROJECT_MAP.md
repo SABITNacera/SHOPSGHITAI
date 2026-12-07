@@ -1804,6 +1804,32 @@ donc sans segments, conformément à ce que le run a réellement mesuré.
 de la vue Démonstration, pas un recalcul. Seuls les segments publiables du
 manifeste sont dessinés, dans le cache temporaire, et jamais dans `runs/`.
 
+### 1.42 Lecture navigateur fiabilisée : MP4 H.264 faststart (2026-12-07)
+
+**Objet.** La vidéo de démonstration pouvait afficher `00:00` puis ouvrir une
+fenêtre de téléchargement sur les navigateurs qui n'exploitent pas les requêtes
+`Range` (Safari notamment), parce que la copie lisible produite par OpenCV était
+soit un WebM (non universel), soit un MP4 dont l'atome `moov` suivait `mdat`.
+
+**Livré.**
+
+| Élément | Détail |
+|---|---|
+| `src/shopsight/dashboard/overlay.py` | Remux MP4 **faststart** (`moov` avant `mdat`) avec correction des tables `stco`/`co64`, sans réencodage ni modification de la source. Conversion H.264 via FFmpeg lorsque disponible (`SHOPSIGHT_FFMPEG`, `PATH`, installations Conda locales), sinon encodeurs d'OpenCV puis repli WebM. FFmpeg reçoit les frames BGR brutes (segments déjà tracés) et écrit un MP4 `+faststart`. |
+| `src/shopsight/dashboard/app.py` | `st.video(..., format=...)` déclare le MIME réel (`video/mp4` ou `video/webm`) pour éviter le téléchargement forcé. |
+| Cache | La clé inclut la version du conteneur (`ffmpeg-faststart-v1`) ; les copies restent dans le dossier temporaire, hors `runs/`. |
+| Tests | Conversion d'un overlay MP4v en MP4 H.264 faststart, préférence FFmpeg, remux sans réencodage, conservation exacte des frames décodées, tracé des segments. |
+
+**Validation.** Sur le run `20261206T121243Z_c262d4` (5 segments), la copie
+`overlay-21b9fcb7cca3995d-h264.mp4` (30,9 Mo) est en H.264 faststart ; dans
+Chromium, `duration=97,991 s` est connue dès `loadedmetadata` et la lecture
+démarre sans téléchargement. Le point de media Streamlit répond `206 Partial
+Content`, `Content-Type: video/mp4`, `Accept-Ranges: bytes`.
+
+**Décision (D-51) :** une copie de démonstration doit être un **MP4 H.264
+faststart** quand un encodeur H.264 est disponible. Le WebM ne reste qu'un
+repli explicite ; le dashboard ne modifie toujours aucun artefact du run.
+
 ---
 
 ## 2. [SYSTEM_FLOW]
