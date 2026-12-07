@@ -35,6 +35,7 @@ from shopsight.dashboard.data import (
     column_policy_violations,
     default_index,
     display_zone_metrics,
+    engagement_by_track,
     engagement_rate,
     filter_m3,
     filter_metrics,
@@ -324,6 +325,31 @@ def tab_summary(data: RunData) -> None:
         )
     elif m3_source == "absent":
         st.info("Aucune preuve M3 dans ce run.")
+
+    st.divider()
+    st.subheader("Engagement par ID")
+    per_track = engagement_by_track(m3_frame)
+    if per_track.empty:
+        st.info("Aucun engagement par identifiant de suivi : preuves M3 absentes.")
+    else:
+        track_columns = st.columns(4)
+        engaged_tracks = int((per_track["engagement_rate"] > 0).sum())
+        track_columns[0].metric("Tracks", len(per_track))
+        track_columns[1].metric("Tracks engagés", engaged_tracks)
+        track_columns[2].metric(
+            "Taux moyen (par track)",
+            _fmt(float(per_track["engagement_rate"].mean()) * 100, 1, " %"),
+        )
+        track_columns[3].metric(
+            "Taux médian (par track)",
+            _fmt(float(per_track["engagement_rate"].median()) * 100, 1, " %"),
+        )
+        st.dataframe(per_track.round(3), width="stretch", hide_index=True)
+        st.caption(
+            "Chaque ligne correspond à un identifiant de suivi (`track_id`) : ce n'est pas "
+            "une identité de personne. Le taux d'engagement est calculé sur les observations "
+            "décidées (E/not_E) du track, avec les mêmes règles que le pipeline."
+        )
 
     st.divider()
     left, right = st.columns(2)
@@ -903,6 +929,34 @@ def tab_m3(data: RunData) -> None:
     metrics[2].metric("Partiel", counts["partial"])
     metrics[3].metric("Désaccord", counts["disagree"])
     metrics[4].metric("Taux d'accord", _fmt(float(counts["agreement_rate"]) * 100, 1, " %"))
+
+    st.subheader("Engagement par ID")
+    per_track = engagement_by_track(filtered)
+    if per_track.empty:
+        st.info("Aucun identifiant de suivi exploitable pour cette sélection.")
+    else:
+        track_metrics = st.columns(4)
+        engaged_tracks = int((per_track["engagement_rate"] > 0).sum())
+        track_metrics[0].metric("Tracks", len(per_track))
+        track_metrics[1].metric("Tracks engagés", engaged_tracks)
+        track_metrics[2].metric(
+            "Taux moyen (par track)",
+            _fmt(float(per_track["engagement_rate"].mean()) * 100, 1, " %"),
+        )
+        track_metrics[3].metric(
+            "Taux médian (par track)",
+            _fmt(float(per_track["engagement_rate"].median()) * 100, 1, " %"),
+        )
+        st.dataframe(
+            per_track.round(3),
+            width="stretch",
+            hide_index=True,
+        )
+        st.caption(
+            "Chaque ligne correspond à un identifiant de suivi (`track_id`) : ce n'est pas "
+            "une identité de personne. Le taux d'engagement est calculé sur les observations "
+            "décidées (E/not_E) du track, avec les mêmes règles que le pipeline."
+        )
 
     st.subheader("Détail des preuves")
     st.dataframe(

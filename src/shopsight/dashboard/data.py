@@ -291,6 +291,64 @@ def engagement_rate(data: RunData) -> float | None:
         return 0.0
     return float((decided["decision"] == "E").mean())
 
+def engagement_by_track(frame: pd.DataFrame) -> pd.DataFrame:
+    """Agrege l'engagement par identifiant de suivi (track_uid / track_id).
+
+    Un track est un identifiant de suivi, pas une personne identifiee. Le taux
+    d'engagement est calcule sur les observations decidees (``E`` / ``not_E``)
+    du track ; les observations ``undecided`` sont comptees mais exclues du
+    denominateur, comme le taux global. Aucun score n'est invente.
+    """
+    if frame.empty:
+        return pd.DataFrame()
+
+    track_col = "track_uid" if "track_uid" in frame.columns else "track_id"
+    if track_col not in frame.columns or "decision" not in frame.columns:
+        return pd.DataFrame()
+
+    rows: list[dict[str, Any]] = []
+    for track_id, group in frame.groupby(track_col, dropna=False, sort=True):
+        if pd.isna(track_id):
+            continue
+        decided = group[group["decision"].isin(("E", "not_E"))]
+        n_engaged = int((group["decision"] == "E").sum())
+        n_not_engaged = int((group["decision"] == "not_E").sum())
+        n_undecided = int((group["decision"] == "undecided").sum())
+        rate = float((decided["decision"] == "E").mean()) if not decided.empty else 0.0
+        row: dict[str, Any] = {
+            "track_id": int(track_id) if float(track_id).is_integer() else track_id,
+            "n_observations": int(len(group)),
+            "n_engaged": n_engaged,
+            "n_not_engaged": n_not_engaged,
+            "n_undecided": n_undecided,
+            "engagement_rate": round(rate, 6),
+        }
+        if "layer" in group.columns:
+            row["n_layers"] = int(group["layer"].dropna().nunique())
+        if "zone_name" in group.columns:
+            row["n_zones"] = int(group["zone_name"].dropna().nunique())
+        for source, target in (
+            ("dst_belief", "mean_belief_e"),
+            ("weighted_score", "mean_weighted_score"),
+            ("dst_conflict", "mean_conflict"),
+        ):
+            if source in group.columns:
+                values = pd.to_numeric(group[source], errors="coerce")
+                row[target] = round(float(values.mean()), 6)
+        if "dwell_s" in group.columns:
+            values = pd.to_numeric(group["dwell_s"], errors="coerce")
+            row["total_dwell_s"] = round(float(values.sum()), 6)
+        rows.append(row)
+
+    result = pd.DataFrame(rows)
+    if result.empty:
+        return result
+    return result.sort_values(
+        ["engagement_rate", "n_engaged", "track_id"],
+        ascending=[False, False, True],
+    ).reset_index(drop=True)
+
+
 
 def filter_metrics(
     metrics: pd.DataFrame,

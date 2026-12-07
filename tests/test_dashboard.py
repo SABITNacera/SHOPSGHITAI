@@ -21,6 +21,7 @@ from shopsight.dashboard.data import (
     column_policy_violations,
     default_index,
     display_zone_metrics,
+    engagement_by_track,
     filter_m3,
     filter_metrics,
     heatmap_snapshot,
@@ -312,6 +313,47 @@ def test_agreement_counts_empty_frame() -> None:
     assert counts["n"] == 0
     assert counts["agreement_rate"] == 0.0
     assert counts["mean_uncertainty"] == 0.0
+
+
+def test_engagement_by_track_aggregates_decided_observations() -> None:
+    frame = pd.DataFrame(
+        {
+            "track_uid": [1, 1, 1, 2, 2, 3],
+            "layer": ["functional", "functional", "commercial", "functional", "commercial", "functional"],
+            "zone_name": ["entree", "caisse", "caisse", "entree", "caisse", "entree"],
+            "decision": ["E", "not_E", "E", "not_E", "not_E", "undecided"],
+            "dst_belief": [0.8, 0.2, 0.7, 0.1, 0.3, 0.4],
+            "weighted_score": [0.9, 0.1, 0.6, 0.2, 0.4, 0.5],
+            "dst_conflict": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5],
+            "dwell_s": [2.0, 4.0, 6.0, 8.0, 10.0, 12.0],
+        }
+    )
+
+    per_track = engagement_by_track(frame)
+
+    assert per_track["track_id"].tolist() == [1, 2, 3]
+    first = per_track.iloc[0]
+    assert first["n_observations"] == 3
+    assert first["n_engaged"] == 2
+    assert first["n_not_engaged"] == 1
+    assert first["n_undecided"] == 0
+    assert first["engagement_rate"] == pytest.approx(2 / 3)
+    assert first["n_layers"] == 2
+    assert first["n_zones"] == 2
+    assert first["total_dwell_s"] == pytest.approx(12.0)
+    assert first["mean_conflict"] == pytest.approx(0.1)
+
+    # Le track sans observation decidee reste visible, a 0 %, sans invention.
+    last = per_track.iloc[-1]
+    assert last["track_id"] == 3
+    assert last["n_undecided"] == 1
+    assert last["engagement_rate"] == 0.0
+
+
+def test_engagement_by_track_without_track_column_is_empty() -> None:
+    assert engagement_by_track(pd.DataFrame()).empty
+    assert engagement_by_track(pd.DataFrame({"decision": ["E"]})).empty
+    assert engagement_by_track(pd.DataFrame({"track_uid": [1]})).empty
 
 
 def test_heatmap_snapshot_reads_raw_matrix(tmp_path) -> None:
