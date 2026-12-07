@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "video_width": 634,
+  "video_height": 360,
+  "source_image": "C:\\Users\\win\\Pictures\\Trait_distance.jpg",
+  "segments": [
+    {
+      "segment_id": "Reyon_D",
+      "zone_layer": "commercial",
+      "zone_id": 0,
+      "x1": 0.042587,
+      "y1": 0.988889,
+      "x2": 0.012618,
+      "y2": 0.55,
+      "geometry_valid": true,
+      "visual_confirmed": true,
+      "visual_evidence_ref": "D:\\Master2\\PFE_STRARTUP_RETAIL2027\\config\\shelf_segments_reel_evidence.png",
+      "visual_confirmation_note": "Façade du rayon produits, Reyon_D a gauche du magasin.",
+      "d_ref": null
+    },
+    {
+      "segment_id": "Reyon_B",
+      "zone_layer": "commercial",
+      "zone_id": 1,
+      "x1": 0.365931,
+      "y1": 0.15,
+      "x2": 0.626183,
+      "y2": 0.416667,
+      "geometry_valid": true,
+      "visual_confirmed": true,
+      "visual_evidence_ref": "D:\\Master2\\PFE_STRARTUP_RETAIL2027\\config\\shelf_segments_reel_evidence.png",
+      "visual_confirmation_note": "Façade zone_produits, Reyon_B a milieu du magasin",
+      "d_ref": null
+    },
+    {
+      "segment_id": "Reyon_E",
+      "zone_layer": "commercial",
+      "zone_id": 0,
+      "x1": 0.249211,
+      "y1": 0.022222,
+      "x2": 0.370662,
+      "y2": 0.027778,
+      "geometry_valid": true,
+      "visual_confirmed": true,
+      "visual_evidence_ref": "D:\\Master2\\PFE_STRARTUP_RETAIL2027\\config\\shelf_segments_reel_evidence.png",
+      "visual_confirmation_note": "Façade du rayon produits, Reyon_E a fnd de la magasin",
+      "d_ref": null
+    },
+    {
+      "segment_id": "Reyon_A1",
+      "zone_layer": "commercial",
+      "zone_id": 1,
+      "x1": 0.708202,
+      "y1": 0.2,
+      "x2": 0.391167,
+      "y2": 0.027778,
+      "geometry_valid": true,
+      "visual_confirmed": true,
+      "visual_evidence_ref": "D:\\Master2\\PFE_STRARTUP_RETAIL2027\\config\\shelf_segments_reel_evidence.png",
+      "visual_confirmation_note": "Façade du rayon produits, Reyon_A1 le 1iere reyon a droite du  magasin",
+      "d_ref": null
+    },
+    {
+      "segment_id": "Reyon_A2",
+      "zone_layer": "commercial",
+      "zone_id": 2,
+      "x1": 0.716088,
+      "y1": 0.205556,
+      "x2": 0.990536,
+      "y2": 0.358333,
+      "geometry_valid": true,
+      "visual_confirmed": true,
+      "visual_evidence_ref": "D:\\Master2\\PFE_STRARTUP_RETAIL2027\\config\\shelf_segments_reel_evidence.png",
+      "visual_confirmation_note": "Façade du rayon produits, Reyon_A2 le 2eme reyon a droite d magasin",
+      "d_ref": null
+    }
+  ]
+}
