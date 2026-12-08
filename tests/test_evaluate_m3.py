@@ -113,6 +113,49 @@ def test_cli_measures_calibration_with_labels(tmp_path) -> None:
     assert payload["calibration"]["metrics"]["auc_dst"] is not None
 
 
+def test_cli_measures_inter_annotator_agreement(tmp_path) -> None:
+    run_dir = _write_run(tmp_path)
+    labels_a = tmp_path / "annotateur_a.csv"
+    labels_a.write_text(
+        "observation_id,label\no1,1\no2,0\no3,1\no4,0\no5,1\n",
+        encoding="utf-8",
+    )
+    labels_b = tmp_path / "annotateur_b.csv"
+    labels_b.write_text(
+        "observation_id,label\no1,1\no2,0\no3,0\no4,0\no5,1\n",
+        encoding="utf-8",
+    )
+    code = main(
+        [
+            "--run",
+            str(run_dir),
+            "--labels",
+            str(labels_a),
+            "--labels-b",
+            str(labels_b),
+            "--min-labels",
+            "5",
+            "--bootstrap",
+            "100",
+        ]
+    )
+    assert code == 0
+    payload = json.loads(default_report_path(run_dir).read_text(encoding="utf-8"))
+    assert payload["calibration"]["status"] == "MEASURED"
+    agreement = payload["annotation_agreement"]
+    assert agreement["n_common"] == 5
+    assert agreement["n_disagreements"] == 1
+    assert agreement["kappa"] is not None
+    assert agreement["confidence_interval"]["method"] == "cluster_bootstrap"
+
+
+def test_cli_rejects_second_annotator_without_primary_labels(tmp_path) -> None:
+    run_dir = _write_run(tmp_path)
+    labels_b = tmp_path / "annotateur_b.csv"
+    labels_b.write_text("observation_id,label\no1,1\n", encoding="utf-8")
+    assert main(["--run", str(run_dir), "--labels-b", str(labels_b)]) == 4
+
+
 def test_cli_fails_on_invariant_violation(tmp_path) -> None:
     run_dir = _write_run(tmp_path)
     frame = _observations()

@@ -8,10 +8,14 @@ import pytest
 
 from shopsight.m3_metrics import (
     REQUIRED_COLUMNS,
+    bootstrap_metric_ci,
     brier_score,
     calibration_report,
     check_invariants,
+    cohen_kappa,
     evaluate_observations,
+    grouped_fold_metrics,
+    kappa_confidence_interval,
     roc_auc,
     summarize_observations,
     validate_labels,
@@ -121,6 +125,66 @@ def test_brier_rejects_out_of_range_probability() -> None:
         brier_score(np.array([1.2]), np.array([1]))
 
 
+def test_cohen_kappa_perfect_and_disagreement() -> None:
+    labels_a = {"o1": 1, "o2": 0, "o3": 1, "o4": 0}
+    perfect = cohen_kappa(labels_a, labels_a)
+    assert perfect["kappa"] == pytest.approx(1.0)
+    assert perfect["n_disagreements"] == 0
+
+    labels_b = {"o1": 1, "o2": 0, "o3": 0, "o4": 0}
+    report = cohen_kappa(labels_a, labels_b)
+    assert report["n_common"] == 4
+    assert report["n_disagreements"] == 1
+    assert report["observed_agreement"] == pytest.approx(0.75)
+    assert report["kappa"] == pytest.approx(0.5)
+
+
+def test_cohen_kappa_is_undefined_when_both_sets_are_constant() -> None:
+    report = cohen_kappa({"o1": 1, "o2": 1}, {"o1": 1, "o2": 1})
+    assert report["kappa"] is None
+    assert "constants" in report["reason"]
+
+
+def test_cohen_kappa_rejects_invalid_label() -> None:
+    with pytest.raises(ValueError, match="invalide"):
+        cohen_kappa({"o1": 2}, {"o1": 1})
+
+
+def test_kappa_confidence_interval_is_deterministic_and_clustered() -> None:
+    labels_a = {f"o{index}": index % 2 for index in range(20)}
+    labels_b = {
+        f"o{index}": (index + (1 if index % 5 == 0 else 0)) % 2 for index in range(20)
+    }
+    groups = {f"o{index}": index % 4 for index in range(20)}
+    first = kappa_confidence_interval(
+        labels_a, labels_b, groups=groups, n_bootstrap=200, seed=7
+    )
+    second = kappa_confidence_interval(
+        labels_a, labels_b, groups=groups, n_bootstrap=200, seed=7
+    )
+    assert first == second
+    assert first["method"] == "cluster_bootstrap"
+    assert first["interval"] is not None
+    assert -1.0 <= first["interval"][0] <= first["interval"][1] <= 1.0
+    with pytest.raises(ValueError):
+        kappa_confidence_interval(labels_a, labels_b, n_bootstrap=0)
+
+
+def test_bootstrap_metric_ci_rejects_size_mismatch() -> None:
+    with pytest.raises(ValueError, match="tailles"):
+        bootstrap_metric_ci(np.array([0.1]), np.array([1]), np.array([1, 2]))
+
+
+def test_grouped_fold_metrics_keeps_groups_together() -> None:
+    scores = np.array([0.9, 0.1, 0.8, 0.2, 0.7, 0.3, 0.6, 0.4])
+    labels = np.array([1, 0, 1, 0, 1, 0, 1, 0])
+    groups = np.array([1, 1, 2, 2, 3, 3, 4, 4])
+    report = grouped_fold_metrics(scores, scores, labels, groups, n_splits=2, seed=0)
+    assert report["summary"] is not None
+    assert report["summary"]["auc_dst"]["mean"] == pytest.approx(1.0)
+    assert report["summary"]["brier_dst"]["mean"] == pytest.approx(0.075)
+
+
 def test_summarize_observations_counts_and_rates() -> None:
     summary = summarize_observations(_frame(), u_max=0.50)
     assert summary["n_observations"] == 5
@@ -202,6 +266,19 @@ def test_calibration_is_measured_with_enough_labels() -> None:
     assert 0.0 <= metrics["auc_weighted"] <= 1.0
     assert 0.0 <= metrics["brier_dst"] <= 1.0
     assert 0.0 <= metrics["brier_weighted"] <= 1.0
+
+
+def test_calibration_reports_cluster_bootstrap_intervals() -> None:
+    labels = {"o1": 1, "o2": 0, "o3": 1, "o4": 0, "o5": 1}
+    report = calibration_report(_frame(), labels, min_labels=5, n_bootstrap=100, seed=0)
+    intervals = report["confidence_intervals"]
+    assert intervals["method"] == "cluster_bootstrap"
+    assert intervals["group"] == "track_uid"
+    assert intervals["n_bootstrap"] == 100
+    for name in ("auc_dst", "brier_dst", "auc_weighted", "brier_weighted"):
+        interval = intervals[name]
+        assert interval is not None
+        assert interval[0] <= interval[1]
 
 
 def test_calibration_rejects_unknown_observation_ids() -> None:

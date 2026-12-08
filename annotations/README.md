@@ -60,10 +60,27 @@ Colonnes : `observation_id,label`.
 - Au moins **50 étiquettes**, avec les deux classes.
 - Ne pas recopier la décision `E/not_E` ni le score : l'AUC et le Brier mesurent
   la justesse d'une décision **contre une vérité indépendante**.
+- Deux annotateurs travaillent séparément ; l'accord est mesuré par le kappa de
+  Cohen (IC95 bootstrap par piste). Les désaccords sont arbitrés avant de
+  produire `m3_labels.csv`.
+- Gabarit temporel et protocole complet : `annotations/M3_ANNOTATION_PROTOCOL.md`,
+  généré par `scripts/make_m3_annotation_sheet.py`.
 
 ```powershell
-& '.\.venv\python.exe' scripts\evaluate_m3.py --run runs\<id> --labels annotations\m3_labels.csv
+# Feuille aveugle : observation_id, zone, fenêtres temporelles, label vide
+& '.\.venv\python.exe' scripts\make_m3_annotation_sheet.py `
+  --run runs\<id> --layer commercial --out annotations\m3_annotation_sheet.csv
+
+# Calibration + accord inter-annotateurs (kappa et IC95)
+& '.\.venv\python.exe' scripts\evaluate_m3.py --run runs\<id> `
+  --labels annotations\m3_annotateur_a.csv `
+  --labels-b annotations\m3_annotateur_b.csv
 ```
+
+Le rapport écrit `calibration.confidence_intervals` (AUC/Brier, bootstrap par
+`track_uid`) et `annotation_agreement` (kappa, accord brut, désaccords, IC95).
+Sans second annotateur, omettre `--labels-b` ; les IC95 de calibration restent
+calculés dès que les étiquettes suffisent.
 
 ## 4. MOT17 public — évaluation TrackEval (MS3)
 

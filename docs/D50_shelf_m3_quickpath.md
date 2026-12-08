@@ -13,6 +13,7 @@
 Tester si la distance au segment d'étagère peut remplacer la source `D` (modèle **M1**) ou être ajoutée comme quatrième source (modèle **M2**), sans relancer le pipeline. Les artefacts de sortie sont :
 
 - `runs/_m3_variants_quick.csv` : toutes les variantes ;
+- `runs/_m3_variants_quick_rows.csv` : scores `belief_e`/`weighted_score` par ligne et par variante ;
 - `runs/_m3_variants_quick_homogeneity.csv` : corrélation `D`–`S` par zone ;
 - le présent document, gabarit de décision D-50.
 
@@ -98,7 +99,7 @@ Cette décision est cohérente avec les chapitres 4–5 livrés : M3 utilise `T`
 | Source de `d_ref` | Run A `20261105T090422Z_171ff1`, 110 couples `(track, zone)` |
 | Seuils M3 | `Bel(E) >= 0,50`, marge `>= 0,10`, `u_max = 0,50` |
 | Runs de preuve | A `20261105T090422Z_171ff1` ; B `20261206T121243Z_c262d4` |
-| Artefacts | `runs/_m3_variants_quick.csv`, `runs/_m3_variants_quick_homogeneity.csv` |
+| Artefacts | `runs/_m3_variants_quick.csv`, `runs/_m3_variants_quick_rows.csv`, `runs/_m3_variants_quick_homogeneity.csv` |
 | Résultat | M0 reproduit exactement ; M1/M2 non adoptés |
 | Limites | `same_clip` ; pas de `ppm` ; pas d'étiquettes ; couche fonctionnelle sans étagère |
 | Conséquences | Chapitres 4–5 inchangés ; pipeline inchangé |
@@ -110,5 +111,10 @@ Cette décision est cohérente avec les chapitres 4–5 livrés : M3 utilise `T`
 - Un jeu d'étiquettes d'engagement (≥ 50, deux classes, split par piste) montrant un gain hors échantillon.
 - Un `d_ref` et une fiabilité **par zone** validés, si l'hétérogénéité observée est confirmée sur un autre clip.
 - Un nouveau clip magasin avec une géométrie d'étagère complète, y compris la couche fonctionnelle si un remplacement global est visé.
+
+L'outillage de mesure est déjà en place : `scripts/evaluate_m3.py` calcule le
+kappa de Cohen et les IC95 par piste ; `scripts/evaluate_m3_variants.py
+--labels` produit les scores par ligne, l'AUC/Brier et les folds groupés pour
+chaque variante. Il ne manque que les étiquettes.
 
 Tant que ces éléments manquent, M0 reste la seule décision défendable.

@@ -71,6 +71,19 @@ Une observation peut contenir plusieurs fenêtres : l'annotateur les visionne
   adjudication ; `κ < 0,60` impose de préciser le construit et de réannoter.
 - Les désaccords sont arbitrés par un troisième passage. Conserver les labels
   bruts et le label arbitré.
+- L'IC95 du kappa est obtenu par bootstrap **par piste** (`track_uid`) : les
+  observations d'une même personne ne sont pas indépendantes.
+
+```powershell
+python scripts/evaluate_m3.py `
+  --run runs/20261206T121243Z_c262d4 `
+  --labels annotations/m3_annotateur_a.csv `
+  --labels-b annotations/m3_annotateur_b.csv `
+  --bootstrap 1000
+```
+
+Le terminal affiche le kappa, son IC95, l'accord brut et le nombre de
+désaccords ; le rapport JSON les conserve sous `annotation_agreement`.
 
 ## 5. Fichier final et évaluation
 
@@ -93,9 +106,25 @@ python scripts/evaluate_m3.py `
 ```
 
 Le script vérifie les identifiants, refuse les labels hors `{0,1}`, calcule AUC
-et Brier sur les lignes étiquetées, et laisse `PENDING` si le jeu est
-insuffisant. `MIN_LABELS = 50` est un plancher ; ici, viser les 105
-observations commerciales est préférable et évite un échantillonnage biaisé.
+et Brier sur les lignes étiquetées, avec un IC95 bootstrap **par piste**
+(`track_uid`), et laisse `PENDING` si le jeu est insuffisant. `MIN_LABELS = 50`
+est un plancher ; ici, viser les 105 observations commerciales est préférable et
+évite un échantillonnage biaisé.
+
+Pour comparer M0/M1/M2 sur ces labels, écrire les scores par ligne et calculer
+l'AUC/Brier groupé par piste :
+
+```powershell
+python scripts/evaluate_m3_variants.py `
+  --run runs/20261206T121243Z_c262d4 `
+  --labels annotations/m3_labels.csv `
+  --out runs/_m3_variants_labels.csv
+```
+
+Le script produit `_m3_variants_labels.csv` (résumé par variante),
+`_m3_variants_labels_rows.csv` (scores `belief_e`/`weighted_score` par ligne et
+par variante) et `_m3_variants_labels_homogeneity.csv`. Sans `--labels`, il ne
+produit que la stabilité : aucune exactitude n'est inventée.
 
 ## 6. Limites à écrire dans le mémoire
 

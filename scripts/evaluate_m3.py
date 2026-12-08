@@ -9,12 +9,16 @@ d'indetermination.
 Sans fichier ``observation_id,label``, AUC et Brier restent ``None`` et la
 calibration est ``PENDING`` : aucun score n'est invente. Avec au moins 50
 etiquettes des deux classes, AUC et Brier sont rapportes pour le score pondere
-et pour ``Bel(E)``. MS6 ne definit aucune porte de qualite : le rapport mesure,
-il ne certifie pas.
+et pour ``Bel(E)``, avec des IC95 obtenus par bootstrap **par piste**
+(``track_uid``). Un second fichier ``--labels-b`` mesure l'accord entre deux
+annotateurs (kappa de Cohen et son IC95) sans entrer dans la calibration.
+MS6 ne definit aucune porte de qualite : le rapport mesure, il ne certifie pas.
 
 Usage :
     python scripts/evaluate_m3.py --run runs/<id>
     python scripts/evaluate_m3.py --run runs/<id> --labels annotations/m3_labels.csv
+    python scripts/evaluate_m3.py --run runs/<id> --labels annotations/annotateur_a.csv `
+        --labels-b annotations/annotateur_b.csv
 """
 
 from __future__ import annotations
@@ -29,7 +33,13 @@ from typing import Any
 import pandas as pd
 
 from shopsight.artifacts import write_json
-from shopsight.m3_metrics import MIN_LABELS, evaluate_observations, validate_labels
+from shopsight.m3_metrics import (
+    MIN_LABELS,
+    cohen_kappa,
+    evaluate_observations,
+    kappa_confidence_interval,
+    validate_labels,
+)
 
 ANNOTATION_SPEC: dict[str, Any] = {
     "format": "CSV",
@@ -45,6 +55,17 @@ ANNOTATION_SPEC: dict[str, Any] = {
         "conserver hors du jeu les observations ambigus plutot que de deviner ;",
         "annoter des observations des deux classes pour rendre AUC et Brier calculables.",
     ],
+    "inter_annotator": {
+        "inputs": "--labels (annotateur A ou label arbitre) et --labels-b (annotateur B)",
+        "metric": "kappa de Cohen sur les observations communes, IC95 par bootstrap",
+        "clusters": "track_uid (les observations d'une meme piste ne sont pas independantes)",
+        "indicative_thresholds": {
+            "good": 0.70,
+            "acceptable_with_adjudication": 0.60,
+            "reannotate_below": 0.60,
+        },
+        "note": "les desaccords sont arbitres ; conserver les labels bruts et le label arbitre",
+    },
     "gate": None,
     "note": (
         "MS6 ne definit aucune porte de qualite : AUC et Brier sont rapportes "
@@ -99,27 +120,60 @@ def build_report(
     run_dir: str | Path,
     labels_path: str | Path | None = None,
     *,
+    labels_b_path: str | Path | None = None,
     min_labels: int = MIN_LABELS,
+    n_bootstrap: int = 1000,
+    seed: int = 0,
 ) -> dict[str, Any]:
-    """Construit le rapport MS6 complet sans ecrire de fichier."""
+    """Construit le rapport MS6 complet sans ecrire de fichier.
+
+    ``labels_path`` porte les etiquettes de reference (ou le label arbitre).
+    ``labels_b_path`` porte celles d'un second annotateur : il ne sert qu'a
+    mesurer l'accord inter-annotateurs (kappa de Cohen et son IC95), jamais a
+    la calibration. Fournir ``labels_b_path`` sans ``labels_path`` est refuse.
+    """
+    if labels_b_path is not None and labels_path is None:
+        raise ValueError("--labels-b exige --labels (annotateur A ou label arbitre)")
     observations = load_observations(run_dir)
     u_max = load_u_max(run_dir)
+    observation_ids = set(observations["observation_id"].astype(str))
     labels = None
     if labels_path is not None:
-        observation_ids = set(observations["observation_id"].astype(str))
         labels = validate_labels(load_labels(labels_path), observation_ids)
+    annotation_agreement = None
+    if labels_b_path is not None:
+        labels_b = validate_labels(load_labels(labels_b_path), observation_ids)
+        groups = dict(
+            zip(
+                observations["observation_id"].astype(str),
+                observations["track_uid"].astype(int),
+                strict=True,
+            )
+        )
+        annotation_agreement = cohen_kappa(labels, labels_b)
+        annotation_agreement["confidence_interval"] = kappa_confidence_interval(
+            labels,
+            labels_b,
+            groups=groups,
+            n_bootstrap=n_bootstrap,
+            seed=seed,
+        )
 
     report = evaluate_observations(
         observations,
         labels,
         u_max=u_max,
         min_labels=min_labels,
+        n_bootstrap=n_bootstrap,
+        seed=seed,
     )
     report.update(
         {
             "checked_at_utc": _now_utc(),
             "run": str(run_dir),
             "labels_file": None if labels_path is None else str(labels_path),
+            "labels_b_file": None if labels_b_path is None else str(labels_b_path),
+            "annotation_agreement": annotation_agreement,
             "annotation_spec": ANNOTATION_SPEC,
         }
     )
@@ -128,6 +182,12 @@ def build_report(
 
 def default_report_path(run_dir: str | Path) -> Path:
     return Path(run_dir) / "evaluation" / "m3_metrics.json"
+
+
+def _format_interval(interval: list[float] | None) -> str:
+    if interval is None:
+        return "n/a"
+    return f"[{interval[0]:.4f}, {interval[1]:.4f}]"
 
 
 def _print_report(report: dict[str, Any]) -> None:
@@ -164,6 +224,27 @@ def _print_report(report: dict[str, Any]) -> None:
             f"AUC pondere {metrics['auc_weighted']:.4f} | "
             f"Brier pondere {metrics['brier_weighted']:.4f}"
         )
+        intervals = calibration.get("confidence_intervals") or {}
+        print(
+            "  IC95 bootstrap par piste : "
+            f"AUC DST {_format_interval(intervals.get('auc_dst'))} | "
+            f"Brier DST {_format_interval(intervals.get('brier_dst'))} | "
+            f"AUC pondere {_format_interval(intervals.get('auc_weighted'))} | "
+            f"Brier pondere {_format_interval(intervals.get('brier_weighted'))}"
+        )
+    agreement = report.get("annotation_agreement")
+    if agreement is not None:
+        if agreement["kappa"] is None:
+            print(f"accord annotateurs : non defini - {agreement['reason']}")
+        else:
+            interval = agreement["confidence_interval"]["interval"]
+            print(
+                f"accord annotateurs : kappa={agreement['kappa']:.4f} "
+                f"IC95={_format_interval(interval)} | "
+                f"n={agreement['n_common']} | "
+                f"desaccords={agreement['n_disagreements']} | "
+                f"accord brut={agreement['observed_agreement']:.4f}"
+            )
     failures = [check for check in report["checks"] if not check["ok"]]
     print(f"invariants : {len(report['checks']) - len(failures)}/{len(report['checks'])} OK")
     for check in failures:
@@ -181,6 +262,11 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="CSV observation_id,label (>= 50 etiquettes, les deux classes)",
     )
+    parser.add_argument(
+        "--labels-b",
+        type=Path,
+        help="CSV observation_id,label du second annotateur (accord kappa uniquement)",
+    )
     parser.add_argument("--out", type=Path, help="rapport JSON a ecrire")
     parser.add_argument(
         "--min-labels",
@@ -188,10 +274,29 @@ def main(argv: list[str] | None = None) -> int:
         default=MIN_LABELS,
         help=f"nombre minimal d'etiquettes (defaut: {MIN_LABELS})",
     )
+    parser.add_argument(
+        "--bootstrap",
+        type=int,
+        default=1000,
+        help="tirages bootstrap pour les IC95 (defaut: 1000)",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=0,
+        help="graine du bootstrap (defaut: 0)",
+    )
     args = parser.parse_args(argv)
 
     try:
-        report = build_report(args.run, args.labels, min_labels=args.min_labels)
+        report = build_report(
+            args.run,
+            args.labels,
+            labels_b_path=args.labels_b,
+            min_labels=args.min_labels,
+            n_bootstrap=args.bootstrap,
+            seed=args.seed,
+        )
     except (FileNotFoundError, KeyError, TypeError, ValueError, OSError) as error:
         print(f"ERREUR : {error}", file=sys.stderr)
         return 4

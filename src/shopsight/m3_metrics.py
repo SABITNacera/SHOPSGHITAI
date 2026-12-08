@@ -8,8 +8,10 @@ MS6 compare deux lectures construites sur les **memes** evidences :
 Sans etiquette ``observation_id,label``, seuls l'accord et l'indeterminacy sont
 mesures. AUC et Brier restent alors ``None`` et la calibration est ``PENDING`` :
 aucun score n'est invente. Avec un jeu suffisant (au moins 50 observations, les
-deux classes), le rapport fournit AUC et Brier pour les deux lectures. Aucune
-porte de qualite n'est definie par MS6 : le rapport mesure, il ne certifie pas.
+deux classes), le rapport fournit AUC et Brier pour les deux lectures, avec des
+IC95 par bootstrap **par piste**. L'accord entre deux annotateurs est mesure
+separement par le kappa de Cohen et son IC95. Aucune porte de qualite n'est
+definie par MS6 : le rapport mesure, il ne certifie pas.
 """
 
 from __future__ import annotations
@@ -130,6 +132,270 @@ def brier_score(probabilities: np.ndarray, labels: np.ndarray) -> float:
     if np.any((probabilities < 0.0) | (probabilities > 1.0)):
         raise ValueError("probabilites hors de [0, 1]")
     return float(np.mean((probabilities - labels.astype(np.float64)) ** 2))
+
+
+def cohen_kappa(labels_a: dict[str, int], labels_b: dict[str, int]) -> dict[str, Any]:
+    """Kappa de Cohen entre deux jeux d'etiquettes, sur leur intersection.
+
+    ``kappa = (Po - Pe) / (1 - Pe)``. Le calcul est refuse si ``Pe = 1``
+    (les deux jeux sont constants et identiques) : le kappa n'est alors pas
+    defini, et aucune valeur par defaut n'est inventee.
+    """
+    for name, labels in (("A", labels_a), ("B", labels_b)):
+        for observation_id, value in labels.items():
+            try:
+                normalized = int(value)
+            except (TypeError, ValueError) as error:
+                raise ValueError(
+                    f"label {name} invalide pour {observation_id} : {value}"
+                ) from error
+            if normalized not in (0, 1):
+                raise ValueError(f"label {name} invalide pour {observation_id} : {value}")
+
+    common = sorted(set(labels_a) & set(labels_b))
+    report: dict[str, Any] = {
+        "n_common": len(common),
+        "n_only_a": len(set(labels_a) - set(labels_b)),
+        "n_only_b": len(set(labels_b) - set(labels_a)),
+        "observed_agreement": None,
+        "expected_agreement": None,
+        "kappa": None,
+        "reason": None,
+    }
+    if not common:
+        report["reason"] = "aucune observation commune"
+        return report
+
+    values_a = np.array([int(labels_a[key]) for key in common], dtype=np.int64)
+    values_b = np.array([int(labels_b[key]) for key in common], dtype=np.int64)
+    observed = float(np.mean(values_a == values_b))
+    positive_a = float(np.mean(values_a == 1))
+    positive_b = float(np.mean(values_b == 1))
+    expected = positive_a * positive_b + (1.0 - positive_a) * (1.0 - positive_b)
+    report["observed_agreement"] = round(observed, 6)
+    report["expected_agreement"] = round(expected, 6)
+    report["n_disagreements"] = int((values_a != values_b).sum())
+    if abs(1.0 - expected) <= TOL:
+        report["reason"] = "accord attendu = 1 : les deux jeux sont constants et identiques"
+        return report
+    report["kappa"] = round((observed - expected) / (1.0 - expected), 6)
+    return report
+
+
+def kappa_confidence_interval(
+    labels_a: dict[str, int],
+    labels_b: dict[str, int],
+    *,
+    groups: dict[str, Any] | None = None,
+    n_bootstrap: int = 1000,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """IC95 du kappa de Cohen par bootstrap, sur les observations communes.
+
+    Si ``groups`` est fourni (par exemple ``observation_id -> track_uid``), les
+    grappes sont tirees avec remise : les observations d'une meme piste ne sont
+    pas independantes. Sinon les observations sont tirees seules. Les tirages ou
+    ``Pe = 1`` sont ignores ; si aucun tirage valide ne reste, l'intervalle est
+    ``None`` et la raison est explicite.
+    """
+    point = cohen_kappa(labels_a, labels_b)
+    report: dict[str, Any] = {
+        "kappa": point["kappa"],
+        "interval": None,
+        "n_common": point["n_common"],
+        "n_valid": 0,
+        "method": None,
+        "n_bootstrap": n_bootstrap,
+        "seed": seed,
+        "reason": None,
+    }
+    if point["kappa"] is None:
+        report["reason"] = point["reason"] or "kappa non defini"
+        return report
+    if n_bootstrap <= 0:
+        raise ValueError("n_bootstrap doit etre strictement positif")
+
+    common = sorted(set(labels_a) & set(labels_b))
+    values_a = np.array([int(labels_a[key]) for key in common], dtype=np.int64)
+    values_b = np.array([int(labels_b[key]) for key in common], dtype=np.int64)
+    if groups is None:
+        group_values = np.array(common)
+        report["method"] = "observation_bootstrap"
+    else:
+        group_values = np.array([groups.get(key, key) for key in common])
+        report["method"] = "cluster_bootstrap"
+
+    unique_groups = np.unique(group_values)
+    indices = {group: np.flatnonzero(group_values == group) for group in unique_groups}
+    rng = np.random.default_rng(seed)
+    kappa_values: list[float] = []
+    for _ in range(n_bootstrap):
+        sampled = rng.choice(unique_groups, size=unique_groups.size, replace=True)
+        selected = np.concatenate([indices[group] for group in sampled])
+        sampled_a = values_a[selected]
+        sampled_b = values_b[selected]
+        observed = float(np.mean(sampled_a == sampled_b))
+        positive_a = float(np.mean(sampled_a == 1))
+        positive_b = float(np.mean(sampled_b == 1))
+        expected = positive_a * positive_b + (1.0 - positive_a) * (1.0 - positive_b)
+        if abs(1.0 - expected) <= TOL:
+            continue
+        kappa_values.append((observed - expected) / (1.0 - expected))
+
+    report["n_valid"] = len(kappa_values)
+    report["interval"] = _percentile_interval(kappa_values)
+    if report["interval"] is None:
+        report["reason"] = "aucun reechantillonnage valide : kappa non defini sur tous les tirages"
+    return report
+
+
+def _percentile_interval(values: list[float]) -> list[float] | None:
+    if not values:
+        return None
+    return [
+        round(float(np.percentile(values, 2.5)), 6),
+        round(float(np.percentile(values, 97.5)), 6),
+    ]
+
+
+def bootstrap_metric_ci(
+    scores: np.ndarray,
+    labels: np.ndarray,
+    groups: np.ndarray,
+    *,
+    n_bootstrap: int = 1000,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """IC95 de l'AUC et du Brier par bootstrap **par grappe** (``groups``).
+
+    Les observations d'une meme piste ne sont pas independantes : reechantillonner
+    les lignes seules sous-estimerait la variance. Chaque grappe est tiree avec
+    remise, puis toutes ses observations sont reprises. Les tirages mono-classe
+    sont ignores ; si aucun tirage valide ne reste, l'intervalle est ``None``.
+    """
+    scores = np.asarray(scores, dtype=np.float64).ravel()
+    labels = np.asarray(labels, dtype=np.int64).ravel()
+    groups = np.asarray(groups).ravel()
+    if not (scores.size == labels.size == groups.size):
+        raise ValueError("scores, labels et groupes de tailles differentes")
+    if n_bootstrap <= 0:
+        raise ValueError("n_bootstrap doit etre strictement positif")
+    if scores.size == 0:
+        return {
+            "auc": None,
+            "brier": None,
+            "n_valid": 0,
+            "method": "cluster_bootstrap",
+            "n_bootstrap": n_bootstrap,
+            "seed": seed,
+        }
+
+    unique_groups = np.unique(groups)
+    indices = {group: np.flatnonzero(groups == group) for group in unique_groups}
+    rng = np.random.default_rng(seed)
+    auc_values: list[float] = []
+    brier_values: list[float] = []
+    for _ in range(n_bootstrap):
+        sampled = rng.choice(unique_groups, size=unique_groups.size, replace=True)
+        selected = np.concatenate([indices[group] for group in sampled])
+        truth = labels[selected]
+        if np.unique(truth).size < 2:
+            continue
+        auc = roc_auc(scores[selected], truth)
+        if auc is not None:
+            auc_values.append(float(auc))
+        brier_values.append(brier_score(scores[selected], truth))
+
+    return {
+        "auc": _percentile_interval(auc_values),
+        "brier": _percentile_interval(brier_values),
+        "n_valid": len(brier_values),
+        "method": "cluster_bootstrap",
+        "n_bootstrap": n_bootstrap,
+        "seed": seed,
+    }
+
+
+def grouped_fold_metrics(
+    scores_dst: np.ndarray,
+    scores_weighted: np.ndarray,
+    labels: np.ndarray,
+    groups: np.ndarray,
+    *,
+    n_splits: int = 5,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """AUC/Brier par fold, avec les plis **groupes par piste**.
+
+    Les groupes sont melanges de facon deterministe puis repartis en round-robin.
+    Un fold mono-classe est ignore. Le resume donne moyenne et ecart-type des
+    folds valides : c'est une mesure de dispersion, pas une validation externe.
+    """
+    scores_dst = np.asarray(scores_dst, dtype=np.float64).ravel()
+    scores_weighted = np.asarray(scores_weighted, dtype=np.float64).ravel()
+    labels = np.asarray(labels, dtype=np.int64).ravel()
+    groups = np.asarray(groups).ravel()
+    if not (scores_dst.size == scores_weighted.size == labels.size == groups.size):
+        raise ValueError("scores, labels et groupes de tailles differentes")
+    if n_splits < 2:
+        raise ValueError("n_splits doit etre >= 2")
+
+    unique_groups = np.unique(groups)
+    n_folds = min(n_splits, int(unique_groups.size))
+    if n_folds < 2:
+        return {
+            "n_splits": n_folds,
+            "folds": [],
+            "summary": None,
+            "reason": "moins de deux groupes : aucun fold groupe possible",
+        }
+
+    rng = np.random.default_rng(seed)
+    shuffled = unique_groups.copy()
+    rng.shuffle(shuffled)
+    fold_of_group = {group: index % n_folds for index, group in enumerate(shuffled)}
+    fold_index = np.array([fold_of_group[group] for group in groups], dtype=np.int64)
+
+    rows: list[dict[str, Any]] = []
+    for fold in range(n_folds):
+        mask = fold_index == fold
+        truth = labels[mask]
+        if truth.size < 2 or np.unique(truth).size < 2:
+            continue
+        rows.append(
+            {
+                "fold": fold,
+                "n": int(truth.size),
+                "auc_dst": roc_auc(scores_dst[mask], truth),
+                "brier_dst": brier_score(scores_dst[mask], truth),
+                "auc_weighted": roc_auc(scores_weighted[mask], truth),
+                "brier_weighted": brier_score(scores_weighted[mask], truth),
+            }
+        )
+
+    if not rows:
+        return {
+            "n_splits": n_folds,
+            "folds": [],
+            "summary": None,
+            "reason": "aucun fold ne contient les deux classes",
+        }
+
+    summary: dict[str, dict[str, float | int | None]] = {}
+    for metric in ("auc_dst", "brier_dst", "auc_weighted", "brier_weighted"):
+        values = [float(row[metric]) for row in rows if row[metric] is not None]
+        summary[metric] = {
+            "mean": round(float(np.mean(values)), 6) if values else None,
+            "std": round(float(np.std(values, ddof=1)), 6) if len(values) > 1 else None,
+            "n": len(values),
+        }
+    return {
+        "n_splits": n_folds,
+        "folds": rows,
+        "summary": summary,
+        "reason": None,
+    }
+
 
 
 def summarize_observations(observations: pd.DataFrame, u_max: float) -> dict[str, Any]:
@@ -299,6 +565,8 @@ def calibration_report(
     labels: dict[str, int] | None = None,
     *,
     min_labels: int = MIN_LABELS,
+    n_bootstrap: int = 1000,
+    seed: int = 0,
 ) -> dict[str, Any]:
     """AUC/Brier si les labels existent, sinon ``PENDING`` explicite."""
     n_positive = 0 if labels is None else sum(1 for label in labels.values() if label == 1)
@@ -350,10 +618,32 @@ def calibration_report(
         "auc_weighted": None if (auc := roc_auc(weighted, truth)) is None else round(auc, 6),
         "brier_weighted": round(brier_score(weighted, truth), 6),
     }
+    groups = np.array(
+        [int(indexed.at[observation_id, "track_uid"]) for observation_id in ordered_ids],
+        dtype=np.int64,
+    )
+    dst_ci = bootstrap_metric_ci(
+        dst_belief, truth, groups, n_bootstrap=n_bootstrap, seed=seed
+    )
+    weighted_ci = bootstrap_metric_ci(
+        weighted, truth, groups, n_bootstrap=n_bootstrap, seed=seed
+    )
+    report["confidence_intervals"] = {
+        "method": "cluster_bootstrap",
+        "group": "track_uid",
+        "n_bootstrap": n_bootstrap,
+        "seed": seed,
+        "auc_dst": dst_ci["auc"],
+        "brier_dst": dst_ci["brier"],
+        "auc_weighted": weighted_ci["auc"],
+        "brier_weighted": weighted_ci["brier"],
+        "n_valid": min(dst_ci["n_valid"], weighted_ci["n_valid"]),
+    }
     report["status"] = "MEASURED"
     report["note"] = (
         "MS6 ne definit aucune porte de qualite : AUC et Brier sont rapportes, "
-        "pas interpretes comme une validation terrain"
+        "pas interpretes comme une validation terrain ; les IC95 proviennent d'un "
+        "bootstrap par piste (track_uid), pas d'un split independant"
     )
     return report
 
@@ -364,6 +654,8 @@ def evaluate_observations(
     *,
     u_max: float = 0.50,
     min_labels: int = MIN_LABELS,
+    n_bootstrap: int = 1000,
+    seed: int = 0,
 ) -> dict[str, Any]:
     """Rapport MS6 complet : invariants, accord et calibration conditionnelle."""
     checks = check_invariants(observations, u_max)
@@ -377,5 +669,11 @@ def evaluate_observations(
         "checks_failed": len(failures),
         "status": "PASS" if not failures else "FAIL",
         "agreement": summarize_observations(observations, u_max),
-        "calibration": calibration_report(observations, labels, min_labels=min_labels),
+        "calibration": calibration_report(
+            observations,
+            labels,
+            min_labels=min_labels,
+            n_bootstrap=n_bootstrap,
+            seed=seed,
+        ),
     }
