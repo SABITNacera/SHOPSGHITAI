@@ -97,7 +97,17 @@ def load_labels(path: str | Path) -> list[dict[str, Any]]:
         raise ValueError(
             f"colonnes manquantes dans le CSV d'etiquettes : {sorted(missing)}"
         )
-    return frame.to_dict(orient="records")
+    rows: list[dict[str, Any]] = []
+    for record in frame.to_dict(orient="records"):
+        value = record.get("label")
+        if pd.isna(value) or str(value).strip() == "":
+            continue
+        rows.append(record)
+    if not rows:
+        raise ValueError(
+            f"aucune etiquette remplie dans {target} : la feuille est encore vide"
+        )
+    return rows
 
 
 def load_u_max(run_dir: str | Path) -> float:

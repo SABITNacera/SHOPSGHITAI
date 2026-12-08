@@ -156,6 +156,29 @@ def test_cli_rejects_second_annotator_without_primary_labels(tmp_path) -> None:
     assert main(["--run", str(run_dir), "--labels-b", str(labels_b)]) == 4
 
 
+def test_cli_rejects_empty_label_sheet(tmp_path) -> None:
+    run_dir = _write_run(tmp_path)
+    labels = tmp_path / "empty.csv"
+    labels.write_text("observation_id,label\no1,\no2,\n", encoding="utf-8")
+    assert main(["--run", str(run_dir), "--labels", str(labels)]) == 4
+
+
+def test_cli_accepts_partially_filled_label_sheet(tmp_path) -> None:
+    run_dir = _write_run(tmp_path)
+    labels = tmp_path / "partial.csv"
+    labels.write_text(
+        "observation_id,label\no1,1\no2,0\no3,\no4,\no5,\n",
+        encoding="utf-8",
+    )
+    code = main(
+        ["--run", str(run_dir), "--labels", str(labels), "--min-labels", "2"]
+    )
+    assert code == 0
+    payload = json.loads(default_report_path(run_dir).read_text(encoding="utf-8"))
+    assert payload["calibration"]["status"] == "MEASURED"
+    assert payload["calibration"]["label_count"] == 2
+
+
 def test_cli_fails_on_invariant_violation(tmp_path) -> None:
     run_dir = _write_run(tmp_path)
     frame = _observations()
