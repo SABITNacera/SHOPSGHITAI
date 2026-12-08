@@ -122,7 +122,8 @@ def test_fingerprint_hashes_file_and_converts_buffer_to_seconds(tmp_path: Path) 
     assert payload["tracker_type"] == "bytetrack"
     assert payload["track_buffer_frames"] == 26
     assert payload["track_buffer_s"] == pytest.approx(26 / 13.09, abs=1e-4)
-    assert payload["foot_point"] == "bottom_center"
+    assert payload["track_point"] == "bbox_center"
+    assert payload["shelf_point"] == "bottom_center"
     assert payload["evaluation_scope"] == "same_clip"
 
 

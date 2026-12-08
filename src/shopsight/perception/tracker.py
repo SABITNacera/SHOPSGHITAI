@@ -194,7 +194,8 @@ class TrackerFingerprint:
             "parameters": dict(self.parameters),
             "track_buffer_frames": self.track_buffer_frames,
             "track_buffer_s": self.track_buffer_s,
-            "foot_point": "bottom_center",
+            "track_point": "bbox_center",
+            "shelf_point": "bottom_center",
             "evaluation_scope": "same_clip",
         }
 

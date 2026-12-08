@@ -19,7 +19,7 @@ A partir d'une video et d'une configuration de zones, ShopSight AI :
 - fusionne ces observations pour decider si la visite est **engagee**, **non
   engagee** ou **indecise**, sans masquer l'incertitude ;
 - produit un dashboard qui presente la synthese du run, une demonstration video
-  annotee, les indicateurs par zone, la heatmap des points de pied, les
+  annotee, les indicateurs par zone, la heatmap des centres de piste, les
   trajectoires et les preuves de decision.
 
 Le dashboard ne recalcule rien : il lit les artefacts du run et signale tout
@@ -29,7 +29,7 @@ fichier absent ou illisible plutot que d'afficher un chiffre invente.
 
 1. **Perception.** Un detecteur YOLO11 localise les personnes frame par frame ;
    ByteTrack leur attribue un identifiant de suivi stable. Chaque piste fournit
-   une boite, un point de pied et une trajectoire.
+   une boite, un centre de piste et une trajectoire.
 2. **Analyse spatiale.** Les zones sont resolues separement sur chaque couche,
    avec une hysteresis geometrique et temporelle pour eviter le clignotement aux
    frontieres. Le systeme en deduit des segments de visite, des durees de

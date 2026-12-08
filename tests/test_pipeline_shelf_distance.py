@@ -180,8 +180,15 @@ def test_pipeline_with_validated_geometry_writes_artifact(
     assert block["shelf_distance_norm"] == pytest.approx(expected_norm)
     assert block["shelf_proximity_score"] == pytest.approx(expected_score)
 
+    tracks = pd.read_parquet(run_dir / "tracks.parquet")
+    # Tracking au centre de la boite (60, 55) ; distance au sol au pied (60, 90).
+    assert tracks["x"].tolist() == pytest.approx([60.0, 60.0, 60.0])
+    assert tracks["y"].tolist() == pytest.approx([55.0, 55.0, 55.0])
+
     frame = pd.read_parquet(run_dir / "shelf_distance.parquet")
     assert len(frame) == 3
+    assert frame["point_x"].tolist() == pytest.approx([60.0, 60.0, 60.0])
+    assert frame["point_y"].tolist() == pytest.approx([90.0, 90.0, 90.0])
     assert frame["distance_px"].tolist() == pytest.approx([40.0, 40.0, 40.0])
     assert frame["shelf_distance_norm"].tolist() == pytest.approx([expected_norm] * 3)
     assert frame["shelf_proximity_score"].tolist() == pytest.approx([expected_score] * 3)

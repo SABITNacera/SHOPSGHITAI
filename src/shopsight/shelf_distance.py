@@ -69,15 +69,16 @@ def compute_shelf_distances(
     """Une ligne par observation, triée par frame puis identifiant."""
     rows: list[dict[str, Any]] = []
     for point in sorted(points, key=lambda item: (item.frame_idx, item.track_id)):
+        x, y = point.shelf_position
         result = compute_shelf_distance_from_point(
-            point.x, point.y, geometry, width=width, height=height, d_ref=d_ref
+            x, y, geometry, width=width, height=height, d_ref=d_ref
         )
         rows.append(
             {
                 "frame_idx": point.frame_idx,
                 "track_id": point.track_id,
-                "point_x": round(point.x, 6),
-                "point_y": round(point.y, 6),
+                "point_x": round(x, 6),
+                "point_y": round(y, 6),
                 "projection_t": result.projection_t,
                 "distance_px": result.distance_px,
                 "distance_norm_diag": result.shelf_distance_norm,
@@ -120,9 +121,10 @@ def compute_zone_shelf_distances(
         layer, zone_id = zone_lookup.get(
             (point.frame_idx, point.track_id), ("commercial", None)
         )
+        x, y = point.shelf_position
         result = compute_zone_shelf_distance_from_point(
-            point.x,
-            point.y,
+            x,
+            y,
             segment_set.segments,
             width=width,
             height=height,
@@ -134,8 +136,8 @@ def compute_zone_shelf_distances(
             {
                 "frame_idx": point.frame_idx,
                 "track_id": point.track_id,
-                "point_x": round(point.x, 6),
-                "point_y": round(point.y, 6),
+                "point_x": round(x, 6),
+                "point_y": round(y, 6),
                 "projection_t": result.projection_t,
                 "distance_px": result.distance_px,
                 "distance_norm_diag": result.shelf_distance_norm,
