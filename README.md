@@ -49,6 +49,15 @@ fichier absent ou illisible plutot que d'afficher un chiffre invente.
    Streamlit expose six vues : Synthese, Demonstration, Zones, Heatmap,
    Trajectoires et Preuves M3, avec l'engagement par identifiant de suivi.
 
+## Architecture
+
+![Architecture generale de ShopSight AI](docs/figures/architecture.png)
+
+Le detail des composants, de leurs roles et de leurs interactions est dans
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). La figure est generee par
+`scripts/make_architecture_figure.py` (PNG pour le README, SVG dans
+`docs/figures/architecture.svg` pour une retouche vectorielle).
+
 ## Portee et limites
 
 - **Pas de Re-ID** : un identifiant de suivi n'est pas une personne identifiee ;
