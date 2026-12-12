@@ -21,28 +21,13 @@ from typing import Any
 
 @dataclass(frozen=True)
 class TrackPoint:
-    """Position de suivi et hauteur de boite dans une frame.
-
-    ``x``/``y`` portent le point utilise par le tracking (centre de la boite),
-    tandis que ``foot_x``/``foot_y`` conservent le point de pied lorsqu'une
-    mesure au sol (proximite d'etagere) doit rester au bas de la boite.
-    """
+    """Position d'un point de pied et hauteur de sa boite dans une frame."""
 
     frame_idx: int
     track_id: int
     x: float
     y: float
     bbox_height: float
-    foot_x: float | None = None
-    foot_y: float | None = None
-
-    @property
-    def shelf_position(self) -> tuple[float, float]:
-        """Point a utiliser pour une distance au sol (pied si disponible)."""
-        return (
-            self.foot_x if self.foot_x is not None else self.x,
-            self.foot_y if self.foot_y is not None else self.y,
-        )
 
 
 @dataclass(frozen=True)

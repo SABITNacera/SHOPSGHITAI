@@ -392,11 +392,7 @@ def run(
             detections = detector.track(frame, frame_idx, ts)
             points: list[tuple[int, float, float]] = []
             for det in detections:
-                # Le tracking (zones, heatmap, trajectoire, distance parcourue)
-                # utilise le centre de la boite, plus stable que le point de
-                # pied. Le pied reste disponible pour la distance au sol.
-                x, y = det.center
-                foot_x, foot_y = det.foot
+                x, y = det.foot
                 points.append((det.track_id, x, y))
                 heatmap.add(x, y)
                 x1, y1, x2, y2 = det.bbox
@@ -407,8 +403,6 @@ def run(
                         x=x,
                         y=y,
                         bbox_height=max(y2 - y1, 1.0),
-                        foot_x=foot_x,
-                        foot_y=foot_y,
                     )
                 )
                 detection_rows.append(
